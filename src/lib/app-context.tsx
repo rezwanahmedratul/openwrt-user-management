@@ -232,6 +232,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [router]);
 
+  const accountPermissionKey = session.account?.groupPermissions
+    .map((p) => `${p.groupId}:${p.permission}`)
+    .sort()
+    .join(',') ?? '';
+
   // Idle background warmup for role-allowed routes and key secondary views once authenticated
   useEffect(() => {
     const currentAccount = session.account;
@@ -252,7 +257,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       cancel();
     };
-  }, [router, session.account?.id, session.account?.role]);
+  }, [router, session.account?.id, session.account?.role, accountPermissionKey]);
 
   const notify = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     setToast({ kind, message });

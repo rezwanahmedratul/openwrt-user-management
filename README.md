@@ -8,7 +8,7 @@ A minimal monochrome access control panel and router configuration sync system f
 
 - **Device & Group Access Control**: Manage devices by MAC address and sanitized `/etc/ethers` hostname, organize them into groups, and toggle allow/block states.
 - **OpenWrt Local-Time Schedules**: Configure per-group `start_date`, `stop_date`, `start_time`, `stop_time`, and `weekdays` rules (emits `option utc_time '0'` so the router evaluates schedules in local time).
-- **Draft, Undo/Redo & Publish Workflow**: Every change edits the draft state backed by an undo/redo stack in PostgreSQL. Preview unified diffs against the active configuration before publishing a new immutable version.
+- **Draft, Undo/Redo, History Drawer & Publish Workflow**: Every change edits the draft state backed by an undo/redo stack in PostgreSQL. Inspect pending draft actions in the Draft History drawer, preview unified/split diffs against the active configuration, publish a new immutable version, or restore any snapshotted previous version.
 - **Safety-First Config Generator**: Automatically omits disabled groups or groups with zero allowed devices so empty `ACCEPT` rules never open unintended traffic.
 - **Invite-Only Google Sign-In & RBAC**:
   - **ADMIN**: Full access to all groups, ungrouped devices, account invites, group permissions (`VIEW` / `MANAGE`), Base Firewall Template, Allow All Mode, audit logs, and router telemetry.
@@ -49,6 +49,7 @@ npm install
 1. Open your Supabase project → **SQL Editor** → **New query**.
 2. Run [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) to create all 10 tables, indexes, Row Level Security (RLS) lockdown policies, the default OpenWrt base firewall template, and initial admin seed records.
 3. Run [`supabase/migrations/0002_account_deletion_preserve_history.sql`](supabase/migrations/0002_account_deletion_preserve_history.sql) to enable history-preserving account deletion (`actor_label` / `published_by_label` snapshots and `ON DELETE SET NULL` foreign keys).
+4. Run [`supabase/migrations/0003_draft_safety_and_config_snapshots.sql`](supabase/migrations/0003_draft_safety_and_config_snapshots.sql) to add draft conflict-guard metadata (`entity_keys`, `target_group_ids`, `undone_by_admin`) and `published_configs` restore snapshots (`snapshot_json`, `restored_from_version`).
 
 ### 4. Configure Environment Variables
 
@@ -92,6 +93,7 @@ All environment variables are declared in [`.env.example`](.env.example).
 | `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints. Must match `ROUTER_SECRET` on your OpenWrt router. Generate with `openssl rand -hex 32`. |
 | `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot (alongside the pre-seeded bootstrap admins in `0001_initial_schema.sql` and `ensureBootstrapAdmin`). |
 | `FIREBASE_PROJECT_ID` | Server | **Yes** | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Found in **Firebase Console → Project Settings → General**. |
+| `ENABLE_DEV_AUTH` | Server | Optional | Local dev only (`NODE_ENV=development` + `ENABLE_DEV_AUTH=true`) to allow the `"Sign in as Admin (Dev)"` shortcut. |
 | `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes*** | Firebase Web App `apiKey` (**Firebase Console → Project Settings → General → Your apps**). |
 | `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes*** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
 | `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes*** | Firebase Web App `projectId`. |

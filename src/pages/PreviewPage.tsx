@@ -654,7 +654,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                       )}
                     </div>
                     <div className="text-xs text-ink-subtle flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                      <span>{v.publishedByName ?? v.publishedByLabel ?? 'Unknown user'}</span>
+                      <span>{v.publishedByName ?? v.publishedByLabel ?? 'Deleted account'}</span>
                       <span aria-hidden="true">·</span>
                       <span title={v.createdAt}>{formatRelativeTime(v.createdAt)}</span>
                     </div>

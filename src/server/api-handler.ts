@@ -63,6 +63,7 @@ import {
   verifyFirebaseIdTokenDetailed,
 } from './firebase-verify.js';
 import {
+  InvalidJsonError,
   jsonResponse,
   jsonWithEtag,
   PayloadTooLargeError,
@@ -71,6 +72,19 @@ import {
 } from './http-utils.js';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+async function ensureAnotherActiveAdminExists(
+  db: DbClient,
+  errorMessage: string
+): Promise<Response | null> {
+  const countRow = await db.queryOne<{ cnt: number | string }>(
+    "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'"
+  );
+  if (Number(countRow?.cnt ?? 0) <= 1) {
+    return jsonResponse({ error: errorMessage }, { status: 400 });
+  }
+  return null;
+}
 
 async function requireAuth(
   db: DbClient,
@@ -199,6 +213,9 @@ export async function handleApiRequest(
     if (err instanceof PayloadTooLargeError) {
       return jsonResponse({ error: err.message }, { status: 413 });
     }
+    if (err instanceof InvalidJsonError) {
+      return jsonResponse({ error: err.message }, { status: 400 });
+    }
     if (err instanceof DraftConflictError) {
       return jsonResponse({ error: err.message }, { status: 409 });
     }
@@ -269,17 +286,19 @@ async function dispatchApiRoute(
       return jsonResponse({ error: 'A valid Firebase ID token is required' }, { status: 401 });
     }
 
-    // In development environments, allow dev-token sign-in to test responsive views
+    // Only allow dev-token sign-in when explicitly opted in under local development
     if (idToken === 'dev-token' || body.devAuth) {
-      const isDev = process.env.NODE_ENV !== 'production' || !process.env.NODE_ENV;
-      if (isDev) {
-        const adminAccount = await db.queryOne<{ id: string }>(
-          "SELECT id FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1"
+      const isDevEnabled =
+        process.env.NODE_ENV === 'development' &&
+        process.env.ENABLE_DEV_AUTH === 'true';
+      if (isDevEnabled) {
+        const accounts = await listAllAccounts(db);
+        const fullAccount = accounts.find(
+          (a) => a.role === 'ADMIN' && a.status === 'ACTIVE'
         );
-        if (adminAccount) {
-          const fullAccount = (await getAccountWithPermissions(db, adminAccount.id))!;
+        if (fullAccount) {
           const draftState = await getDraftStateSummary(db, fullAccount);
-          const token = signSessionToken(adminAccount.id);
+          const token = signSessionToken(fullAccount.id);
           return jsonResponse(
             { token, account: fullAccount, draftState },
             { headers: { 'Set-Cookie': buildSessionCookieHeader(token) } }
@@ -375,7 +394,7 @@ async function dispatchApiRoute(
   if (method === 'GET' && path === '/config/version') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
-    const latest = await getLatestPublishedMeta(db);
+    const latest = await getLatestPublishedMeta(db, { bypassCache: true });
     if (!latest) {
       return jsonResponse({ error: 'No published config available' }, { status: 404 });
     }
@@ -389,7 +408,7 @@ async function dispatchApiRoute(
   if (method === 'GET' && path === '/config/firewall') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
-    const latest = await getLatestPublishedConfig(db);
+    const latest = await getLatestPublishedConfig(db, { bypassMetaCache: true });
     if (!latest) {
       return new Response('No published config available', {
         status: 404,
@@ -406,7 +425,7 @@ async function dispatchApiRoute(
   if (method === 'GET' && path === '/config/ethers') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
-    const latest = await getLatestPublishedConfig(db);
+    const latest = await getLatestPublishedConfig(db, { bypassMetaCache: true });
     if (!latest) {
       return new Response('No published config available', {
         status: 404,
@@ -1531,15 +1550,11 @@ async function dispatchApiRoute(
       typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name;
 
     if (existing.role === 'ADMIN' && (nextRole !== 'ADMIN' || nextStatus !== 'ACTIVE')) {
-      const countRow = await db.queryOne<{ cnt: number | string }>(
-        "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'"
+      const guardErr = await ensureAnotherActiveAdminExists(
+        db,
+        'Cannot remove or disable the last active ADMIN account'
       );
-      if (Number(countRow?.cnt ?? 0) <= 1) {
-        return jsonResponse(
-          { error: 'Cannot remove or disable the last active ADMIN account' },
-          { status: 400 }
-        );
-      }
+      if (guardErr) return guardErr;
     }
 
     await db.transaction(async (tx) => {
@@ -1594,15 +1609,11 @@ async function dispatchApiRoute(
 
     // Enforce the last-active-ADMIN guard on DELETE as well as PATCH
     if (existing.role === 'ADMIN' && existing.status === 'ACTIVE') {
-      const countRow = await db.queryOne<{ cnt: number | string }>(
-        "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'"
+      const guardErr = await ensureAnotherActiveAdminExists(
+        db,
+        'Cannot delete the last active ADMIN account'
       );
-      if (Number(countRow?.cnt ?? 0) <= 1) {
-        return jsonResponse(
-          { error: 'Cannot delete the last active ADMIN account' },
-          { status: 400 }
-        );
-      }
+      if (guardErr) return guardErr;
     }
 
     await deleteAccountPreservingHistory(db, account, existing);

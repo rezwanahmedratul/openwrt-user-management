@@ -134,12 +134,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <span>{loading ? 'Signing in…' : 'Continue with Google'}</span>
           </button>
 
-          {Boolean(
-            (typeof window !== 'undefined' &&
-              (window.location.hostname === 'localhost' ||
-                window.location.hostname === '127.0.0.1')) ||
-              import.meta.env.DEV
-          ) && (
+          {import.meta.env.DEV && (
             <button
               type="button"
               disabled={loading}

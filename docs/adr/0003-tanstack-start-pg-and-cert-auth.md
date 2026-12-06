@@ -11,7 +11,7 @@ We use **TanStack Start** (React 19 + TanStack Router + Vite 8 + Nitro/Vercel) w
 
 ## Consequences
 
-- Web UI navigation and data loading use TanStack Router's type-safe file routes (`src/routes/*`), URL search params, intent preloading, and built-in in-memory loader SWR caching (`staleTime` 15s for standard views, 5s for `/router`), paired with optimistic toggles and rollback on error.
+- Web UI navigation and data loading use TanStack Router's type-safe file routes (`src/routes/*`), URL search params, intent preloading (`defaultStaleTime: 0`, `defaultGcTime: 10m` in `src/router.tsx`), and our in-memory client TTL cache + idle warmup (`src/lib/client-cache.ts`, `src/lib/prefetch.ts`), paired with optimistic toggles and rollback on error.
 - Setting `defaultSsr: false` in `src/start.ts` keeps Firebase Client SDK auth, `localStorage` dark/light theming, and iframe Bearer token fallback simple and hydration-clean while serving all `/api/*` endpoints through TanStack Start + Nitro.
 - Existing REST contracts (`/api/config/*` protected by `Authorization: Bearer <ROUTER_SECRET>`, plus Bearer-authenticated endpoints for mobile clients) are served from the single Web-standard handler so `scripts/sync-config.sh` requires zero router-side changes.
 - Protected endpoints continue enforcing either the `HttpOnly` `owrt_session` HMAC cookie (with CSRF checks) or `Authorization: Bearer <token>` against the `accounts` allowlist in Supabase, with Supavisor Transaction Mode (port `6543`) and RLS lockdown unchanged.

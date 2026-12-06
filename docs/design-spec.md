@@ -7,7 +7,7 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 
 ## 2. Tech Stack & Architecture
 - **Framework (see [ADR-0003](adr/0003-tanstack-start-pg-and-cert-auth.md))**: **TanStack Start** (React 19, TypeScript, TanStack Router file-based routes with `defaultSsr: false`, Vite 8, Tailwind CSS v4, Lucide Icons) deployed via Nitro/Vercel, with unified Web-standard `/api/*` server routes (`src/routes/api/$.ts` → `src/server/api-handler.ts`) serving both the web panel and Bearer-authed mobile/OpenWrt clients.
-- **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql` and `supabase/migrations/0002_account_deletion_preserve_history.sql`).
+- **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_account_deletion_preserve_history.sql`, and `supabase/migrations/0003_draft_safety_and_config_snapshots.sql`, with boot-time fallback DDL guards).
 - **User Auth**: Firebase Auth (Google OAuth on client via `src/lib/firebase.ts`, with built-in default fallback keys for `REDACTED_FIREBASE_PROJECT_ID` when `VITE_FIREBASE_*` env vars are omitted). Server verifies RS256 Firebase ID tokens against Google's public X.509 certificates (`src/server/firebase-verify.ts`) and issues `HttpOnly`, `Secure`, `SameSite=None`, `Partitioned` HMAC-SHA256 `owrt_session` cookies (`src/server/auth.ts`). Protected routes also accept `Authorization: Bearer <token>` (both server HMAC session tokens and 3-segment RS256 Firebase ID tokens) for mobile/API clients.
 - **Router Auth**: Static `Authorization: Bearer <ROUTER_SECRET>` for `/api/config/*` router sync endpoints.
 
@@ -66,8 +66,8 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
 ## 7. User Interface & Design System
 - **Theme**: Minimal monochrome dark-mode-first palette (`#0a0a0b` / `#ffffff`) with Dark / Light mode toggle (`src/index.css`).
 - **Navigation Shell** (`src/components/AppShell.tsx`):
-  - **Desktop**: Fixed left sidebar + top bar with `Undo`, `Redo`, `Publish`, and live sync/version indicator.
-  - **Mobile**: Bottom navigation tab bar (with `More` sheet for `ADMIN` routes) + floating thumb-zone draft action bar when unpublished changes or undo/redo exist.
+  - **Desktop**: Fixed left sidebar + sticky top bar with Draft History drawer trigger, `Undo`, `Redo`, `Publish`, and live sync/version indicator.
+  - **Mobile**: Sticky top header with Draft History drawer trigger, `Undo`, `Redo`, and `Publish`, paired with a fixed bottom navigation tab bar (with `More` sheet for `ADMIN` routes).
 - **Pages (`ADMIN` full set; `MEMBER` scoped to assigned `Group`s)**:
   1. **Overview (`DashboardPage`)** — Stats, `Router Heartbeat` status, quick `Group` toggles, recent activity.
   2. **Devices (`DevicesPage`)** — `Group` management (with schedule editor), searchable `DEVICE` table with allow/block toggles, Add/Edit Device modal (live duplicate MAC/name check), and Bulk Import modal.
@@ -83,13 +83,14 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
 
 ## 8. Caching & Performance Architecture
 Designed to keep Vercel Serverless and Supabase PostgreSQL fast with **zero external cache infrastructure**:
-- **Frontend In-Memory SWR Cache (TanStack Router Loaders)**:
-  - Uses TanStack Router's built-in in-memory loader cache (`staleTime` of `15s` for standard views, `5s` for `Router` telemetry, plus `5m` `gcTime` cleared immediately on sign-out via `router.clearCache()` so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
-  - Renders cached routes immediately (`<10ms`) on tab switches, preloads on intent/hover (`defaultPreload: 'intent'`), revalidates silently in the background when stale or on window refocus, deduplicates concurrent requests, and invalidates affected routes (`router.invalidate()`) immediately on local mutations, `Undo`, `Redo`, and `Publish`.
+- **Frontend In-Memory Client Cache & Idle Prefetching (`src/lib/client-cache.ts`, `src/lib/prefetch.ts`, `src/router.tsx`)**:
+  - `src/router.tsx` configures TanStack Router with `defaultPreload: 'intent'`, `defaultPreloadDelay: 40`, `defaultPreloadStaleTime: 5_000`, `defaultStaleTime: 0`, and `defaultGcTime: 10m` (cleared on sign-out via `router.clearCache()` and `clearClientCache()` so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
+  - `src/lib/client-cache.ts` provides a browser-only in-memory TTL store (`20s` dashboard, `45s` groups/devices, `30s` config preview, `60s` published versions, `10s` router telemetry, `15s` audit logs & duplicate checks), request deduplication, generation-guarded cache writes, and mutation-aware in-place slice patching.
+  - `src/lib/prefetch.ts` warms role-allowed routes and secondary views during browser idle time (`startIdleWarmup`), pauses briefly after mutations, and prefetches next pagination pages and version snapshots on hover/focus.
 - **Optimistic UI**:
   - Instant switch updates and local count adjustments on `DEVICE` and `Group` toggles without triggering blocking full-page refetches, rolling back with an error toast if the API request fails.
-- **Backend Query Reduction & HTTP `ETag`**:
-  - Eliminated the N+1 `group_permissions` query in `listAllAccounts` (two parallel queries grouped in memory).
-  - Uses lightweight `(version, hash)` metadata projection (`getLatestPublishedMeta`) in `getDraftStateSummary`, `/api/admin/router`, and `GET /api/config/version` instead of loading full `firewall_text`/`ethers_text` columns.
-  - Caches immutable `Published Config` bodies in server memory keyed by `(version, hash)` for `/api/config/firewall`, `/api/config/ethers`, and preview snapshots, while keeping `GET /api/config/version` live against Postgres so publishes are visible to the router immediately across all serverless instances.
+- **Backend Micro-Cache, Query Reduction & HTTP `ETag` (`src/server/cache.ts`, `src/server/db.ts`)**:
+  - `src/server/cache.ts` caches hot read queries per `DbClient` with short TTLs (`5s` auth, `10s` entities/telemetry, `15s` published metadata) and SQL-driven bucket invalidation, while keeping `GET /api/config/version`, `/api/config/firewall`, and `/api/config/ethers` metadata reads live against Postgres (`bypassCache: true`) so publishes are visible to the router immediately across all serverless instances.
+  - Eliminated the N+1 `group_permissions` query in `listAllAccounts` (two parallel queries grouped in memory) and uses lightweight `(version, hash)` metadata projections (`getLatestPublishedMeta`) in `getDraftStateSummary`, `/api/admin/router`, and `GET /api/config/version`.
+  - Caches immutable `Published Config` bodies in server memory keyed by `(version, hash)` for `/api/config/firewall`, `/api/config/ethers`, and preview snapshots.
   - Emits strong `ETag` + `Cache-Control: private, no-cache` + `Vary: Cookie, Authorization` (`304 Not Modified` on `If-None-Match` hit) on read endpoints (`/api/dashboard`, `/api/groups`, `/api/devices`, `/api/config/preview`, `/api/config/version`, `/api/admin/*`).

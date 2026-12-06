@@ -18,8 +18,8 @@ Single-context repo:
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-tech-stack-and-auth.md
-│   └── 0002-draft-publish-config-model.md
+│   ├── 0002-draft-publish-config-model.md
+│   └── 0003-tanstack-start-pg-and-cert-auth.md
 └── src/
 ```
 

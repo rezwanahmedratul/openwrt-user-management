@@ -228,3 +228,32 @@ test('client cache deduplicates requests, updates slices in-place, and skips SSR
     }
   }
 });
+
+test('GET /api/config/version bypasses server publishedMeta cache so router polling stays live', async () => {
+  const prevSecret = process.env.ROUTER_SECRET;
+  process.env.ROUTER_SECRET = 'test-router-secret-123456';
+  const db = createInMemoryTestDb();
+
+  try {
+    // Warm publishedMeta cache via dashboard
+    const dash = await handleApiRequest(makeAuthReq('/api/dashboard', 'acc_admin_primary'), db);
+    assert.equal(dash.status, 200);
+    const queriesAfterWarm = db.queryLog.length;
+
+    // Router /api/config/version must query Postgres live even when publishedMeta cache is warm
+    const verRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/config/version', {
+        headers: { Authorization: 'Bearer test-router-secret-123456' },
+      }),
+      db
+    );
+    assert.equal(verRes.status, 200);
+    assert.ok(
+      db.queryLog.length > queriesAfterWarm,
+      'Expected /api/config/version to execute a live query instead of serving cached publishedMeta'
+    );
+  } finally {
+    process.env.ROUTER_SECRET = prevSecret;
+    await db.close();
+  }
+});

@@ -24,12 +24,12 @@ This guide walks through every step required to deploy **OpenWrt Access Manager*
 ┌──────────────────────┐       HTTPS        ┌─────────────────────────────────────────┐
 │   Admin / Member     │ ─────────────────► │                 Vercel                  │
 │   Browser (SPA)      │                    │  ┌───────────────────────────────────┐  │
-└──────────────────────┘                    │  │ Static Frontend (Vite dist/)      │  │
-           │                                │  │ Non-/api/* → index.html fallback  │  │
+└──────────────────────┘                    │  │ TanStack Start Client (.output/)  │  │
+           │                                │  │ TanStack Router (defaultSsr:false)│  │
            │ Google Sign-In                 │  └───────────────────────────────────┘  │
            ▼                                │  ┌───────────────────────────────────┐  │
-┌──────────────────────┐                    │  │ Serverless Express (api/index.ts) │  │
-│    Firebase Auth     │ ── ID Token ─────► │  │ Global Pool + attachDatabasePool  │  │
+┌──────────────────────┐                    │  │ Nitro API Route (src/routes/api/  │  │
+│    Firebase Auth     │ ── ID Token ─────► │  │ $.ts -> src/server/api-handler.ts)│  │
 │  (Google OAuth)      │    Verified via    │  └──────────────────┬────────────────┘  │
 └──────────────────────┘    Google Certs    └─────────────────────┼───────────────────┘
                                                                   │
@@ -44,8 +44,8 @@ This guide walks through every step required to deploy **OpenWrt Access Manager*
                                                         └─────────────────────────────┘
 ```
 
-- **Frontend**: Built by Vite (`npm run build` → `dist/`) and served statically by Vercel CDN.
-- **Backend API**: [`api/index.ts`](../api/index.ts) exports the shared Express app ([`src/server/app.ts`](../src/server/app.ts)), routed via [`vercel.json`](../vercel.json) rewrites (`/api/(.*)` → `/api/index.ts`).
+- **Frontend**: Built by TanStack Start + Vite 8 (`npm run build` → `.output/public/`) with client-rendered TanStack Router routes (`defaultSsr: false` in [`src/start.ts`](../src/start.ts)).
+- **Backend API**: Unified Web-standard `/api/*` server route ([`src/routes/api/$.ts`](../src/routes/api/$.ts) → [`src/server/api-handler.ts`](../src/server/api-handler.ts)) running on Nitro.
 - **Database**: [`src/server/db.ts`](../src/server/db.ts) connects to Supabase PostgreSQL via `pg.Pool` with module-level singleton reuse, serverless idle timeouts (`5s`), `@vercel/functions` `attachDatabasePool`, and TLS enabled automatically for remote hosts.
 - **Authentication**: Users sign in on the client using Firebase Google OAuth (`src/lib/firebase.ts`). The server verifies the RS256 Firebase ID token cryptographically against Google's public X.509 certificates (`src/server/firebase-verify.ts`), checks the invite-only `accounts` table, and issues an `HttpOnly` HMAC-SHA256 `owrt_session` cookie signed with `SESSION_SECRET`.
 
@@ -65,9 +65,10 @@ This guide walks through every step required to deploy **OpenWrt Access Manager*
 
 1. In your Supabase project sidebar, open **SQL Editor**.
 2. Click **+ New query**.
-3. Open [`supabase/migrations/0001_initial_schema.sql`](../supabase/migrations/0001_initial_schema.sql) from this repository, copy the entire file, paste it into the SQL Editor, and click **Run**.
-4. Confirm it succeeds with no errors. The script is idempotent (safe to re-run) and creates:
+3. Run [`supabase/migrations/0001_initial_schema.sql`](../supabase/migrations/0001_initial_schema.sql), [`supabase/migrations/0002_account_deletion_preserve_history.sql`](../supabase/migrations/0002_account_deletion_preserve_history.sql), and [`supabase/migrations/0003_draft_safety_and_config_snapshots.sql`](../supabase/migrations/0003_draft_safety_and_config_snapshots.sql) in order inside the SQL Editor (copy each file, paste, and click **Run**).
+4. Confirm each script succeeds with no errors. They are idempotent (safe to re-run) and create:
    - **10 tables**: `accounts`, `groups`, `group_permissions`, `devices`, `router_settings`, `draft_actions`, `published_configs`, `router_sync_logs`, `router_heartbeats`, `audit_logs`.
+   - **History preservation (`0002`)** and **draft conflict/snapshot columns (`0003`)** (with automatic boot-time fallback guards in `src/server/db.ts`).
    - **Indexes** for case-insensitive uniqueness and query performance.
    - **Row Level Security (RLS)** enabled on all tables with explicit `deny_public_api_*` policies and `REVOKE ALL ... FROM anon, authenticated`, ensuring Supabase's public PostgREST Data API cannot expose or mutate any table.
    - **Initial seed rows**: baseline `router_settings`, initial `published_configs` v1 matching the default OpenWrt firewall template, and bootstrap admin accounts.
@@ -247,22 +248,21 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ## 5. Step 4 — Deploy & Configure Secrets on Vercel
 
-This repository includes [`vercel.json`](../vercel.json) and [`api/index.ts`](../api/index.ts) pre-configured for Vercel:
+This repository builds as a **TanStack Start + Nitro** application ([`vite.config.ts`](../vite.config.ts), [`vercel.json`](../vercel.json)) with unified `/api/*` server routes in [`src/routes/api/$.ts`](../src/routes/api/$.ts):
 
-- `/api/*` requests are routed to [`api/index.ts`](../api/index.ts) (Vercel Serverless Function running the Express API).
-- All other routes serve static Vite assets from `dist/` with SPA fallback to `/index.html`.
+- `/api/*` requests are handled by Nitro via [`src/routes/api/$.ts`](../src/routes/api/$.ts) → [`src/server/api-handler.ts`](../src/server/api-handler.ts).
+- Static client assets and app routes are built into `.output/` (`npm run build`).
 
 ### 5.1 Push Code & Import into Vercel
 
 1. Push your repository to **GitHub**, **GitLab**, or **Bitbucket**.
 2. Sign in at [vercel.com](https://vercel.com) and click **Add New... → Project**.
 3. Import your repository.
-4. Verify **Configure Project** settings (Vercel reads [`vercel.json`](../vercel.json) automatically):
-   - **Framework Preset**: `Vite`
+4. Verify **Configure Project** settings (Nitro's Vercel preset configures output automatically):
+   - **Framework Preset**: `Other` / `Nitro` (or auto-detected)
    - **Root Directory**: `./`
    - **Build Command**: `npm run build`
-   - **Output Directory**: `dist`
-   - **Install Command**: `npm install`
+   - **Install Command**: `npm install` (or `bun install`)
 
 ### 5.2 Add Secrets & Environment Variables in Vercel
 
@@ -326,7 +326,7 @@ vercel env add VITE_FIREBASE_APP_ID production
 
 > [!TIP]
 > **If you added or changed `VITE_FIREBASE_*` after the first deploy:**
-> In **Vercel Dashboard → Deployments**, open the `...` menu on the latest deployment → **Redeploy** (leave "Use existing Build Cache" **unchecked**) so Vite rebuilds `dist/` with the new client variables.
+> In **Vercel Dashboard → Deployments**, open the `...` menu on the latest deployment → **Redeploy** (leave "Use existing Build Cache" **unchecked**) so Vite rebuilds `.output/` with the new client variables.
 
 ---
 
@@ -424,9 +424,9 @@ Schedule config sync every 5 minutes (and optionally heartbeat every minute):
 | --- | --- | --- |
 | `Firebase: Error (auth/unauthorized-domain)` | Your Vercel hostname is not authorized in Firebase. | Add `your-app.vercel.app` (and any custom domain) to **Firebase Console → Authentication → Settings → Authorized domains**. |
 | `403 Access denied for <email>` on login | Invite-only allowlist blocked an uninvited Google account. | Add the email as `ADMIN_EMAIL` in Vercel env vars (and redeploy/reboot) or invite the user from **Settings → Accounts** as an existing `ADMIN`. |
-| User gets signed out randomly across requests on Vercel | `SESSION_SECRET` is unset, so each serverless instance generates a random ephemeral signing key. | Set `SESSION_SECRET` (≥ 16 chars, `openssl rand -hex 32`) in Vercel Environment Variables and redeploy. |
+| `SESSION_SECRET` missing or `< 16` chars in production | `SESSION_SECRET` is required when `NODE_ENV=production` or `VERCEL=1` so sessions remain valid across serverless instances. | Set `SESSION_SECRET` (≥ 16 chars, `openssl rand -hex 32`) in Vercel Environment Variables and redeploy. |
 | `/api/auth/config` shows `"databaseConfigured": false` | Missing `DATABASE_URL`, wrong DB password, or un-encoded special characters. | Verify `DATABASE_URL` in Vercel (Transaction Pooler port `6543`), URL-encode special password characters, and redeploy. |
-| `"schema tables are missing"` | `0001_initial_schema.sql` was not executed on Supabase yet. | Run [`supabase/migrations/0001_initial_schema.sql`](../supabase/migrations/0001_initial_schema.sql) in **Supabase Dashboard → SQL Editor**. |
+| `"schema tables are missing"` | `0001_initial_schema.sql` was not executed on Supabase yet. | Run `0001_initial_schema.sql`, `0002_account_deletion_preserve_history.sql`, and `0003_draft_safety_and_config_snapshots.sql` in **Supabase Dashboard → SQL Editor**. |
 | `MaxClientsInSessionMode` or connection limit errors | Using Session Pooler (`5432`) or Direct DB under serverless traffic. | Switch `DATABASE_URL` to Supabase **Transaction Pooler (port `6543`)**. |
 | Updated `VITE_FIREBASE_*` in Vercel, but frontend still uses old config | `VITE_*` variables are embedded at build time. | Trigger a **Redeploy** in Vercel with build cache disabled. |
 | Router gets `401` / `403` / `503` on `/api/config/*` | `ROUTER_SECRET` mismatch or missing on Vercel. | Ensure `ROUTER_SECRET` in Vercel matches `ROUTER_SECRET` in `/root/openwrt-sync-env.sh` character-for-character. |

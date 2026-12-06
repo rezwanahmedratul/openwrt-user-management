@@ -99,6 +99,12 @@ export class PayloadTooLargeError extends Error {
   }
 }
 
+export class InvalidJsonError extends Error {
+  constructor() {
+    super('Malformed JSON request body');
+  }
+}
+
 export async function readJsonBody(req: Request): Promise<Record<string, unknown>> {
   const contentLength = Number(req.headers.get('content-length') ?? '0');
   if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
@@ -114,8 +120,9 @@ export async function readJsonBody(req: Request): Promise<Record<string, unknown
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
-    return {};
-  } catch {
-    return {};
+    throw new InvalidJsonError();
+  } catch (err) {
+    if (err instanceof InvalidJsonError) throw err;
+    throw new InvalidJsonError();
   }
 }

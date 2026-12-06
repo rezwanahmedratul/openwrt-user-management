@@ -10,6 +10,12 @@ function getSessionSecret(): Buffer {
   if (configured && configured.length >= 16) {
     return crypto.createHash('sha256').update(configured, 'utf8').digest();
   }
+  const isProduction = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  if (isProduction) {
+    throw new Error(
+      'SESSION_SECRET must be configured with at least 16 characters in production.'
+    );
+  }
   return EPHEMERAL_SESSION_KEY;
 }
 

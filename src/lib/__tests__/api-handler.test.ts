@@ -548,4 +548,68 @@ test('router config endpoints normalize baseline firewall newline to match publi
   }
 });
 
+test('dev-token sign-in is rejected unless NODE_ENV=development and ENABLE_DEV_AUTH=true, and malformed JSON returns 400', async () => {
+  const db = createInMemoryTestDb();
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevEnableDevAuth = process.env.ENABLE_DEV_AUTH;
+
+  try {
+    // 1. Unset NODE_ENV must reject dev-token
+    delete process.env.NODE_ENV;
+    delete process.env.ENABLE_DEV_AUTH;
+    const unsetEnvRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'dev-token' }),
+      }),
+      db
+    );
+    assert.equal(unsetEnvRes.status, 401);
+
+    // 2. Production NODE_ENV with ENABLE_DEV_AUTH=true must still reject dev-token
+    process.env.NODE_ENV = 'production';
+    process.env.ENABLE_DEV_AUTH = 'true';
+    const prodRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'dev-token' }),
+      }),
+      db
+    );
+    assert.equal(prodRes.status, 401);
+
+    // 3. Explicit development + ENABLE_DEV_AUTH=true succeeds
+    process.env.NODE_ENV = 'development';
+    process.env.ENABLE_DEV_AUTH = 'true';
+    const devRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'dev-token' }),
+      }),
+      db
+    );
+    assert.equal(devRes.status, 200);
+
+    // 4. Malformed JSON returns 400
+    const badJsonRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{not-valid-json',
+      }),
+      db
+    );
+    assert.equal(badJsonRes.status, 400);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevEnableDevAuth === undefined) delete process.env.ENABLE_DEV_AUTH;
+    else process.env.ENABLE_DEV_AUTH = prevEnableDevAuth;
+    await db.close();
+  }
+});
+
 

@@ -201,25 +201,10 @@ function sortGroups(groups: Group[]): Group[] {
   return [...groups].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 
-export function applyDeviceUpsertToCache(
-  device: Device,
+function syncDerivedDeviceCaches(
+  nextDevices: Device[] | null,
   draftState: DraftStateSummary
 ): void {
-  if (!isBrowser()) return;
-
-  const devCached = getClientCacheEntry<{ devices: Device[]; draftState?: DraftStateSummary }>(
-    CACHE_KEYS.devices
-  );
-  let nextDevices: Device[] | null = null;
-  if (devCached) {
-    const idx = devCached.devices.findIndex((d) => d.id === device.id);
-    nextDevices =
-      idx >= 0
-        ? sortDevices(devCached.devices.map((d) => (d.id === device.id ? device : d)))
-        : sortDevices([...devCached.devices, device]);
-    syncDevicesCache(nextDevices, draftState);
-  }
-
   const grpCached = getClientCacheEntry<{ groups: Group[]; draftState?: DraftStateSummary }>(
     CACHE_KEYS.groups
   );
@@ -263,6 +248,28 @@ export function applyDeviceUpsertToCache(
   ]);
 }
 
+export function applyDeviceUpsertToCache(
+  device: Device,
+  draftState: DraftStateSummary
+): void {
+  if (!isBrowser()) return;
+
+  const devCached = getClientCacheEntry<{ devices: Device[]; draftState?: DraftStateSummary }>(
+    CACHE_KEYS.devices
+  );
+  let nextDevices: Device[] | null = null;
+  if (devCached) {
+    const idx = devCached.devices.findIndex((d) => d.id === device.id);
+    nextDevices =
+      idx >= 0
+        ? sortDevices(devCached.devices.map((d) => (d.id === device.id ? device : d)))
+        : sortDevices([...devCached.devices, device]);
+    syncDevicesCache(nextDevices, draftState);
+  }
+
+  syncDerivedDeviceCaches(nextDevices, draftState);
+}
+
 export function applyDeviceDeleteToCache(
   deviceId: string,
   draftState: DraftStateSummary
@@ -278,47 +285,7 @@ export function applyDeviceDeleteToCache(
     syncDevicesCache(nextDevices, draftState);
   }
 
-  const grpCached = getClientCacheEntry<{ groups: Group[]; draftState?: DraftStateSummary }>(
-    CACHE_KEYS.groups
-  );
-  if (grpCached && nextDevices) {
-    syncGroupsCache(recalcGroupCounts(grpCached.groups, nextDevices), draftState);
-  } else if (grpCached) {
-    invalidateClientCacheKeys([CACHE_KEYS.groups]);
-  }
-
-  const dashCached = getClientCacheEntry<DashboardResponse>(CACHE_KEYS.dashboard);
-  if (dashCached) {
-    if (nextDevices) {
-      const nextGroups = recalcGroupCounts(dashCached.groups, nextDevices);
-      const allowedDevices = nextDevices.filter((d) => d.enabled).length;
-      setClientCacheEntry<DashboardResponse>(
-        CACHE_KEYS.dashboard,
-        {
-          ...dashCached,
-          groups: nextGroups,
-          draftState,
-          stats: {
-            ...dashCached.stats,
-            totalDevices: nextDevices.length,
-            allowedDevices,
-            blockedDevices: nextDevices.length - allowedDevices,
-            ungroupedCount: nextDevices.filter((d) => d.groupId === null).length,
-          },
-        },
-        CLIENT_CACHE_TTL.dashboardMs
-      );
-    } else {
-      invalidateClientCacheKeys([CACHE_KEYS.dashboard]);
-    }
-  }
-
-  invalidateClientCacheKeys([
-    CACHE_KEYS.configPreview,
-    CACHE_KEYS.draftActions,
-    `${CACHE_KEYS.adminLogsPrefix}*`,
-    `${CACHE_KEYS.dupCheckPrefix}*`,
-  ]);
+  syncDerivedDeviceCaches(nextDevices, draftState);
 }
 
 export function applyGroupUpsertToCache(

@@ -161,7 +161,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({
                 <thead>
                   <tr className="border-b border-hairline bg-surface-2/60 text-ink-muted">
                     <th className="py-3 px-4 font-medium">Time</th>
-                    <th className="py-3 px-4 font-medium">User</th>
+                    <th className="py-3 px-4 font-medium">Account</th>
                     <th className="py-3 px-4 font-medium">Action</th>
                     <th className="py-3 px-4 font-medium">Type</th>
                     <th className="py-3 px-4 font-medium">Details</th>

@@ -328,7 +328,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-ink-subtle">Clients</div>
+                    <div className="text-[11px] text-ink-subtle">Active Leases</div>
                     <div className="text-sm font-mono font-semibold text-ink tabular-nums mt-0.5">
                       {heartbeat.clientCount}
                     </div>

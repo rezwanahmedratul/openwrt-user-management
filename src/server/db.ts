@@ -237,9 +237,12 @@ export function buildPgPoolConfig(
     // Keep raw connectionString if URL parsing fails
   }
 
+  const rejectUnauthorized =
+    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true';
+
   return {
     connectionString: cleanUrl,
-    ssl: isLocal || sslDisabled ? false : { rejectUnauthorized: false },
+    ssl: isLocal || sslDisabled ? false : { rejectUnauthorized },
     max: serverless ? 5 : 10,
     idleTimeoutMillis: serverless ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
@@ -795,26 +798,33 @@ function mapPublishedMetaRow(row: Record<string, unknown>): PublishedConfigMeta 
 }
 
 export async function getLatestPublishedMeta(
-  db: DbQueryClient
+  db: DbQueryClient,
+  options: { bypassCache?: boolean } = {}
 ): Promise<PublishedConfigMeta | null> {
+  const queryLatest = async (): Promise<PublishedConfigMeta | null> => {
+    const row = await db.queryOne<Record<string, unknown>>(`
+      SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+             p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+             p.created_at, a.name as published_by_name
+      FROM published_configs p
+      LEFT JOIN accounts a ON a.id = p.published_by_id
+      ORDER BY p.version DESC
+      LIMIT 1
+    `);
+
+    return row ? mapPublishedMetaRow(row) : null;
+  };
+
+  if (options.bypassCache) {
+    return queryLatest();
+  }
+
   return cachedRead(
     db,
     'publishedMeta',
     'published:meta:latest',
     SERVER_CACHE_TTL.publishedMetaMs,
-    async () => {
-      const row = await db.queryOne<Record<string, unknown>>(`
-        SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
-               p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
-               p.created_at, a.name as published_by_name
-        FROM published_configs p
-        LEFT JOIN accounts a ON a.id = p.published_by_id
-        ORDER BY p.version DESC
-        LIMIT 1
-      `);
-
-      return row ? mapPublishedMetaRow(row) : null;
-    }
+    queryLatest
   );
 }
 
@@ -880,9 +890,12 @@ export async function getPublishedConfigByVersion(
 }
 
 export async function getLatestPublishedConfig(
-  db: DbQueryClient
+  db: DbQueryClient,
+  options: { bypassMetaCache?: boolean } = {}
 ): Promise<PublishedConfig | null> {
-  const meta = await getLatestPublishedMeta(db);
+  const meta = await getLatestPublishedMeta(db, {
+    bypassCache: options.bypassMetaCache,
+  });
   if (!meta) return null;
 
   const cached = getPublishedBodyFromCache(meta.version, meta.hash);
@@ -917,6 +930,26 @@ export async function getLatestPublishedConfig(
   };
 }
 
+export type DraftActionMeta = Omit<DraftAction, 'inversePayload' | 'forwardPayload'>;
+
+function mapDraftActionMetaRow(r: Record<string, unknown>): DraftActionMeta {
+  const label = r.actor_label ? String(r.actor_label) : null;
+  return {
+    id: String(r.id),
+    seq: Number(r.seq),
+    actorId: r.actor_id ? String(r.actor_id) : null,
+    actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
+    actorLabel: label,
+    actionType: String(r.action_type),
+    summary: String(r.summary),
+    entityKeys: parseJsonStringArray(r.entity_keys),
+    targetGroupIds: parseJsonStringArray(r.target_group_ids),
+    undone: Boolean(r.undone),
+    undoneByAdmin: Boolean(r.undone_by_admin),
+    createdAt: toIsoString(r.created_at),
+  };
+}
+
 export async function listDraftActions(db: DbQueryClient): Promise<DraftAction[]> {
   return cachedRead(db, 'drafts', 'drafts:all', SERVER_CACHE_TTL.entityMs, async () => {
     const rows = await db.queryAll<Record<string, unknown>>(`
@@ -926,29 +959,13 @@ export async function listDraftActions(db: DbQueryClient): Promise<DraftAction[]
       ORDER BY da.seq ASC
     `);
 
-    return rows.map((r) => {
-      const label = r.actor_label ? String(r.actor_label) : null;
-      return {
-        id: String(r.id),
-        seq: Number(r.seq),
-        actorId: r.actor_id ? String(r.actor_id) : null,
-        actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
-        actorLabel: label,
-        actionType: String(r.action_type),
-        summary: String(r.summary),
-        inversePayload: parseJsonRecord(r.inverse_payload),
-        forwardPayload: parseJsonRecord(r.forward_payload),
-        entityKeys: parseJsonStringArray(r.entity_keys),
-        targetGroupIds: parseJsonStringArray(r.target_group_ids),
-        undone: Boolean(r.undone),
-        undoneByAdmin: Boolean(r.undone_by_admin),
-        createdAt: toIsoString(r.created_at),
-      };
-    });
+    return rows.map((r) => ({
+      ...mapDraftActionMetaRow(r),
+      inversePayload: parseJsonRecord(r.inverse_payload),
+      forwardPayload: parseJsonRecord(r.forward_payload),
+    }));
   });
 }
-
-export type DraftActionMeta = Omit<DraftAction, 'inversePayload' | 'forwardPayload'>;
 
 export async function listDraftActionMeta(db: DbQueryClient): Promise<DraftActionMeta[]> {
   return cachedRead(db, 'drafts', 'drafts:meta', SERVER_CACHE_TTL.entityMs, async () => {
@@ -961,23 +978,7 @@ export async function listDraftActionMeta(db: DbQueryClient): Promise<DraftActio
       ORDER BY da.seq ASC
     `);
 
-    return rows.map((r) => {
-      const label = r.actor_label ? String(r.actor_label) : null;
-      return {
-        id: String(r.id),
-        seq: Number(r.seq),
-        actorId: r.actor_id ? String(r.actor_id) : null,
-        actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
-        actorLabel: label,
-        actionType: String(r.action_type),
-        summary: String(r.summary),
-        entityKeys: parseJsonStringArray(r.entity_keys),
-        targetGroupIds: parseJsonStringArray(r.target_group_ids),
-        undone: Boolean(r.undone),
-        undoneByAdmin: Boolean(r.undone_by_admin),
-        createdAt: toIsoString(r.created_at),
-      };
-    });
+    return rows.map(mapDraftActionMetaRow);
   });
 }
 

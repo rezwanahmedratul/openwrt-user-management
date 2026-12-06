@@ -170,7 +170,7 @@ export const RouterPage: React.FC<RouterPageProps> = ({
         </div>
 
         <div className="p-4 lg:p-5 rounded-2xl card-surface space-y-1.5">
-          <div className="text-xs font-medium text-ink-muted">Clients</div>
+          <div className="text-xs font-medium text-ink-muted">Active Leases</div>
           <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
             {heartbeat ? heartbeat.clientCount : '—'}
           </div>
