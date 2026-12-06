@@ -33,14 +33,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // Invite form state
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<AccountRole>('MEMBER');
   const [invitePerms, setInvitePerms] = useState<Record<string, MatrixPerm>>({});
   const [inviting, setInviting] = useState(false);
 
-  // Track inline permission edits per account
   const [permMatrix, setPermMatrix] = useState<Record<string, Record<string, MatrixPerm>>>({});
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
 
@@ -83,7 +81,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       const res = await api.updateAdminSettings({ allowAllMode: nextAllowAll });
       setSettings(res.settings);
       onDraftStateChange(res.draftState);
-      onNotify(`${nextAllowAll ? 'Enabled' : 'Disabled'} Allow All Mode in draft`);
+      onNotify(`Allow All Mode ${nextAllowAll ? 'enabled' : 'disabled'}`);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to update Allow All Mode', 'error');
     } finally {
@@ -97,7 +95,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       const res = await api.updateAdminSettings({ baseFirewallTemplate: templateDraft });
       setSettings(res.settings);
       onDraftStateChange(res.draftState);
-      onNotify('Saved Base Firewall Template to draft');
+      onNotify('Saved firewall template');
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to save template', 'error');
     } finally {
@@ -159,7 +157,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           : [];
 
       await api.updateAccount(acc.id, { role, status, permissions });
-      onNotify(`Updated permissions for ${acc.email}`);
+      onNotify(`Updated ${acc.email}`);
       await load();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to update account', 'error');
@@ -175,41 +173,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onNotify(`Removed ${acc.email}`);
       await load();
     } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to delete account', 'error');
+      onNotify(err instanceof ApiError ? err.message : 'Failed to remove account', 'error');
     } finally {
       setBusyAccountId(null);
     }
   };
 
   if (loading || !settings) {
-    return <div className="h-96 rounded-lg border border-hairline bg-surface animate-pulse" />;
+    return (
+      <div className="space-y-5">
+        <div className="h-24 rounded-2xl card-surface animate-pulse" />
+        <div className="h-80 rounded-2xl card-surface animate-pulse" />
+      </div>
+    );
   }
 
   const templateDirty = templateDraft !== settings.baseFirewallTemplate;
 
   return (
-    <div className="space-y-8">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Settings</h1>
-        <p className="text-sm text-ink-muted">
-          Control global firewall modes, invite operators, assign group permissions, and edit the Base Firewall Template.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
+        Settings
+      </h1>
 
-      {/* Section 1: Allow All Mode */}
-      <section className="border border-hairline rounded-lg bg-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1 max-w-2xl">
+      {/* Allow All Mode */}
+      <section className="rounded-2xl card-surface p-4 sm:p-5 flex items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            <ShieldAlert className="h-4 w-4 text-ink-muted shrink-0" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-ink">Allow All Mode</h2>
           </div>
-          <p className="text-xs text-ink-muted leading-relaxed">
-            When enabled, appends <code className="font-mono">config forwarding (lan -&gt; wan)</code> to the generated firewall configuration, granting internet access to every LAN device regardless of allowlist state.
+          <p className="text-xs text-ink-muted">
+            Bypass allowlists and grant internet access to all LAN devices.
           </p>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          <span className={`text-xs font-medium ${settings.allowAllMode ? 'text-status-warn' : 'text-ink-subtle'}`}>
-            {settings.allowAllMode ? 'Enabled' : 'Disabled'}
+          <span className={`hidden sm:inline text-xs font-medium ${settings.allowAllMode ? 'text-status-warn' : 'text-ink-subtle'}`}>
+            {settings.allowAllMode ? 'On' : 'Off'}
           </span>
           <ToggleSwitch
             checked={settings.allowAllMode}
@@ -220,21 +220,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Section 2: Invited Accounts & Group Permissions Matrix */}
-      <section className="border border-hairline rounded-lg bg-surface overflow-hidden">
-        <div className="px-5 py-4 border-b border-hairline">
-          <h2 className="text-sm font-semibold text-ink">Operator Accounts &amp; Group Permissions</h2>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Invite-only allowlist. MEMBER accounts only see and manage explicitly assigned groups.
-          </p>
+      {/* Accounts & Permissions */}
+      <section className="rounded-2xl card-surface overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink">Accounts</h2>
+          <span className="text-xs text-ink-subtle tabular-nums">{accounts.length}</span>
         </div>
 
         {/* Invite Form */}
-        <form onSubmit={handleInviteSubmit} className="p-5 border-b border-hairline bg-surface-2/40 space-y-4">
+        <form onSubmit={handleInviteSubmit} className="p-4 sm:p-5 border-b border-hairline bg-surface-2/40 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-5 space-y-1">
-              <label htmlFor="invite-email" className="block text-xs font-medium text-ink">
-                Google Email
+              <label htmlFor="invite-email" className="block text-xs font-medium text-ink-muted">
+                Email
               </label>
               <input
                 id="invite-email"
@@ -242,13 +240,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 required
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="operator@gmail.com"
-                className="w-full h-9 rounded-md border border-hairline-strong bg-canvas px-3 text-xs text-ink placeholder:text-ink-subtle"
+                placeholder="user@gmail.com"
+                className="w-full h-11 sm:h-9 rounded-xl border border-hairline-strong bg-canvas px-3 text-sm sm:text-xs text-ink placeholder:text-ink-subtle"
               />
             </div>
             <div className="sm:col-span-3 space-y-1">
-              <label htmlFor="invite-name" className="block text-xs font-medium text-ink">
-                Display Name
+              <label htmlFor="invite-name" className="block text-xs font-medium text-ink-muted">
+                Name
               </label>
               <input
                 id="invite-name"
@@ -256,28 +254,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 value={inviteName}
                 onChange={(e) => setInviteName(e.target.value)}
                 placeholder="Optional"
-                className="w-full h-9 rounded-md border border-hairline-strong bg-canvas px-3 text-xs text-ink placeholder:text-ink-subtle"
+                className="w-full h-11 sm:h-9 rounded-xl border border-hairline-strong bg-canvas px-3 text-sm sm:text-xs text-ink placeholder:text-ink-subtle"
               />
             </div>
             <div className="sm:col-span-2 space-y-1">
-              <label htmlFor="invite-role" className="block text-xs font-medium text-ink">
+              <label htmlFor="invite-role" className="block text-xs font-medium text-ink-muted">
                 Role
               </label>
               <select
                 id="invite-role"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as AccountRole)}
-                className="w-full h-9 rounded-md border border-hairline-strong bg-canvas px-2.5 text-xs text-ink"
+                className="w-full h-11 sm:h-9 rounded-xl border border-hairline-strong bg-canvas px-2.5 text-sm sm:text-xs text-ink"
               >
-                <option value="MEMBER">MEMBER</option>
-                <option value="ADMIN">ADMIN</option>
+                <option value="MEMBER">Member</option>
+                <option value="ADMIN">Admin</option>
               </select>
             </div>
-            <div className="sm:col-span-2 flex items-end">
+            <div className="hidden sm:flex sm:col-span-2 items-end">
               <button
                 type="submit"
                 disabled={inviting || !inviteEmail.trim()}
-                className="w-full h-9 px-3 rounded-md bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:bg-surface-2 disabled:text-ink-subtle disabled:border disabled:border-hairline disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="w-full h-9 px-3 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{inviting ? 'Inviting…' : 'Invite'}</span>
@@ -286,11 +284,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
 
           {inviteRole === 'MEMBER' && groups.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <span className="text-xs text-ink-muted">Initial group access:</span>
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2.5 pt-1">
+              <span className="text-xs text-ink-subtle">Group access:</span>
               {groups.map((g) => (
-                <label key={g.id} className="inline-flex items-center gap-1.5 text-xs text-ink">
-                  <span className="text-ink-muted">{g.name}:</span>
+                <label key={g.id} className="flex items-center justify-between sm:inline-flex gap-2 text-xs text-ink">
+                  <span className="text-ink-muted truncate">{g.name}</span>
                   <select
                     aria-label={`Initial permission for ${g.name}`}
                     value={invitePerms[g.id] ?? 'NONE'}
@@ -300,7 +298,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         [g.id]: e.target.value as MatrixPerm,
                       }))
                     }
-                    className="h-7 rounded border border-hairline-strong bg-canvas px-2 text-xs text-ink"
+                    className="h-9 sm:h-8 rounded-lg border border-hairline-strong bg-canvas px-2.5 text-xs text-ink"
                   >
                     <option value="NONE">None</option>
                     <option value="VIEW">View</option>
@@ -310,22 +308,31 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               ))}
             </div>
           )}
+
+          <button
+            type="submit"
+            disabled={inviting || !inviteEmail.trim()}
+            className="sm:hidden w-full h-12 px-4 rounded-xl bg-accent text-on-accent text-sm font-semibold hover:bg-accent-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>{inviting ? 'Inviting…' : 'Invite'}</span>
+          </button>
         </form>
 
-        {/* Accounts & Group Permission Matrix Table */}
-        <div className="overflow-x-auto">
+        {/* Desktop Accounts Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-hairline bg-surface-2 text-ink-muted">
-                <th className="py-2.5 px-4 font-medium">Account</th>
-                <th className="py-2.5 px-4 font-medium">Role</th>
-                <th className="py-2.5 px-4 font-medium">Status</th>
+              <tr className="border-b border-hairline bg-surface-2/60 text-ink-muted">
+                <th className="py-3 px-4 font-medium">Account</th>
+                <th className="py-3 px-4 font-medium">Role</th>
+                <th className="py-3 px-4 font-medium">Status</th>
                 {groups.map((g) => (
-                  <th key={g.id} className="py-2.5 px-3 font-medium whitespace-nowrap">
+                  <th key={g.id} className="py-3 px-3 font-medium whitespace-nowrap">
                     {g.name}
                   </th>
                 ))}
-                <th className="py-2.5 px-4 font-medium text-right">Actions</th>
+                <th className="py-3 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline">
@@ -348,10 +355,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         onChange={(e) =>
                           void handleSaveAccount(acc, { role: e.target.value as AccountRole })
                         }
-                        className="h-8 rounded border border-hairline-strong bg-canvas px-2 text-xs text-ink disabled:opacity-50"
+                        className="h-8 rounded-lg border border-hairline-strong bg-canvas px-2 text-xs text-ink disabled:opacity-50"
                       >
-                        <option value="ADMIN">ADMIN</option>
-                        <option value="MEMBER">MEMBER</option>
+                        <option value="ADMIN">Admin</option>
+                        <option value="MEMBER">Member</option>
                       </select>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -364,7 +371,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             status: e.target.value as 'ACTIVE' | 'DISABLED',
                           })
                         }
-                        className="h-8 rounded border border-hairline-strong bg-canvas px-2 text-xs text-ink disabled:opacity-50"
+                        className="h-8 rounded-lg border border-hairline-strong bg-canvas px-2 text-xs text-ink disabled:opacity-50"
                       >
                         <option value="ACTIVE">Active</option>
                         <option value="DISABLED">Disabled</option>
@@ -373,7 +380,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     {groups.map((g) => (
                       <td key={g.id} className="py-3 px-3 whitespace-nowrap">
                         {acc.role === 'ADMIN' ? (
-                          <span className="text-ink-subtle font-mono">FULL</span>
+                          <span className="text-ink-subtle">Full</span>
                         ) : (
                           <select
                             aria-label={`${g.name} permission for ${acc.email}`}
@@ -386,7 +393,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                                 [acc.id]: { ...(prev[acc.id] ?? {}), [g.id]: nextLevel },
                               }));
                             }}
-                            className="h-8 rounded border border-hairline-strong bg-canvas px-2 text-xs text-ink"
+                            className="h-8 rounded-lg border border-hairline-strong bg-canvas px-2 text-xs text-ink"
                           >
                             <option value="NONE">None</option>
                             <option value="VIEW">View</option>
@@ -402,7 +409,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             type="button"
                             disabled={busyAccountId === acc.id}
                             onClick={() => void handleSaveAccount(acc)}
-                            className="h-8 px-2.5 rounded-md border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
+                            className="h-8 px-3 rounded-lg border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
                           >
                             Save
                           </button>
@@ -413,7 +420,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             disabled={busyAccountId === acc.id}
                             onClick={() => void handleDeleteAccount(acc)}
                             aria-label={`Remove account ${acc.email}`}
-                            className="h-8 w-8 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-status-err hover:bg-surface-hover"
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-err hover:bg-surface-hover"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -426,26 +433,124 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Mobile Account Cards */}
+        <div className="md:hidden divide-y divide-hairline">
+          {accounts.map((acc) => {
+            const isSelf = acc.id === currentAccount.id;
+            const rowPerms = permMatrix[acc.id] ?? {};
+            return (
+              <div key={acc.id} className="p-4 space-y-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-ink truncate">
+                      {acc.name} {isSelf && <span className="text-ink-subtle font-normal">(You)</span>}
+                    </div>
+                    <div className="font-mono text-xs text-ink-subtle truncate">{acc.email}</div>
+                  </div>
+                  {!isSelf && (
+                    <button
+                      type="button"
+                      disabled={busyAccountId === acc.id}
+                      onClick={() => void handleDeleteAccount(acc)}
+                      aria-label={`Remove account ${acc.email}`}
+                      className="h-10 w-10 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-xl text-ink-muted hover:text-status-err active:bg-surface-hover shrink-0"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-ink-subtle">Role</span>
+                    <select
+                      aria-label={`Role for ${acc.email}`}
+                      disabled={busyAccountId === acc.id || isSelf}
+                      value={acc.role}
+                      onChange={(e) =>
+                        void handleSaveAccount(acc, { role: e.target.value as AccountRole })
+                      }
+                      className="w-full h-11 rounded-xl border border-hairline-strong bg-canvas px-3 text-xs text-ink disabled:opacity-50"
+                    >
+                      <option value="ADMIN">Admin</option>
+                      <option value="MEMBER">Member</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-ink-subtle">Status</span>
+                    <select
+                      aria-label={`Status for ${acc.email}`}
+                      disabled={busyAccountId === acc.id || isSelf}
+                      value={acc.status}
+                      onChange={(e) =>
+                        void handleSaveAccount(acc, {
+                          status: e.target.value as 'ACTIVE' | 'DISABLED',
+                        })
+                      }
+                      className="w-full h-11 rounded-xl border border-hairline-strong bg-canvas px-3 text-xs text-ink disabled:opacity-50"
+                    >
+                      <option value="ACTIVE">Active</option>
+                      <option value="DISABLED">Disabled</option>
+                    </select>
+                  </div>
+                </div>
+
+                {acc.role === 'MEMBER' && groups.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {groups.map((g) => (
+                      <div key={g.id} className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-ink-muted truncate">{g.name}</span>
+                        <select
+                          aria-label={`${g.name} permission for ${acc.email}`}
+                          disabled={busyAccountId === acc.id}
+                          value={rowPerms[g.id] ?? 'NONE'}
+                          onChange={(e) => {
+                            const nextLevel = e.target.value as MatrixPerm;
+                            setPermMatrix((prev) => ({
+                              ...prev,
+                              [acc.id]: { ...(prev[acc.id] ?? {}), [g.id]: nextLevel },
+                            }));
+                          }}
+                          className="h-10 rounded-xl border border-hairline-strong bg-canvas px-3 text-xs text-ink"
+                        >
+                          <option value="NONE">None</option>
+                          <option value="VIEW">View</option>
+                          <option value="MANAGE">Manage</option>
+                        </select>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={busyAccountId === acc.id}
+                      onClick={() => void handleSaveAccount(acc)}
+                      className="w-full h-11 rounded-xl border border-hairline-strong bg-canvas text-xs font-semibold text-ink active:bg-surface-hover mt-1"
+                    >
+                      Save Permissions
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </section>
 
-      {/* Section 3: Base Firewall Template Editor */}
-      <section className="border border-hairline rounded-lg bg-surface overflow-hidden">
-        <div className="px-5 py-4 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
+      {/* Base Firewall Template */}
+      <section className="rounded-2xl card-surface overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2.5">
             <h2 className="text-sm font-semibold text-ink">Base Firewall Template</h2>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Static OpenWrt UCI defaults, zones, and WAN input rules prepended to generated device rules.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
             <span className="text-xs font-mono text-ink-subtle tabular-nums">
               {templateDraft.split('\n').length} lines
             </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             {templateDirty && (
               <button
                 type="button"
                 onClick={() => setTemplateDraft(settings.baseFirewallTemplate)}
-                className="h-8 px-3 rounded-md border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover whitespace-nowrap"
+                className="flex-1 sm:flex-none h-10 sm:h-8 px-3.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover whitespace-nowrap"
               >
                 Revert
               </button>
@@ -454,21 +559,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="button"
               disabled={!templateDirty || savingSettings}
               onClick={() => void handleSaveTemplate()}
-              className="h-8 px-3 rounded-md bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:bg-surface-2 disabled:text-ink-subtle disabled:border disabled:border-hairline disabled:cursor-not-allowed inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="flex-1 sm:flex-none h-10 sm:h-8 px-3.5 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Save Template</span>
+              <span>Save</span>
             </button>
           </div>
         </div>
         <div className="p-4">
           <textarea
-            aria-label="Base Firewall Template UCI configuration"
-            rows={14}
+            aria-label="Base Firewall Template"
+            rows={12}
             spellCheck={false}
             value={templateDraft}
             onChange={(e) => setTemplateDraft(e.target.value)}
-            className="w-full rounded-md border border-hairline-strong bg-canvas p-3.5 font-mono text-xs leading-6 text-ink focus:border-ink"
+            className="w-full rounded-xl border border-hairline-strong bg-canvas p-3.5 font-mono text-xs leading-6 text-ink focus:border-ink"
           />
         </div>
       </section>

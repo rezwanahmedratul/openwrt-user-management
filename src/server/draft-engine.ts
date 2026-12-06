@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite';
 import {
   computeConfigHash,
   generateEthers,
@@ -13,6 +12,8 @@ import type {
   PublishedConfig,
 } from '../lib/types';
 import {
+  type DbClient,
+  type DbQueryClient,
   getLatestHeartbeat,
   getLatestPublishedConfig,
   getRouterSettings,
@@ -74,15 +75,17 @@ export type MutationOp =
       allowAllMode: boolean;
     };
 
-export function buildDraftConfig(db: DatabaseSync): {
+export async function buildDraftConfig(db: DbQueryClient): Promise<{
   firewallText: string;
   ethersText: string;
   hash: string;
   allowAllMode: boolean;
-} {
-  const settings = getRouterSettings(db);
-  const groups = listAllGroups(db);
-  const devices = listAllDevices(db);
+}> {
+  const [settings, groups, devices] = await Promise.all([
+    getRouterSettings(db),
+    listAllGroups(db),
+    listAllDevices(db),
+  ]);
   const firewallText = generateFirewall({
     baseFirewallTemplate: settings.baseFirewallTemplate,
     groups,
@@ -99,42 +102,46 @@ export function buildDraftConfig(db: DatabaseSync): {
   };
 }
 
-export function refreshUnpublishedFlag(db: DatabaseSync): boolean {
-  const draft = buildDraftConfig(db);
-  const published = getLatestPublishedConfig(db);
+export async function refreshUnpublishedFlag(db: DbQueryClient): Promise<boolean> {
+  const [draft, published] = await Promise.all([
+    buildDraftConfig(db),
+    getLatestPublishedConfig(db),
+  ]);
   const hasChanges = !published || published.hash !== draft.hash;
-  db.prepare(
-    'UPDATE router_settings SET has_unpublished_changes = ?, updated_at = ? WHERE id = 1'
-  ).run(hasChanges ? 1 : 0, new Date().toISOString());
+  await db.execute(
+    'UPDATE router_settings SET has_unpublished_changes = ?, updated_at = ? WHERE id = 1',
+    [db.bool(hasChanges), new Date().toISOString()]
+  );
   return hasChanges;
 }
 
-export function applyMutationOp(db: DatabaseSync, op: MutationOp): void {
+export async function applyMutationOp(db: DbQueryClient, op: MutationOp): Promise<void> {
   const now = new Date().toISOString();
 
   switch (op.kind) {
     case 'device.upsert': {
       const d = op.device;
-      db.prepare(`
-        INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          mac = excluded.mac,
-          name = excluded.name,
-          enabled = excluded.enabled,
-          group_id = excluded.group_id,
-          updated_at = excluded.updated_at
-      `).run(d.id, d.mac, d.name, d.enabled ? 1 : 0, d.groupId, d.createdAt, now);
+      await db.execute(
+        `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           mac = excluded.mac,
+           name = excluded.name,
+           enabled = excluded.enabled,
+           group_id = excluded.group_id,
+           updated_at = excluded.updated_at`,
+        [d.id, d.mac, d.name, db.bool(d.enabled), d.groupId, d.createdAt, now]
+      );
       return;
     }
 
     case 'device.delete': {
-      db.prepare('DELETE FROM devices WHERE id = ?').run(op.id);
+      await db.execute('DELETE FROM devices WHERE id = ?', [op.id]);
       return;
     }
 
     case 'devices.bulk_upsert': {
-      const stmt = db.prepare(`
+      const sql = `
         INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
@@ -143,115 +150,135 @@ export function applyMutationOp(db: DatabaseSync, op: MutationOp): void {
           enabled = excluded.enabled,
           group_id = excluded.group_id,
           updated_at = excluded.updated_at
-      `);
+      `;
       for (const d of op.devices) {
-        stmt.run(d.id, d.mac, d.name, d.enabled ? 1 : 0, d.groupId, d.createdAt, now);
+        await db.execute(sql, [
+          d.id,
+          d.mac,
+          d.name,
+          db.bool(d.enabled),
+          d.groupId,
+          d.createdAt,
+          now,
+        ]);
       }
       return;
     }
 
     case 'devices.bulk_delete': {
-      const stmt = db.prepare('DELETE FROM devices WHERE id = ?');
       for (const id of op.ids) {
-        stmt.run(id);
+        await db.execute('DELETE FROM devices WHERE id = ?', [id]);
       }
       return;
     }
 
     case 'group.upsert': {
       const g = op.group;
-      db.prepare(`
-        INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          description = excluded.description,
-          enabled = excluded.enabled,
-          start_date = excluded.start_date,
-          stop_date = excluded.stop_date,
-          start_time = excluded.start_time,
-          stop_time = excluded.stop_time,
-          weekdays = excluded.weekdays,
-          updated_at = excluded.updated_at
-      `).run(
-        g.id,
-        g.name,
-        g.description,
-        g.enabled ? 1 : 0,
-        g.startDate,
-        g.stopDate,
-        g.startTime,
-        g.stopTime,
-        g.weekdays.join(','),
-        g.createdAt,
-        now
+      await db.execute(
+        `INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           description = excluded.description,
+           enabled = excluded.enabled,
+           start_date = excluded.start_date,
+           stop_date = excluded.stop_date,
+           start_time = excluded.start_time,
+           stop_time = excluded.stop_time,
+           weekdays = excluded.weekdays,
+           updated_at = excluded.updated_at`,
+        [
+          g.id,
+          g.name,
+          g.description,
+          db.bool(g.enabled),
+          g.startDate,
+          g.stopDate,
+          g.startTime,
+          g.stopTime,
+          g.weekdays.join(','),
+          g.createdAt,
+          now,
+        ]
       );
 
       if (op.restoreDeviceIds && op.restoreDeviceIds.length > 0) {
-        const updateDev = db.prepare('UPDATE devices SET group_id = ?, updated_at = ? WHERE id = ?');
         for (const devId of op.restoreDeviceIds) {
-          updateDev.run(g.id, now, devId);
+          await db.execute('UPDATE devices SET group_id = ?, updated_at = ? WHERE id = ?', [
+            g.id,
+            now,
+            devId,
+          ]);
         }
       }
       return;
     }
 
     case 'group.delete': {
-      db.prepare('DELETE FROM groups WHERE id = ?').run(op.id);
+      await db.execute('DELETE FROM groups WHERE id = ?', [op.id]);
       return;
     }
 
     case 'settings.update': {
-      db.prepare(`
-        UPDATE router_settings
-        SET base_firewall_template = ?, allow_all_mode = ?, updated_at = ?
-        WHERE id = 1
-      `).run(op.baseFirewallTemplate, op.allowAllMode ? 1 : 0, now);
+      await db.execute(
+        `UPDATE router_settings
+         SET base_firewall_template = ?, allow_all_mode = ?, updated_at = ?
+         WHERE id = 1`,
+        [op.baseFirewallTemplate, db.bool(op.allowAllMode), now]
+      );
       return;
     }
   }
 }
 
-export function recordDraftAction(
-  db: DatabaseSync,
+export async function recordDraftAction(
+  db: DbQueryClient,
   account: Account,
   actionType: string,
   summary: string,
   inverseOp: MutationOp,
   forwardOp: MutationOp
-): void {
-  // Prune any undone redo entries that belong to this actor (or all if ADMIN)
+): Promise<void> {
   if (account.role === 'ADMIN') {
-    db.prepare('DELETE FROM draft_actions WHERE undone = 1').run();
+    await db.execute('DELETE FROM draft_actions WHERE undone = TRUE');
   } else {
-    db.prepare('DELETE FROM draft_actions WHERE undone = 1 AND actor_id = ?').run(account.id);
+    await db.execute('DELETE FROM draft_actions WHERE undone = TRUE AND actor_id = ?', [
+      account.id,
+    ]);
   }
 
-  db.prepare(`
-    INSERT INTO draft_actions (id, actor_id, action_type, summary, inverse_payload, forward_payload, undone, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-  `).run(
-    newId('drf'),
-    account.id,
-    actionType,
-    summary,
-    JSON.stringify(inverseOp),
-    JSON.stringify(forwardOp),
-    new Date().toISOString()
+  await db.execute(
+    `INSERT INTO draft_actions (id, actor_id, action_type, summary, inverse_payload, forward_payload, undone, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      newId('drf'),
+      account.id,
+      actionType,
+      summary,
+      JSON.stringify(inverseOp),
+      JSON.stringify(forwardOp),
+      db.bool(false),
+      new Date().toISOString(),
+    ]
   );
 
-  refreshUnpublishedFlag(db);
+  await refreshUnpublishedFlag(db);
 }
 
-export function getDraftStateSummary(db: DatabaseSync, account: Account): DraftStateSummary {
-  const settings = getRouterSettings(db);
-  const actions = listDraftActions(db);
+export async function getDraftStateSummary(
+  db: DbQueryClient,
+  account: Account
+): Promise<DraftStateSummary> {
+  const [settings, actions, published, heartbeat] = await Promise.all([
+    getRouterSettings(db),
+    listDraftActions(db),
+    getLatestPublishedConfig(db),
+    getLatestHeartbeat(db),
+  ]);
   const undoCandidate = [...actions]
     .reverse()
     .find((a) => !a.undone && canUndoRedoAction(account, a));
   const redoCandidate = actions.find((a) => a.undone && canUndoRedoAction(account, a));
-  const published = getLatestPublishedConfig(db);
-  const heartbeat = getLatestHeartbeat(db);
   const pendingActionCount = actions.filter((a) => !a.undone).length;
 
   return {
@@ -269,110 +296,101 @@ export function getDraftStateSummary(db: DatabaseSync, account: Account): DraftS
   };
 }
 
-export function undoDraftAction(
-  db: DatabaseSync,
+export async function undoDraftAction(
+  db: DbClient,
   account: Account
-): { action: DraftAction; draftState: DraftStateSummary } | null {
-  const actions = listDraftActions(db);
+): Promise<{ action: DraftAction; draftState: DraftStateSummary } | null> {
+  const actions = await listDraftActions(db);
   const target = [...actions]
     .reverse()
     .find((a) => !a.undone && canUndoRedoAction(account, a));
 
   if (!target) return null;
 
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    applyMutationOp(db, target.inversePayload as unknown as MutationOp);
-    db.prepare('UPDATE draft_actions SET undone = 1 WHERE id = ?').run(target.id);
-    refreshUnpublishedFlag(db);
-    writeAuditLog(db, account.id, 'draft.undo', 'DraftAction', target.id, {
+  await db.transaction(async (tx) => {
+    await applyMutationOp(tx, target.inversePayload as unknown as MutationOp);
+    await tx.execute('UPDATE draft_actions SET undone = TRUE WHERE id = ?', [target.id]);
+    await refreshUnpublishedFlag(tx);
+    await writeAuditLog(tx, account.id, 'draft.undo', 'DraftAction', target.id, {
       revertedAction: target.actionType,
       summary: target.summary,
     });
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   return {
     action: target,
-    draftState: getDraftStateSummary(db, account),
+    draftState: await getDraftStateSummary(db, account),
   };
 }
 
-export function redoDraftAction(
-  db: DatabaseSync,
+export async function redoDraftAction(
+  db: DbClient,
   account: Account
-): { action: DraftAction; draftState: DraftStateSummary } | null {
-  const actions = listDraftActions(db);
+): Promise<{ action: DraftAction; draftState: DraftStateSummary } | null> {
+  const actions = await listDraftActions(db);
   const target = actions.find((a) => a.undone && canUndoRedoAction(account, a));
 
   if (!target) return null;
 
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    applyMutationOp(db, target.forwardPayload as unknown as MutationOp);
-    db.prepare('UPDATE draft_actions SET undone = 0 WHERE id = ?').run(target.id);
-    refreshUnpublishedFlag(db);
-    writeAuditLog(db, account.id, 'draft.redo', 'DraftAction', target.id, {
+  await db.transaction(async (tx) => {
+    await applyMutationOp(tx, target.forwardPayload as unknown as MutationOp);
+    await tx.execute('UPDATE draft_actions SET undone = FALSE WHERE id = ?', [target.id]);
+    await refreshUnpublishedFlag(tx);
+    await writeAuditLog(tx, account.id, 'draft.redo', 'DraftAction', target.id, {
       reappliedAction: target.actionType,
       summary: target.summary,
     });
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   return {
     action: target,
-    draftState: getDraftStateSummary(db, account),
+    draftState: await getDraftStateSummary(db, account),
   };
 }
 
-export function publishDraftConfig(
-  db: DatabaseSync,
+export async function publishDraftConfig(
+  db: DbClient,
   account: Account
-): { published: PublishedConfig; draftState: DraftStateSummary } {
-  const draft = buildDraftConfig(db);
+): Promise<{ published: PublishedConfig; draftState: DraftStateSummary }> {
+  const draft = await buildDraftConfig(db);
   const id = newId('pub');
   const now = new Date().toISOString();
 
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    db.prepare(`
-      INSERT INTO published_configs (id, hash, firewall_text, ethers_text, published_by_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, draft.hash, draft.firewallText, draft.ethersText, account.id, now);
+  const published = await db.transaction(async (tx) => {
+    await tx.execute(
+      `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, published_by_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, draft.hash, draft.firewallText, draft.ethersText, account.id, now]
+    );
 
-    db.prepare('DELETE FROM draft_actions').run();
-    db.prepare(
-      'UPDATE router_settings SET has_unpublished_changes = 0, updated_at = ? WHERE id = 1'
-    ).run(now);
+    await tx.execute('DELETE FROM draft_actions');
+    await tx.execute(
+      'UPDATE router_settings SET has_unpublished_changes = FALSE, updated_at = ? WHERE id = 1',
+      [now]
+    );
 
-    const published = getLatestPublishedConfig(db)!;
+    const latest = (await getLatestPublishedConfig(tx))!;
 
-    writeAuditLog(db, account.id, 'config.publish', 'PublishedConfig', published.id, {
-      version: published.version,
-      hash: published.hash.slice(0, 12),
+    await writeAuditLog(tx, account.id, 'config.publish', 'PublishedConfig', latest.id, {
+      version: latest.version,
+      hash: latest.hash.slice(0, 12),
       allowAllMode: draft.allowAllMode,
     });
 
-    db.exec('COMMIT');
-    return {
-      published,
-      draftState: getDraftStateSummary(db, account),
-    };
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    return latest;
+  });
+
+  return {
+    published,
+    draftState: await getDraftStateSummary(db, account),
+  };
 }
 
-export function getConfigPreview(db: DatabaseSync): ConfigPreviewResponse {
-  const draft = buildDraftConfig(db);
-  const published = getLatestPublishedConfig(db);
+export async function getConfigPreview(db: DbQueryClient): Promise<ConfigPreviewResponse> {
+  const [draft, published] = await Promise.all([
+    buildDraftConfig(db),
+    getLatestPublishedConfig(db),
+  ]);
 
   return {
     draft: {

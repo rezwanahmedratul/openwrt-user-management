@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppShell, type RouteKey } from './components/AppShell';
 import { api, ApiError } from './lib/api-client';
+import { signOutFirebase } from './lib/firebase';
 import { isAdmin } from './lib/rbac';
 import type { Account, DraftStateSummary } from './lib/types';
 import { DashboardPage } from './pages/DashboardPage';
@@ -43,6 +44,7 @@ function readInitialTheme(): 'dark' | 'light' {
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<'dark' | 'light'>(readInitialTheme);
   const [booting, setBooting] = useState(true);
+  const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
   const [draftState, setDraftState] = useState<DraftStateSummary | null>(null);
   const [route, setRoute] = useState<RouteKey>(() => {
@@ -97,6 +99,7 @@ export const App: React.FC = () => {
       try {
         const status = await api.getSessionStatus();
         if (!active) return;
+        setDatabaseError(status.databaseConfigured === false ? (status.databaseError ?? 'PostgreSQL database is not configured.') : null);
         if (status.authenticated && status.account && status.draftState) {
           setAccount(status.account);
           setDraftState(status.draftState);
@@ -105,16 +108,6 @@ export const App: React.FC = () => {
             setRoute('dashboard');
           }
           return;
-        }
-
-        if (!explicitlyLogin && !status.firebaseConfigured && status.previewAccounts.length > 0) {
-          const defaultAdmin =
-            status.previewAccounts.find((a) => a.role === 'ADMIN') ??
-            status.previewAccounts[0];
-          const session = await api.createSession(defaultAdmin.email);
-          if (!active) return;
-          setAccount(session.account);
-          setDraftState(session.draftState);
         }
       } catch {
         // Fall back to login page
@@ -186,7 +179,7 @@ export const App: React.FC = () => {
 
   const handleSignOut = async () => {
     try {
-      await api.logout();
+      await Promise.allSettled([signOutFirebase(), api.logout()]);
     } finally {
       setAccount(null);
       setDraftState(null);
@@ -197,7 +190,7 @@ export const App: React.FC = () => {
   if (booting) {
     return (
       <div className="min-h-screen bg-canvas text-ink flex items-center justify-center">
-        <div className="text-xs font-mono text-ink-muted">Loading workspace…</div>
+        <div className="text-xs font-mono text-ink-muted">Loading…</div>
       </div>
     );
   }
@@ -206,6 +199,7 @@ export const App: React.FC = () => {
     return (
       <LoginPage
         theme={theme}
+        databaseError={databaseError}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onAuthenticated={(nextAccount, nextDraft) => {
           setAccount(nextAccount);

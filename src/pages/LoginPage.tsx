@@ -1,149 +1,165 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, Lock, Moon, Sun } from 'lucide-react';
-import { api, ApiError, type AuthConfigResponse } from '../lib/api-client';
+import React, { useState } from 'react';
+import { Check, Copy, Moon, Sun, Wifi } from 'lucide-react';
+import { api, ApiError } from '../lib/api-client';
+import { signInWithGoogle, signOutFirebase } from '../lib/firebase';
 import type { Account, DraftStateSummary } from '../lib/types';
 
 interface LoginPageProps {
   theme: 'dark' | 'light';
+  databaseError?: string | null;
   onToggleTheme: () => void;
   onAuthenticated: (account: Account, draftState: DraftStateSummary) => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({
   theme,
+  databaseError,
   onToggleTheme,
   onAuthenticated,
 }) => {
-  const [config, setConfig] = useState<AuthConfigResponse | null>(null);
-  const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
 
-  useEffect(() => {
-    api.getAuthConfig().then(setConfig).catch(() => {});
-  }, []);
-
-  const signInWithEmail = async (targetEmail: string) => {
+  const handleGoogleSignIn = async () => {
     setError(null);
-    const trimmed = targetEmail.trim();
-    if (!trimmed || !trimmed.includes('@')) {
-      setError('Enter a valid invited Google email address.');
-      return;
-    }
+    setUnauthorizedHost(null);
     setLoading(true);
     try {
-      const res = await api.createSession(trimmed);
+      const { idToken } = await signInWithGoogle();
+      const res = await api.createSession(idToken);
       onAuthenticated(res.account, res.draftState);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to sign in');
+    } catch (err: unknown) {
+      await signOutFirebase();
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else if (typeof err === 'object' && err !== null && 'code' in err) {
+        const code = String((err as { code: unknown }).code);
+        if (code === 'auth/unauthorized-domain') {
+          setUnauthorizedHost(window.location.hostname);
+          setError('Add this domain to Firebase Console → Authentication → Authorized domains.');
+        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setError('Sign-in was cancelled.');
+        } else if (code === 'auth/popup-blocked') {
+          setError('Popups are blocked in this browser. Allow popups and try again.');
+        } else if (code === 'auth/operation-not-allowed') {
+          setError('Google sign-in is not enabled in Firebase Authentication.');
+        } else {
+          setError(`Sign-in failed (${code}).`);
+        }
+      } else {
+        setError('Unable to sign in. Try again.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    void signInWithEmail(email);
+  const handleCopyHost = async () => {
+    if (!unauthorizedHost) return;
+    try {
+      await navigator.clipboard.writeText(unauthorizedHost);
+      setCopiedHost(true);
+      window.setTimeout(() => setCopiedHost(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
   };
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-col justify-between p-6">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col justify-between p-5 sm:p-6">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
-        <span className="text-sm font-semibold tracking-tight text-ink">OpenWrt Access</span>
+        <div className="flex items-center gap-2.5">
+          <span className="h-7 w-7 rounded-lg bg-accent text-on-accent inline-flex items-center justify-center shrink-0">
+            <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+          <span className="text-sm font-semibold tracking-tight text-ink">OpenWrt</span>
+        </div>
         <button
           type="button"
           onClick={onToggleTheme}
           aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-hairline bg-surface text-ink-muted hover:text-ink transition-colors"
+          className="h-11 w-11 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl border border-hairline bg-surface text-ink-muted hover:text-ink transition-colors"
         >
-          {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+          {theme === 'dark' ? (
+            <Sun className="h-4.5 w-4.5 sm:h-4 sm:w-4" aria-hidden="true" />
+          ) : (
+            <Moon className="h-4.5 w-4.5 sm:h-4 sm:w-4" aria-hidden="true" />
+          )}
         </button>
       </header>
 
-      <main className="w-full max-w-md mx-auto my-12">
-        <div className="rounded-lg border border-hairline bg-surface p-6 sm:p-8 space-y-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs text-ink-muted">
-              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Invite-only access control panel</span>
-            </div>
+      <main className="w-full max-w-sm mx-auto my-auto py-12">
+        <div className="rounded-3xl card-surface p-6 sm:p-8 space-y-6">
+          <div className="space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
-              Sign in to OpenWrt Access
+              Sign in
             </h1>
-            <p className="text-sm text-ink-muted leading-relaxed">
-              Only pre-invited operator emails can access firewall drafts, group schedules, and router publishing.
+            <p className="text-sm text-ink-muted">
+              Invite-only access control.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="login-email" className="block text-xs font-medium text-ink">
-                Invited Email Address
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="operator@gmail.com"
-                className="w-full h-11 rounded-md border border-hairline-strong bg-canvas px-3 text-sm text-ink placeholder:text-ink-subtle focus:border-ink transition-colors"
-              />
-            </div>
-
-            {error && (
-              <div
-                role="alert"
-                data-testid="login-error"
-                className="rounded-md border border-status-err/40 bg-surface-2 px-3.5 py-2.5 text-xs text-status-err leading-relaxed"
-              >
-                {error}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full h-11 rounded-md bg-accent text-on-accent text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-accent-hover disabled:opacity-40 transition-colors"
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGoogleSignIn()}
+            className="w-full h-12 rounded-xl bg-accent text-on-accent text-sm font-semibold inline-flex items-center justify-center gap-2.5 hover:bg-accent-hover active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="h-4 w-4 fill-current shrink-0"
             >
-              <span>{loading ? 'Verifying allowlist…' : 'Continue with Google Email'}</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </form>
+              <path d="M21.35 11.1H12v2.92h5.35c-.24 1.38-1.45 4.05-5.35 4.05-3.22 0-5.85-2.67-5.85-5.95s2.63-5.95 5.85-5.95c1.84 0 3.07.78 3.77 1.46l2.57-2.48C16.7 3.63 14.56 2.7 12 2.7 6.86 2.7 2.7 6.86 2.7 12s4.16 9.3 9.3 9.3c5.37 0 8.93-3.77 8.93-9.08 0-.61-.06-1.08-.15-1.12h.57z" />
+            </svg>
+            <span>{loading ? 'Signing in…' : 'Continue with Google'}</span>
+          </button>
 
-          {config && !config.firebaseConfigured && config.previewAccounts.length > 0 && (
-            <div className="pt-5 border-t border-hairline space-y-3">
-              <div className="text-xs font-medium text-ink-muted">
-                Invited workspace operators
-              </div>
-              <div className="divide-y divide-hairline border border-hairline rounded-md overflow-hidden">
-                {config.previewAccounts.map((acc) => (
+          {error && (
+            <div
+              role="alert"
+              data-testid="login-error"
+              className="rounded-xl border border-status-err/30 bg-surface-2 px-3.5 py-3 text-xs text-status-err leading-relaxed space-y-2.5"
+            >
+              <p>{error}</p>
+              {unauthorizedHost && (
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
+                  <code className="font-mono text-[11px] text-ink truncate">
+                    {unauthorizedHost}
+                  </code>
                   <button
-                    key={acc.email}
                     type="button"
-                    disabled={loading}
-                    onClick={() => void signInWithEmail(acc.email)}
-                    className="w-full px-3.5 py-2.5 bg-canvas hover:bg-surface-hover flex items-center justify-between gap-3 text-left transition-colors"
+                    onClick={() => void handleCopyHost()}
+                    className="h-8 px-2.5 rounded-lg border border-hairline-strong bg-canvas text-[11px] font-medium text-ink hover:bg-surface-hover inline-flex items-center gap-1 shrink-0"
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-ink truncate">{acc.name}</div>
-                      <div className="text-xs font-mono text-ink-subtle truncate">{acc.email}</div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs font-medium text-ink">{acc.role}</div>
-                      <div className="text-[11px] text-ink-subtle">{acc.groupCount}</div>
-                    </div>
+                    {copiedHost ? (
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{copiedHost ? 'Copied' : 'Copy'}</span>
                   </button>
-                ))}
-              </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {databaseError && (
+            <div
+              role="status"
+              className="rounded-xl border border-hairline-strong bg-surface-2 px-3.5 py-3 text-xs text-ink-muted leading-relaxed"
+            >
+              <span className="font-semibold text-ink">Database offline:</span>{' '}
+              {databaseError}
             </div>
           )}
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-xs text-ink-subtle flex items-center justify-between">
-        <span>OpenWrt UCI Firewall &amp; Ethers Manager</span>
-        <span>Invite-only allowlist</span>
+      <footer className="max-w-5xl w-full mx-auto text-xs text-ink-subtle text-center sm:text-left">
+        OpenWrt Access Manager
       </footer>
     </div>
   );

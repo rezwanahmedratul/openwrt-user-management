@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import type { Request, Response } from 'express';
 import type { Account } from '../lib/types';
-import { getAccountWithPermissions } from './db';
+import { type DbQueryClient, getAccountByEmail, getAccountWithPermissions } from './db';
+import { verifyFirebaseIdToken } from './firebase-verify';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -94,24 +94,37 @@ export function extractBearerToken(req: Request): string | null {
   return match ? match[1].trim() : null;
 }
 
-export function resolveAuthenticatedAccount(
-  db: DatabaseSync,
+export async function resolveAuthenticatedAccount(
+  db: DbQueryClient,
   req: Request
-): { account: Account; viaCookie: boolean } | null {
+): Promise<{ account: Account; viaCookie: boolean } | null> {
   const bearer = extractBearerToken(req);
   if (bearer) {
+    // 1. Check server-signed HMAC session token (2 segments)
     const payload = verifySessionToken(bearer);
-    if (!payload) return null;
-    const account = getAccountWithPermissions(db, payload.accountId);
-    if (!account || account.status !== 'ACTIVE') return null;
-    return { account, viaCookie: false };
+    if (payload) {
+      const account = await getAccountWithPermissions(db, payload.accountId);
+      if (!account || account.status !== 'ACTIVE') return null;
+      return { account, viaCookie: false };
+    }
+
+    // 2. Check Firebase ID token (3 segments RS256 JWT) for mobile & API clients
+    if (bearer.split('.').length === 3) {
+      const verified = await verifyFirebaseIdToken(bearer);
+      if (!verified) return null;
+      const account = await getAccountByEmail(db, verified.email);
+      if (!account || account.status !== 'ACTIVE') return null;
+      return { account, viaCookie: false };
+    }
+
+    return null;
   }
 
   const cookieToken = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   if (cookieToken) {
     const payload = verifySessionToken(cookieToken);
     if (!payload) return null;
-    const account = getAccountWithPermissions(db, payload.accountId);
+    const account = await getAccountWithPermissions(db, payload.accountId);
     if (!account || account.status !== 'ACTIVE') return null;
     return { account, viaCookie: true };
   }

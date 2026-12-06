@@ -9,15 +9,24 @@ interface LogsPageProps {
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
 
-const TARGET_FILTERS = [
-  'ALL',
-  'Device',
-  'Group',
-  'PublishedConfig',
-  'DraftAction',
-  'RouterSettings',
-  'Account',
-] as const;
+const TARGET_FILTERS: Array<{ value: string; label: string }> = [
+  { value: 'ALL', label: 'All' },
+  { value: 'Device', label: 'Devices' },
+  { value: 'Group', label: 'Groups' },
+  { value: 'PublishedConfig', label: 'Config' },
+  { value: 'DraftAction', label: 'Drafts' },
+  { value: 'RouterSettings', label: 'Settings' },
+  { value: 'Account', label: 'Accounts' },
+];
+
+const TARGET_LABELS: Record<string, string> = {
+  Device: 'Device',
+  Group: 'Group',
+  PublishedConfig: 'Config',
+  DraftAction: 'Draft',
+  RouterSettings: 'Settings',
+  Account: 'Account',
+};
 
 function summarizeDetails(details: Record<string, unknown>): string {
   const entries = Object.entries(details).filter(
@@ -50,7 +59,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
           setTotal(res.total);
         })
         .catch((err) => {
-          onNotify(err instanceof ApiError ? err.message : 'Failed to load audit logs', 'error');
+          onNotify(err instanceof ApiError ? err.message : 'Failed to load logs', 'error');
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -64,95 +73,126 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
   }, [refreshNonce, targetType, search]);
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Admin Logs</h1>
-        <p className="text-sm text-ink-muted">
-          Chronological audit trail of draft edits, undo/redo operations, account invites, and config publishes.
-        </p>
+    <div className="space-y-5 lg:space-y-6">
+      <div className="hidden lg:flex items-baseline justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">Audit Log</h1>
+        <span className="text-xs text-ink-subtle tabular-nums">{total} events</span>
       </div>
 
       {/* Filters */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-2.5 pointer-events-none" aria-hidden="true" />
+        <div className="relative flex-1 md:max-w-sm">
+          <Search
+            className="h-4 w-4 text-ink-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by action, actor, or details…"
+            placeholder="Search logs…"
             aria-label="Filter audit logs"
-            className="w-full h-9 pl-9 pr-3 rounded-md border border-hairline-strong bg-surface text-sm text-ink placeholder:text-ink-subtle"
+            className="w-full h-11 md:h-9 pl-10 pr-3.5 rounded-xl border border-hairline-strong bg-surface text-sm text-ink placeholder:text-ink-subtle focus:border-ink transition-colors"
           />
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
           {TARGET_FILTERS.map((filter) => {
-            const active = targetType === filter;
+            const active = targetType === filter.value;
             return (
               <button
-                key={filter}
+                key={filter.value}
                 type="button"
-                onClick={() => setTargetType(filter)}
-                className={`h-8 px-2.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                onClick={() => setTargetType(filter.value)}
+                className={`h-10 md:h-8 px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-accent bg-accent text-on-accent'
                     : 'border-hairline bg-surface text-ink-muted hover:text-ink hover:bg-surface-hover'
                 }`}
               >
-                {filter === 'ALL' ? `All (${total})` : filter}
+                {filter.value === 'ALL' ? `All (${total})` : filter.label}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Audit Table */}
-      <section className="border border-hairline rounded-lg bg-surface overflow-hidden">
+      {/* Log List / Table */}
+      <section className="rounded-2xl card-surface overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-xs text-ink-muted">Loading audit logs…</div>
+          <div className="p-8 text-center text-xs text-ink-muted">Loading…</div>
         ) : items.length === 0 ? (
-          <div className="p-8 text-center text-xs text-ink-muted">
-            No audit events match this filter.
-          </div>
+          <div className="p-8 text-center text-xs text-ink-muted">No matching events.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-hairline bg-surface-2 text-ink-muted">
-                  <th className="py-2.5 px-4 font-medium">Timestamp</th>
-                  <th className="py-2.5 px-4 font-medium">Actor</th>
-                  <th className="py-2.5 px-4 font-medium">Action</th>
-                  <th className="py-2.5 px-4 font-medium">Target</th>
-                  <th className="py-2.5 px-4 font-medium">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-hairline">
-                {items.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-surface-2/50">
-                    <td className="py-3 px-4 font-mono text-ink-subtle tabular-nums whitespace-nowrap">
-                      {formatTimestamp(entry.createdAt)}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-medium text-ink">{entry.actorName ?? 'Operator'}</div>
-                      <div className="text-[11px] font-mono text-ink-subtle">
-                        {entry.actorEmail ?? ''}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-mono font-medium text-ink whitespace-nowrap">
-                      {entry.action}
-                    </td>
-                    <td className="py-3 px-4 text-ink-muted whitespace-nowrap">
-                      {entry.targetType}
-                    </td>
-                    <td className="py-3 px-4 text-ink-muted max-w-md truncate">
-                      {summarizeDetails(entry.details)}
-                    </td>
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-hairline bg-surface-2/60 text-ink-muted">
+                    <th className="py-3 px-4 font-medium">Time</th>
+                    <th className="py-3 px-4 font-medium">User</th>
+                    <th className="py-3 px-4 font-medium">Action</th>
+                    <th className="py-3 px-4 font-medium">Type</th>
+                    <th className="py-3 px-4 font-medium">Details</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-hairline">
+                  {items.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-surface-2/40">
+                      <td className="py-3 px-4 font-mono text-ink-subtle tabular-nums whitespace-nowrap">
+                        {formatTimestamp(entry.createdAt)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-medium text-ink">{entry.actorName ?? 'Operator'}</div>
+                        {entry.actorEmail && (
+                          <div className="text-[11px] font-mono text-ink-subtle">
+                            {entry.actorEmail}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono font-medium text-ink whitespace-nowrap">
+                        {entry.action}
+                      </td>
+                      <td className="py-3 px-4 text-ink-muted whitespace-nowrap">
+                        {TARGET_LABELS[entry.targetType] ?? entry.targetType}
+                      </td>
+                      <td className="py-3 px-4 text-ink-muted max-w-md truncate">
+                        {summarizeDetails(entry.details)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Stacked List */}
+            <div className="md:hidden divide-y divide-hairline">
+              {items.map((entry) => {
+                const detailText = summarizeDetails(entry.details);
+                return (
+                  <div key={entry.id} className="p-4 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-ink break-all">
+                        {entry.action}
+                      </span>
+                      <span className="text-[11px] font-mono text-ink-subtle tabular-nums whitespace-nowrap shrink-0">
+                        {formatTimestamp(entry.createdAt)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-ink-muted">
+                      {entry.actorName ?? 'Operator'} · {TARGET_LABELS[entry.targetType] ?? entry.targetType}
+                    </div>
+                    {detailText !== '—' && (
+                      <div className="text-xs text-ink-subtle break-words">
+                        {detailText}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </section>
     </div>

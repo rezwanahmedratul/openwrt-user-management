@@ -15,8 +15,8 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   label,
   size = 'md',
 }) => {
-  const trackSize = size === 'sm' ? 'h-5 w-9' : 'h-6 w-11';
-  const thumbSize = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
+  const trackSize = size === 'sm' ? 'h-6 w-10' : 'h-7 w-12';
+  const thumbSize = size === 'sm' ? 'h-4 w-4' : 'h-5 w-5';
   const translate = checked
     ? size === 'sm'
       ? 'translate-x-[18px]'
@@ -30,13 +30,18 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
-      onClick={() => !disabled && onChange(!checked)}
-      className={`relative inline-flex shrink-0 items-center rounded-full border transition-colors duration-150 ${trackSize} ${
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!disabled) onChange(!checked);
+      }}
+      className={`relative inline-flex shrink-0 items-center justify-start rounded-full border transition-colors duration-150 ${trackSize} ${
         checked
           ? 'border-accent bg-accent'
           : 'border-hairline-strong bg-surface-2'
-      } ${disabled ? 'opacity-40 cursor-not-allowed' : 'hover:opacity-90'}`}
+      } ${disabled ? 'opacity-35 cursor-not-allowed' : 'active:scale-95'}`}
     >
+      {/* Expanded 44px touch target */}
+      <span aria-hidden="true" className="absolute -inset-2 sm:-inset-1" />
       <span
         aria-hidden="true"
         className={`pointer-events-none inline-block rounded-full transition-transform duration-150 ${thumbSize} ${translate} ${

@@ -19,7 +19,6 @@ export const MacSegmentInput: React.FC<MacSegmentInputProps> = ({
   const handleBoxChange = (index: number, raw: string) => {
     const cleaned = raw.replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
 
-    // Handle multi-char paste or autocomplete directly into a box
     if (cleaned.length > 2) {
       const next = [...octets];
       let cursor = index;
@@ -82,7 +81,7 @@ export const MacSegmentInput: React.FC<MacSegmentInputProps> = ({
   };
 
   return (
-    <div className="flex items-center gap-1 sm:gap-1.5" role="group" aria-label="MAC address 6 hex segments">
+    <div className="flex items-center gap-1 sm:gap-1.5" role="group" aria-label="MAC address segments">
       {octets.map((val, idx) => (
         <React.Fragment key={idx}>
           <input
@@ -92,6 +91,7 @@ export const MacSegmentInput: React.FC<MacSegmentInputProps> = ({
             type="text"
             inputMode="text"
             autoComplete="off"
+            autoCapitalize="characters"
             spellCheck={false}
             maxLength={2}
             disabled={disabled}
@@ -101,7 +101,7 @@ export const MacSegmentInput: React.FC<MacSegmentInputProps> = ({
             onChange={(e) => handleBoxChange(idx, e.target.value)}
             onKeyDown={(e) => handleKeyDown(idx, e)}
             onPaste={handlePaste}
-            className="w-full min-w-0 h-11 rounded-md border border-hairline-strong bg-canvas px-1 text-center font-mono text-sm font-medium uppercase tracking-wider text-ink placeholder:text-ink-subtle/40 focus:border-ink transition-colors tabular-nums"
+            className="w-full min-w-0 h-12 sm:h-11 rounded-xl border border-hairline-strong bg-canvas px-1 text-center font-mono text-sm font-semibold uppercase tracking-wider text-ink placeholder:text-ink-subtle/35 focus:border-brand transition-colors tabular-nums"
           />
           {idx < 5 && (
             <span aria-hidden="true" className="font-mono text-sm text-ink-subtle select-none shrink-0">

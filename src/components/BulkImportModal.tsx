@@ -14,11 +14,8 @@ interface BulkImportModalProps {
   onImported: (message: string) => Promise<void>;
 }
 
-const SAMPLE_LINES = `# Paste <MAC> <Name> pairs (one per line)
-AA:BB:CC:DD:EE:01 Living Room TV
-AA-BB-CC-DD-EE-02 Office Printer
-E4:C7:67:52:6A:7F Existing Duplicate Check
-invalid-mac-line Broken Entry`;
+const SAMPLE_LINES = `AA:BB:CC:DD:EE:01 Living Room TV
+AA-BB-CC-DD-EE-02 Office Printer`;
 
 export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   open,
@@ -58,7 +55,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   const handleValidate = async () => {
     setError(null);
     if (!text.trim()) {
-      setError('Paste at least one "<MAC> <Name>" line to validate.');
+      setError('Enter at least one MAC and name.');
       return;
     }
     setLoading(true);
@@ -106,46 +103,47 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/65" onClick={onClose} aria-hidden="true" />
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+      <div
+        className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="bulk-import-title"
-        className="relative z-10 w-full max-w-2xl max-h-[90vh] flex flex-col rounded-lg border border-hairline-strong bg-surface overflow-hidden"
+        className="relative z-10 w-full sm:max-w-xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl float-surface overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-4 shrink-0">
-          <div>
-            <h2 id="bulk-import-title" className="text-base font-semibold text-ink">
-              Bulk Import Devices
-            </h2>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Paste <code className="font-mono">/etc/ethers</code> lines to validate duplicates and import into a group.
-            </p>
-          </div>
+        <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
+
+        <div className="px-5 py-3.5 sm:py-4 border-b border-hairline flex items-center justify-between gap-4 shrink-0">
+          <h2 id="bulk-import-title" className="text-base font-semibold text-ink">
+            Bulk Import
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close bulk import modal"
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover"
+            className="h-10 w-10 sm:h-8 sm:w-8 -mr-1.5 inline-flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto flex-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <label htmlFor="bulk-group-select" className="block text-xs font-medium text-ink">
-                Target Group
+              <label htmlFor="bulk-group-select" className="block text-xs font-medium text-ink-muted">
+                Group
               </label>
               <select
                 id="bulk-group-select"
                 value={groupId}
                 onChange={(e) => setGroupId(e.target.value)}
-                className="w-full h-9 rounded-md border border-hairline-strong bg-canvas px-3 text-sm text-ink"
+                className="w-full h-11 sm:h-10 rounded-xl border border-hairline-strong bg-canvas px-3 text-sm text-ink"
               >
-                {admin && <option value="">Ungrouped (ADMIN only)</option>}
+                {admin && <option value="">Ungrouped</option>}
                 {manageableGroups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name}
@@ -153,8 +151,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
                 ))}
               </select>
             </div>
-            <div className="flex items-center justify-between sm:justify-end gap-3 pt-1 sm:pt-5">
-              <span className="text-xs text-ink-muted">Allow imported devices</span>
+            <div className="flex items-center justify-between sm:justify-end gap-3 px-3.5 py-2.5 sm:py-0 sm:pt-5 rounded-xl bg-surface-2/60 sm:bg-transparent">
+              <span className="text-xs font-medium text-ink-muted">Allow internet</span>
               <ToggleSwitch
                 checked={enabled}
                 onChange={setEnabled}
@@ -166,8 +164,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label htmlFor="bulk-textarea" className="text-xs font-medium text-ink">
-                Lines (<span className="font-mono">&lt;MAC&gt; &lt;Name&gt;</span>)
+              <label htmlFor="bulk-textarea" className="text-xs font-medium text-ink-muted">
+                MAC &amp; Name (one per line)
               </label>
               <button
                 type="button"
@@ -175,27 +173,27 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
                   setText(SAMPLE_LINES);
                   setReport(null);
                 }}
-                className="text-xs text-ink-muted hover:text-ink underline underline-offset-4"
+                className="text-xs font-medium text-brand hover:underline"
               >
-                Insert sample
+                Sample
               </button>
             </div>
             <textarea
               id="bulk-textarea"
-              rows={6}
+              rows={5}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
                 setReport(null);
               }}
-              placeholder="80:30:49:63:BE:27 Abir_Pc&#10;4C:E0:DB:FE:7F:67 Alamin_Cacchu"
+              placeholder="80:30:49:63:BE:27 Living_Room_TV&#10;4C:E0:DB:FE:7F:67 Office_Laptop"
               spellCheck={false}
-              className="w-full rounded-md border border-hairline-strong bg-canvas p-3 font-mono text-xs text-ink placeholder:text-ink-subtle leading-relaxed"
+              className="w-full rounded-xl border border-hairline-strong bg-canvas p-3 font-mono text-xs text-ink placeholder:text-ink-subtle leading-relaxed focus:border-brand"
             />
           </div>
 
           {error && (
-            <div role="alert" className="rounded-md border border-status-err/40 bg-surface-2 px-3 py-2 text-xs text-status-err">
+            <div role="alert" className="rounded-xl border border-status-err/30 bg-status-err/5 px-3.5 py-2.5 text-xs text-status-err">
               {error}
             </div>
           )}
@@ -203,54 +201,44 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
           {report && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-ink">Validation Report</span>
+                <span className="font-semibold text-ink">Results</span>
                 <span className="text-ink-muted tabular-nums">
                   {validCount} ready · {report.length - validCount} skipped
                 </span>
               </div>
-              <div className="border border-hairline rounded-md overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-hairline bg-surface-2 text-ink-muted">
-                      <th className="py-2 px-3 font-medium">Line</th>
-                      <th className="py-2 px-3 font-medium">MAC</th>
-                      <th className="py-2 px-3 font-medium">Name</th>
-                      <th className="py-2 px-3 font-medium">Result</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline">
-                    {report.map((row) => (
-                      <tr key={row.lineNumber} className="bg-surface">
-                        <td className="py-2 px-3 font-mono text-ink-subtle tabular-nums">
-                          {row.lineNumber}
-                        </td>
-                        <td className="py-2 px-3 font-mono text-ink tabular-nums whitespace-nowrap">
-                          {row.mac ?? '—'}
-                        </td>
-                        <td className="py-2 px-3 font-mono text-ink">
-                          {row.name || '—'}
-                        </td>
-                        <td className="py-2 px-3">
-                          {row.status === 'valid' ? (
-                            <span className="text-status-ok font-medium">Ready to import</span>
-                          ) : (
-                            <span className="text-status-err">{row.reason}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="border border-hairline rounded-xl overflow-hidden divide-y divide-hairline">
+                {report.map((row) => (
+                  <div
+                    key={row.lineNumber}
+                    className="px-3.5 py-2.5 bg-canvas flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono font-medium text-ink truncate">
+                        {row.name || '—'}
+                      </div>
+                      <div className="font-mono text-[11px] text-ink-subtle tabular-nums">
+                        {row.mac ?? `Line ${row.lineNumber}`}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 font-medium ${
+                        row.status === 'valid' ? 'text-status-ok' : 'text-status-err'
+                      }`}
+                    >
+                      {row.status === 'valid' ? 'Ready' : row.reason}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-hairline flex items-center justify-end gap-2 shrink-0">
+        <div className="px-5 py-3.5 pb-safe-sheet sm:pb-3.5 border-t border-hairline grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 rounded-md border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover whitespace-nowrap"
+            className="hidden sm:inline-flex h-10 px-4 items-center justify-center rounded-xl border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover whitespace-nowrap"
           >
             Cancel
           </button>
@@ -258,17 +246,17 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
             type="button"
             disabled={loading || !text.trim()}
             onClick={() => void handleValidate()}
-            className="h-9 px-4 rounded-md border border-hairline-strong bg-surface-2 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 whitespace-nowrap"
+            className="h-12 sm:h-10 px-4 rounded-xl border border-hairline-strong bg-surface-2 text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 whitespace-nowrap"
           >
-            {loading ? 'Checking…' : 'Validate Lines'}
+            {loading ? 'Checking…' : 'Check'}
           </button>
           <button
             type="button"
             disabled={loading || !report || validCount === 0}
             onClick={() => void handleCommit()}
-            className="h-9 px-4 rounded-md bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+            className="h-12 sm:h-10 px-5 rounded-xl bg-brand text-on-brand text-sm sm:text-xs font-semibold hover:bg-brand-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
           >
-            Import {validCount > 0 ? `${validCount} Valid` : ''}
+            Import{validCount > 0 ? ` (${validCount})` : ''}
           </button>
         </div>
       </div>

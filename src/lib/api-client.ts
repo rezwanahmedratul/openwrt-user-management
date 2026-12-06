@@ -71,12 +71,9 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export interface AuthConfigResponse {
   firebaseConfigured: boolean;
-  previewAccounts: Array<{
-    email: string;
-    name: string;
-    role: 'ADMIN' | 'MEMBER';
-    groupCount: string;
-  }>;
+  projectId: string;
+  databaseConfigured?: boolean;
+  databaseError?: string | null;
 }
 
 export interface SessionResponse {
@@ -106,7 +103,9 @@ export interface SessionStatusResponse {
   account: Account | null;
   draftState: DraftStateSummary | null;
   firebaseConfigured: boolean;
-  previewAccounts: AuthConfigResponse['previewAccounts'];
+  projectId: string;
+  databaseConfigured?: boolean;
+  databaseError?: string | null;
 }
 
 export const api = {
@@ -114,10 +113,10 @@ export const api = {
 
   getSessionStatus: () => apiFetch<SessionStatusResponse>('/api/auth/session-status'),
 
-  createSession: async (email: string, firebaseUid?: string | null) => {
+  createSession: async (idToken: string) => {
     const res = await apiFetch<SessionResponse>('/api/auth/session', {
       method: 'POST',
-      body: JSON.stringify({ email, firebaseUid }),
+      body: JSON.stringify({ idToken }),
     });
     setAuthToken(res.token);
     return res;

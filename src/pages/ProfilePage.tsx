@@ -19,39 +19,55 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const admin = isAdmin(account);
 
   return (
-    <div className="space-y-8 max-w-3xl">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Profile</h1>
-        <p className="text-sm text-ink-muted">
-          Signed-in operator identity, group permission scope, and interface appearance.
-        </p>
-      </div>
+    <div className="space-y-6 max-w-2xl">
+      <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
+        Account
+      </h1>
 
-      {/* Account Identity */}
-      <section className="border border-hairline rounded-lg bg-surface divide-y divide-hairline">
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <div className="text-base font-semibold text-ink">{account.name}</div>
-            <div className="text-xs font-mono text-ink-muted">{account.email}</div>
+      <section className="rounded-2xl card-surface divide-y divide-hairline overflow-hidden">
+        {/* Identity */}
+        <div className="p-5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            {account.avatarUrl ? (
+              <img
+                src={account.avatarUrl}
+                alt={account.name}
+                referrerPolicy="no-referrer"
+                className="h-12 w-12 rounded-full border border-hairline object-cover shrink-0 grayscale"
+              />
+            ) : (
+              <div
+                aria-hidden="true"
+                className="h-12 w-12 rounded-full border border-hairline bg-surface-2 text-ink text-sm font-semibold flex items-center justify-center shrink-0"
+              >
+                {account.name
+                  .split(' ')
+                  .filter(Boolean)
+                  .map((p) => p[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase() || 'OP'}
+              </div>
+            )}
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-base font-semibold text-ink truncate">{account.name}</div>
+              <div className="text-xs font-mono text-ink-muted truncate">{account.email}</div>
+            </div>
           </div>
-          <div className="text-xs font-mono text-ink-muted">
-            {account.role} · {account.status}
+          <div className="text-xs font-medium text-ink-subtle shrink-0">
+            {admin ? 'Admin' : 'Member'}
           </div>
         </div>
 
-        {/* Assigned Groups */}
+        {/* Access */}
         <div className="p-5 space-y-3">
-          <h2 className="text-xs font-semibold text-ink">Access Scope</h2>
+          <h2 className="text-xs font-semibold text-ink-muted">Access</h2>
           {admin ? (
-            <p className="text-xs text-ink-muted leading-relaxed">
-              Full <strong className="text-ink font-medium">ADMIN</strong> privileges across all Groups, Ungrouped devices, Base Firewall Template, Allow All Mode, Audit Logs, and Router Telemetry.
-            </p>
+            <p className="text-sm text-ink">Full admin access</p>
           ) : account.groupPermissions.length === 0 ? (
-            <p className="text-xs text-ink-muted">
-              No groups are currently assigned to this MEMBER account.
-            </p>
+            <p className="text-sm text-ink-muted">No groups assigned.</p>
           ) : (
-            <div className="border border-hairline rounded-md divide-y divide-hairline">
+            <div className="rounded-xl border border-hairline bg-canvas divide-y divide-hairline overflow-hidden">
               {account.groupPermissions.map((perm) => (
                 <div
                   key={perm.id}
@@ -65,20 +81,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           )}
         </div>
 
-        {/* Theme Preference */}
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-xs font-semibold text-ink">Appearance</h2>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Minimal flat monochrome theme stored locally in your browser.
-            </p>
-          </div>
-          <div className="inline-flex items-center p-0.5 rounded-md border border-hairline bg-surface-2 self-start sm:self-auto">
+        {/* Appearance */}
+        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="text-sm font-medium text-ink">Appearance</h2>
+          <div className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
             <button
               type="button"
               onClick={() => onSetTheme('dark')}
               aria-pressed={theme === 'dark'}
-              className={`h-8 px-3 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`h-10 sm:h-8 px-3.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                 theme === 'dark' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -89,7 +100,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               type="button"
               onClick={() => onSetTheme('light')}
               aria-pressed={theme === 'light'}
-              className={`h-8 px-3 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`h-10 sm:h-8 px-3.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                 theme === 'light' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -99,20 +110,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
         </div>
 
-        {/* Sign Out / Switch Account */}
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-xs font-semibold text-ink">Session</h2>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Sign out to switch operator roles or test invite-only allowlist sign-in.
-            </p>
-          </div>
+        {/* Sign Out */}
+        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="text-sm font-medium text-ink">Session</h2>
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="h-9 px-4 rounded-md border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
+            className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
             <span>Sign Out</span>
           </button>
         </div>
