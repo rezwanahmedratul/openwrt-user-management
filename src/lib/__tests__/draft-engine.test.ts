@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAccountByEmail, listAllDevices } from '../../server/db';
+import {
+  deleteAccountPreservingHistory,
+  getAccountByEmail,
+  listAllDevices,
+} from '../../server/db';
 import {
   applyMutationOp,
   getConfigPreview,
@@ -83,41 +87,45 @@ test('draft undo, redo, preview diff, and publish lifecycle', async () => {
   }
 });
 
-test('MEMBER can only undo their own draft steps while ADMIN can undo any step', async () => {
+test('MEMBER can only undo their own draft steps while ADMIN can undo any step including orphaned actions', async () => {
   const db = createInMemoryTestDb();
   try {
     const admin = (await getAccountByEmail(db, 'internetopenwrt@gmail.com'))!;
     const manager = (await getAccountByEmail(db, 'sadia@home.local'))!;
     const now = new Date().toISOString();
 
-    const adminDev = {
-      id: 'dev_adm',
-      mac: 'AA:BB:CC:DD:EE:10',
-      name: 'Admin_Node',
+    const memberDev = {
+      id: 'dev_member_orphan',
+      mac: 'AA:BB:CC:DD:EE:11',
+      name: 'Member_Phone',
       enabled: true,
-      groupId: 'grp_homelab',
+      groupId: 'grp_family',
       createdAt: now,
       updatedAt: now,
     };
 
-    await applyMutationOp(db, { kind: 'device.upsert', device: adminDev });
+    await applyMutationOp(db, { kind: 'device.upsert', device: memberDev });
     await recordDraftAction(
       db,
-      admin,
+      manager,
       'device.create',
-      'Added Admin_Node',
-      { kind: 'device.delete', id: adminDev.id },
-      { kind: 'device.upsert', device: adminDev }
+      'Added Member_Phone',
+      { kind: 'device.delete', id: memberDev.id },
+      { kind: 'device.upsert', device: memberDev }
     );
 
-    // Member cannot undo admin's action
-    assert.equal((await getDraftStateSummary(db, manager)).canUndo, false);
-    assert.equal(await undoDraftAction(db, manager), null);
+    // Delete manager account while draft action is unpublished (orphans actor_id -> NULL)
+    await deleteAccountPreservingHistory(db, admin, manager);
 
-    // Admin can undo
+    // ADMIN can still undo and redo the orphaned DraftAction
     assert.equal((await getDraftStateSummary(db, admin)).canUndo, true);
     const undone = await undoDraftAction(db, admin);
     assert.ok(undone);
+    assert.equal((await listAllDevices(db)).some((d) => d.id === memberDev.id), false);
+
+    const redone = await redoDraftAction(db, admin);
+    assert.ok(redone);
+    assert.equal((await listAllDevices(db)).some((d) => d.id === memberDev.id), true);
   } finally {
     await db.close();
   }

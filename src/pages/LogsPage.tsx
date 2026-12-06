@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
-import { api, ApiError } from '../lib/api-client';
 import { formatTimestamp } from '../lib/format';
 import type { AuditLog } from '../lib/types';
 
 interface LogsPageProps {
-  refreshNonce: number;
+  data: { items: AuditLog[]; total: number };
+  targetType: string;
+  search: string;
+  onFilterChange: (next: { targetType?: string; search?: string }) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
 
@@ -41,36 +43,27 @@ function summarizeDetails(details: Record<string, unknown>): string {
     .join(' · ');
 }
 
-export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) => {
-  const [items, setItems] = useState<AuditLog[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [targetType, setTargetType] = useState<string>('ALL');
-  const [search, setSearch] = useState('');
+export const LogsPage: React.FC<LogsPageProps> = ({
+  data,
+  targetType,
+  search,
+  onFilterChange,
+}) => {
+  const [searchInput, setSearchInput] = useState(search);
 
   useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      api
-        .getAdminLogs({ limit: 100, targetType, search })
-        .then((res) => {
-          if (!active) return;
-          setItems(res.items);
-          setTotal(res.total);
-        })
-        .catch((err) => {
-          onNotify(err instanceof ApiError ? err.message : 'Failed to load logs', 'error');
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }, 150);
+    setSearchInput(search);
+  }, [search]);
 
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [refreshNonce, targetType, search]);
+  useEffect(() => {
+    if (searchInput === search) return;
+    const timer = window.setTimeout(() => {
+      onFilterChange({ targetType, search: searchInput });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, search, targetType, onFilterChange]);
+
+  const { items, total } = data;
 
   return (
     <div className="space-y-5 lg:space-y-6">
@@ -88,8 +81,8 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
           />
           <input
             type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search logs…"
             aria-label="Filter audit logs"
             className="w-full h-11 md:h-9 pl-10 pr-3.5 rounded-xl border border-hairline-strong bg-surface text-sm text-ink placeholder:text-ink-subtle focus:border-ink transition-colors"
@@ -103,7 +96,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
               <button
                 key={filter.value}
                 type="button"
-                onClick={() => setTargetType(filter.value)}
+                onClick={() => onFilterChange({ targetType: filter.value, search: searchInput })}
                 className={`h-10 md:h-8 px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-accent bg-accent text-on-accent'
@@ -119,9 +112,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
 
       {/* Log List / Table */}
       <section className="rounded-2xl card-surface overflow-hidden">
-        {loading ? (
-          <div className="p-8 text-center text-xs text-ink-muted">Loading…</div>
-        ) : items.length === 0 ? (
+        {items.length === 0 ? (
           <div className="p-8 text-center text-xs text-ink-muted">No matching events.</div>
         ) : (
           <>
@@ -138,30 +129,37 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline">
-                  {items.map((entry) => (
-                    <tr key={entry.id} className="hover:bg-surface-2/40">
-                      <td className="py-3 px-4 font-mono text-ink-subtle tabular-nums whitespace-nowrap">
-                        {formatTimestamp(entry.createdAt)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="font-medium text-ink">{entry.actorName ?? 'Operator'}</div>
-                        {entry.actorEmail && (
-                          <div className="text-[11px] font-mono text-ink-subtle">
-                            {entry.actorEmail}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 font-mono font-medium text-ink whitespace-nowrap">
-                        {entry.action}
-                      </td>
-                      <td className="py-3 px-4 text-ink-muted whitespace-nowrap">
-                        {TARGET_LABELS[entry.targetType] ?? entry.targetType}
-                      </td>
-                      <td className="py-3 px-4 text-ink-muted max-w-md truncate">
-                        {summarizeDetails(entry.details)}
-                      </td>
-                    </tr>
-                  ))}
+                  {items.map((entry) => {
+                    const displayActor =
+                      entry.actorName ?? entry.actorLabel ?? 'Deleted account';
+                    const isDeletedActor = entry.actorId === null;
+                    return (
+                      <tr key={entry.id} className="hover:bg-surface-2/40">
+                        <td className="py-3 px-4 font-mono text-ink-subtle tabular-nums whitespace-nowrap">
+                          {formatTimestamp(entry.createdAt)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="font-medium text-ink">{displayActor}</div>
+                          {entry.actorEmail ? (
+                            <div className="text-[11px] font-mono text-ink-subtle">
+                              {entry.actorEmail}
+                            </div>
+                          ) : isDeletedActor ? (
+                            <div className="text-[11px] text-ink-subtle">Deleted account</div>
+                          ) : null}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-medium text-ink whitespace-nowrap">
+                          {entry.action}
+                        </td>
+                        <td className="py-3 px-4 text-ink-muted whitespace-nowrap">
+                          {TARGET_LABELS[entry.targetType] ?? entry.targetType}
+                        </td>
+                        <td className="py-3 px-4 text-ink-muted max-w-md truncate">
+                          {summarizeDetails(entry.details)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -170,6 +168,8 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
             <div className="md:hidden divide-y divide-hairline">
               {items.map((entry) => {
                 const detailText = summarizeDetails(entry.details);
+                const displayActor =
+                  entry.actorName ?? entry.actorLabel ?? 'Deleted account';
                 return (
                   <div key={entry.id} className="p-4 space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
@@ -181,12 +181,12 @@ export const LogsPage: React.FC<LogsPageProps> = ({ refreshNonce, onNotify }) =>
                       </span>
                     </div>
                     <div className="text-xs text-ink-muted">
-                      {entry.actorName ?? 'Operator'} · {TARGET_LABELS[entry.targetType] ?? entry.targetType}
+                      {displayActor}
+                      {entry.actorId === null ? ' (deleted)' : ''} ·{' '}
+                      {TARGET_LABELS[entry.targetType] ?? entry.targetType}
                     </div>
                     {detailText !== '—' && (
-                      <div className="text-xs text-ink-subtle break-words">
-                        {detailText}
-                      </div>
+                      <div className="text-xs text-ink-subtle break-words">{detailText}</div>
                     )}
                   </div>
                 );

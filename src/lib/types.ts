@@ -64,8 +64,9 @@ export interface RouterSettings {
 export interface DraftAction {
   id: string;
   seq: number;
-  actorId: string;
+  actorId: string | null;
   actorName?: string;
+  actorLabel?: string | null;
   actionType: string;
   summary: string;
   inversePayload: Record<string, unknown>;
@@ -74,15 +75,19 @@ export interface DraftAction {
   createdAt: string;
 }
 
-export interface PublishedConfig {
+export interface PublishedConfigMeta {
   id: string;
   version: number;
   hash: string;
+  publishedById: string | null;
+  publishedByName?: string;
+  publishedByLabel?: string | null;
+  createdAt: string;
+}
+
+export interface PublishedConfig extends PublishedConfigMeta {
   firewallText: string;
   ethersText: string;
-  publishedById: string;
-  publishedByName?: string;
-  createdAt: string;
 }
 
 export interface RouterSyncLog {
@@ -109,9 +114,10 @@ export interface RouterHeartbeat {
 
 export interface AuditLog {
   id: string;
-  actorId: string;
+  actorId: string | null;
   actorName?: string;
   actorEmail?: string;
+  actorLabel?: string | null;
   action: string;
   targetType: string;
   targetId: string | null;

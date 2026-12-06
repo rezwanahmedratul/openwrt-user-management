@@ -9,46 +9,42 @@ import {
 } from '../lib/format';
 import type {
   DraftStateSummary,
-  PublishedConfig,
+  PublishedConfigMeta,
   RouterHeartbeat,
   RouterSyncLog,
 } from '../lib/types';
 
 interface RouterPageProps {
-  refreshNonce: number;
+  initialData: {
+    heartbeat: RouterHeartbeat | null;
+    syncLogs: RouterSyncLog[];
+    latestPublished: PublishedConfigMeta | null;
+  };
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
+  onInvalidate: () => Promise<void>;
 }
 
 export const RouterPage: React.FC<RouterPageProps> = ({
-  refreshNonce,
+  initialData,
   onDraftStateChange,
   onNotify,
+  onInvalidate,
 }) => {
-  const [heartbeat, setHeartbeat] = useState<RouterHeartbeat | null>(null);
-  const [syncLogs, setSyncLogs] = useState<RouterSyncLog[]>([]);
-  const [latestPublished, setLatestPublished] = useState<PublishedConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [heartbeat, setHeartbeat] = useState<RouterHeartbeat | null>(initialData.heartbeat);
+  const [syncLogs, setSyncLogs] = useState<RouterSyncLog[]>(initialData.syncLogs);
+  const [latestPublished, setLatestPublished] = useState<PublishedConfigMeta | null>(
+    initialData.latestPublished
+  );
   const [simulating, setSimulating] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
 
-  const load = async () => {
-    try {
-      const res = await api.getAdminRouter();
-      setHeartbeat(res.heartbeat);
-      setSyncLogs(res.syncLogs);
-      setLatestPublished(res.latestPublished);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to load router status', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void load();
-  }, [refreshNonce]);
+    setHeartbeat(initialData.heartbeat);
+    setSyncLogs(initialData.syncLogs);
+    setLatestPublished(initialData.latestPublished);
+  }, [initialData]);
 
   const handleSimulateSync = async () => {
     setSimulating(true);
@@ -59,6 +55,7 @@ export const RouterPage: React.FC<RouterPageProps> = ({
       setLatestPublished(res.latestPublished);
       onDraftStateChange(res.draftState);
       onNotify(`Synced v${res.latestPublished?.version ?? 0}`);
+      void onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Sync failed', 'error');
     } finally {
@@ -66,7 +63,8 @@ export const RouterPage: React.FC<RouterPageProps> = ({
     }
   };
 
-  const panelUrl = typeof window !== 'undefined' ? window.location.origin : 'https://your-panel.example.com';
+  const panelUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://your-panel.example.com';
   const setupSnippet = `chmod +x /root/sync-config.sh
 
 # /etc/crontabs/root
@@ -84,19 +82,6 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
       onNotify('Clipboard unavailable', 'error');
     }
   };
-
-  if (loading) {
-    return (
-      <div className="space-y-5">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 rounded-2xl card-surface animate-pulse" />
-          ))}
-        </div>
-        <div className="h-72 rounded-2xl card-surface animate-pulse" />
-      </div>
-    );
-  }
 
   const isSynced =
     heartbeat !== null &&
@@ -116,7 +101,10 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
           onClick={() => void handleSimulateSync()}
           className="w-full sm:w-auto h-12 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-sm sm:text-xs font-semibold hover:bg-accent-hover disabled:opacity-35 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
         >
-          <RefreshCw className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${simulating ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw
+            className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${simulating ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
           <span>{simulating ? 'Syncing…' : 'Test Sync'}</span>
         </button>
       </div>
@@ -150,7 +138,9 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
         <div className="p-4 lg:p-5 rounded-2xl card-surface space-y-1.5">
           <div className="text-xs font-medium text-ink-muted">Load / RAM</div>
           <div className="text-xl lg:text-2xl font-semibold font-mono tracking-tight text-ink tabular-nums">
-            {heartbeat ? `${heartbeat.cpuUsage.toFixed(2)} · ${heartbeat.memoryUsage.toFixed(0)}%` : '—'}
+            {heartbeat
+              ? `${heartbeat.cpuUsage.toFixed(2)} · ${heartbeat.memoryUsage.toFixed(0)}%`
+              : '—'}
           </div>
           <div className="text-xs text-ink-subtle tabular-nums truncate">
             {heartbeat ? `${formatDiskFreeKB(heartbeat.diskFree)} free` : '—'}
@@ -169,7 +159,10 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
       </section>
 
       {heartbeat?.lastError && (
-        <div role="alert" className="rounded-2xl border border-status-err/30 bg-surface px-4 py-3 text-xs text-status-err">
+        <div
+          role="alert"
+          className="rounded-2xl border border-status-err/30 bg-surface px-4 py-3 text-xs text-status-err"
+        >
           {heartbeat.lastError}
         </div>
       )}
@@ -182,12 +175,9 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
         </div>
 
         {syncLogs.length === 0 ? (
-          <div className="p-8 text-center text-xs text-ink-muted">
-            No sync events yet.
-          </div>
+          <div className="p-8 text-center text-xs text-ink-muted">No sync events yet.</div>
         ) : (
           <>
-            {/* Desktop Table */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -217,9 +207,7 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
                           {log.status.replace('_', ' ')}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-ink-muted">
-                        {log.error ?? '—'}
-                      </td>
+                      <td className="py-3 px-4 text-ink-muted">{log.error ?? '—'}</td>
                       <td className="py-3 px-4 text-right font-mono text-ink-subtle tabular-nums whitespace-nowrap">
                         {formatTimestamp(log.createdAt)}
                       </td>
@@ -229,7 +217,6 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
               </table>
             </div>
 
-            {/* Mobile Stacked List */}
             <div className="md:hidden divide-y divide-hairline">
               {syncLogs.map((log) => (
                 <div key={log.id} className="px-4 py-3.5 space-y-1">
@@ -254,9 +241,7 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
                       {formatTimestamp(log.createdAt)}
                     </span>
                   </div>
-                  {log.error && (
-                    <div className="text-xs text-status-err">{log.error}</div>
-                  )}
+                  {log.error && <div className="text-xs text-status-err">{log.error}</div>}
                 </div>
               ))}
             </div>
@@ -274,7 +259,9 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
         >
           <span className="text-sm font-semibold text-ink">Router Setup Script</span>
           <ChevronDown
-            className={`h-4 w-4 text-ink-muted transition-transform duration-150 ${setupOpen ? 'rotate-180' : ''}`}
+            className={`h-4 w-4 text-ink-muted transition-transform duration-150 ${
+              setupOpen ? 'rotate-180' : ''
+            }`}
             aria-hidden="true"
           />
         </button>
@@ -288,7 +275,11 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
                 onClick={() => void handleCopySnippet()}
                 className="h-9 sm:h-8 px-3 rounded-lg border border-hairline bg-surface text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                {copiedSnippet ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                {copiedSnippet ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 <span>{copiedSnippet ? 'Copied' : 'Copy'}</span>
               </button>
             </div>

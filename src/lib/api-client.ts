@@ -9,6 +9,7 @@ import type {
   Group,
   PermissionLevel,
   PublishedConfig,
+  PublishedConfigMeta,
   RouterHeartbeat,
   RouterSettings,
   RouterSyncLog,
@@ -309,14 +310,14 @@ export const api = {
     apiFetch<{
       heartbeat: RouterHeartbeat | null;
       syncLogs: RouterSyncLog[];
-      latestPublished: PublishedConfig | null;
+      latestPublished: PublishedConfigMeta | null;
     }>('/api/admin/router'),
 
   simulateRouterSync: () =>
     apiFetch<{
       heartbeat: RouterHeartbeat | null;
       syncLogs: RouterSyncLog[];
-      latestPublished: PublishedConfig | null;
+      latestPublished: PublishedConfigMeta | null;
       draftState: DraftStateSummary;
     }>('/api/admin/router/simulate-sync', { method: 'POST' }),
 };

@@ -1,4 +1,4 @@
-import type { DbClient, DbQueryClient, SqlParam } from '../../server/db';
+import { clearPublishedConfigCache, type DbClient, type DbQueryClient, type SqlParam } from '../../server/db';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
 import { computeConfigHash, generateFirewall } from '../config-generator';
 
@@ -17,16 +17,29 @@ interface StoreState {
   versionCounter: number;
 }
 
+export interface InMemoryTestDb extends DbClient {
+  queryLog: string[];
+}
+
 function cloneState(state: StoreState): StoreState {
   return JSON.parse(JSON.stringify(state)) as StoreState;
 }
 
 /**
  * Pure TypeScript in-memory DbClient test double (zero SQLite dependency)
- * used exclusively by unit tests to exercise draft-engine and db helpers.
+ * used exclusively by unit tests to exercise draft-engine, db helpers, and API routes.
  */
-export function createInMemoryTestDb(): DbClient {
+export function createInMemoryTestDb(): InMemoryTestDb {
+  clearPublishedConfigCache();
+  const queryLog: string[] = [];
   const now = new Date().toISOString();
+  const initialFirewall = generateFirewall({
+    baseFirewallTemplate: DEFAULT_BASE_FIREWALL_TEMPLATE,
+    groups: [],
+    devices: [],
+    allowAllMode: false,
+  });
+
   let state: StoreState = {
     accounts: [
       {
@@ -103,23 +116,11 @@ export function createInMemoryTestDb(): DbClient {
       {
         version: 1,
         id: 'pub_initial',
-        hash: computeConfigHash(
-          generateFirewall({
-            baseFirewallTemplate: DEFAULT_BASE_FIREWALL_TEMPLATE,
-            groups: [],
-            devices: [],
-            allowAllMode: false,
-          }),
-          ''
-        ),
-        firewall_text: generateFirewall({
-          baseFirewallTemplate: DEFAULT_BASE_FIREWALL_TEMPLATE,
-          groups: [],
-          devices: [],
-          allowAllMode: false,
-        }),
+        hash: computeConfigHash(initialFirewall, ''),
+        firewall_text: initialFirewall,
         ethers_text: '',
         published_by_id: 'acc_admin_primary',
+        published_by_label: 'OpenWrt Admin (internetopenwrt@gmail.com)',
         created_at: now,
       },
     ],
@@ -142,12 +143,28 @@ export function createInMemoryTestDb(): DbClient {
     async queryAll<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []) {
       const s = getStore();
       const norm = sql.replace(/\s+/g, ' ').trim();
+      queryLog.push(norm);
 
+      if (norm === "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'") {
+        const cnt = s.accounts.filter((a) => a.role === 'ADMIN' && a.status === 'ACTIVE').length;
+        return [{ cnt }] as T[];
+      }
+      if (norm === 'SELECT * FROM accounts WHERE id = ?') {
+        return s.accounts.filter((a) => a.id === params[0]) as T[];
+      }
       if (norm.includes('FROM accounts WHERE LOWER(email) = ?')) {
         const email = String(params[0] ?? '').toLowerCase();
         return s.accounts.filter((a) => String(a.email).toLowerCase() === email) as T[];
       }
-      if (norm.includes('FROM group_permissions gp')) {
+      if (norm.startsWith('SELECT * FROM accounts ORDER BY')) {
+        return [...s.accounts].sort((a, b) => {
+          const rA = a.role === 'ADMIN' ? 0 : 1;
+          const rB = b.role === 'ADMIN' ? 0 : 1;
+          if (rA !== rB) return rA - rB;
+          return String(a.created_at).localeCompare(String(b.created_at));
+        }) as T[];
+      }
+      if (norm.includes('FROM group_permissions gp') && norm.includes('WHERE gp.account_id = ?')) {
         const accountId = String(params[0] ?? '');
         return s.group_permissions
           .filter((gp) => gp.account_id === accountId)
@@ -156,8 +173,26 @@ export function createInMemoryTestDb(): DbClient {
             group_name: s.groups.find((g) => g.id === gp.group_id)?.name ?? null,
           })) as T[];
       }
+      if (norm.includes('FROM group_permissions gp')) {
+        return s.group_permissions.map((gp) => ({
+          ...gp,
+          group_name: s.groups.find((g) => g.id === gp.group_id)?.name ?? null,
+        })) as T[];
+      }
       if (norm.includes('FROM router_settings WHERE id = 1')) {
         return s.router_settings as T[];
+      }
+      if (norm.includes('FROM groups g') && norm.includes('WHERE g.id = ?')) {
+        return s.groups
+          .filter((g) => g.id === params[0])
+          .map((g) => {
+            const members = s.devices.filter((d) => d.group_id === g.id);
+            return {
+              ...g,
+              device_count: members.length,
+              allowed_count: members.filter((d) => Boolean(d.enabled)).length,
+            };
+          }) as T[];
       }
       if (norm.includes('FROM groups g')) {
         return s.groups.map((g) => {
@@ -169,11 +204,48 @@ export function createInMemoryTestDb(): DbClient {
           };
         }) as T[];
       }
+      if (norm.includes('FROM devices d') && norm.includes('WHERE d.id = ?')) {
+        return s.devices
+          .filter((d) => d.id === params[0])
+          .map((d) => ({
+            ...d,
+            group_name: s.groups.find((g) => g.id === d.group_id)?.name ?? null,
+          })) as T[];
+      }
+      if (norm.includes('FROM devices d') && norm.includes('WHERE d.mac = ?')) {
+        const mac = String(params[0] ?? '');
+        const excludeId = params[1] ? String(params[1]) : null;
+        return s.devices
+          .filter((d) => d.mac === mac && (!excludeId || d.id !== excludeId))
+          .map((d) => ({
+            ...d,
+            group_name: s.groups.find((g) => g.id === d.group_id)?.name ?? null,
+          })) as T[];
+      }
+      if (norm.includes('FROM devices d') && norm.includes('WHERE LOWER(d.name) = LOWER(?)')) {
+        const name = String(params[0] ?? '').toLowerCase();
+        const excludeId = params[1] ? String(params[1]) : null;
+        return s.devices
+          .filter(
+            (d) =>
+              String(d.name).toLowerCase() === name && (!excludeId || d.id !== excludeId)
+          )
+          .map((d) => ({
+            ...d,
+            group_name: s.groups.find((g) => g.id === d.group_id)?.name ?? null,
+          })) as T[];
+      }
       if (norm.includes('FROM devices d')) {
         return s.devices.map((d) => ({
           ...d,
           group_name: s.groups.find((g) => g.id === d.group_id)?.name ?? null,
         })) as T[];
+      }
+      if (norm === 'SELECT firewall_text, ethers_text FROM published_configs WHERE id = ?') {
+        const found = s.published_configs.find((p) => p.id === params[0]);
+        return found
+          ? [{ firewall_text: found.firewall_text, ethers_text: found.ethers_text } as T]
+          : [];
       }
       if (norm.includes('FROM published_configs p')) {
         const sorted = [...s.published_configs].sort(
@@ -182,7 +254,17 @@ export function createInMemoryTestDb(): DbClient {
         const top = sorted[0];
         if (!top) return [];
         const pubBy = s.accounts.find((a) => a.id === top.published_by_id);
-        return [{ ...top, published_by_name: pubBy?.name ?? null }] as T[];
+        return [
+          {
+            id: top.id,
+            version: top.version,
+            hash: top.hash,
+            published_by_id: top.published_by_id,
+            published_by_label: top.published_by_label ?? null,
+            created_at: top.created_at,
+            published_by_name: pubBy?.name ?? null,
+          },
+        ] as T[];
       }
       if (norm.includes('FROM draft_actions da')) {
         return [...s.draft_actions]
@@ -195,24 +277,23 @@ export function createInMemoryTestDb(): DbClient {
       if (norm.includes('FROM router_heartbeats')) {
         return [...s.router_heartbeats].slice(-1) as T[];
       }
+      if (norm.includes('FROM router_sync_logs')) {
+        const limit = Number(params[0] ?? 50);
+        return [...s.router_sync_logs].reverse().slice(0, limit) as T[];
+      }
       if (norm.includes('SELECT COUNT(*) as cnt FROM audit_logs al')) {
-        const q = params[0] ? String(params[0]).replace(/%/g, '').toLowerCase() : '';
-        const filtered = q
-          ? s.audit_logs.filter((al) =>
-              `${al.action} ${JSON.stringify(al.details)}`.toLowerCase().includes(q)
-            )
-          : s.audit_logs;
-        return [{ cnt: filtered.length }] as T[];
+        const rows = filterAuditLogs(s, norm, params);
+        return [{ cnt: rows.length }] as T[];
       }
       if (norm.includes('FROM audit_logs al')) {
-        const q =
-          params.length > 2 ? String(params[0]).replace(/%/g, '').toLowerCase() : '';
-        const filtered = q
-          ? s.audit_logs.filter((al) =>
-              `${al.action} ${JSON.stringify(al.details)}`.toLowerCase().includes(q)
-            )
-          : s.audit_logs;
-        return filtered.map((al) => {
+        const filterParams = params.slice(0, Math.max(0, params.length - 2));
+        const limit = Number(params[params.length - 2] ?? 50);
+        const offset = Number(params[params.length - 1] ?? 0);
+        const rows = filterAuditLogs(s, norm, filterParams)
+          .slice()
+          .reverse()
+          .slice(offset, offset + limit);
+        return rows.map((al) => {
           const actor = s.accounts.find((a) => a.id === al.actor_id);
           return {
             ...al,
@@ -229,10 +310,94 @@ export function createInMemoryTestDb(): DbClient {
       const s = getStore();
       const norm = sql.replace(/\s+/g, ' ').trim();
 
+      if (norm.startsWith('INSERT INTO accounts')) {
+        const [id, email, name, role, createdAt, updatedAt] = params;
+        s.accounts.push({
+          id,
+          email,
+          firebase_uid: null,
+          name,
+          avatar_url: null,
+          role,
+          status: 'ACTIVE',
+          created_at: createdAt,
+          updated_at: updatedAt,
+        });
+        return;
+      }
+      if (norm.startsWith('UPDATE accounts SET name = ?, role = ?, status = ?')) {
+        const [name, role, status, updatedAt, id] = params;
+        const acc = s.accounts.find((a) => a.id === id);
+        if (acc) {
+          acc.name = name;
+          acc.role = role;
+          acc.status = status;
+          acc.updated_at = updatedAt;
+        }
+        return;
+      }
+      if (norm === 'DELETE FROM accounts WHERE id = ?') {
+        s.accounts = s.accounts.filter((a) => a.id !== params[0]);
+        return;
+      }
+      if (norm.startsWith('INSERT INTO group_permissions')) {
+        const [id, accountId, groupId, permission] = params;
+        s.group_permissions.push({
+          id,
+          account_id: accountId,
+          group_id: groupId,
+          permission,
+        });
+        return;
+      }
+      if (norm === 'DELETE FROM group_permissions WHERE account_id = ?') {
+        s.group_permissions = s.group_permissions.filter((gp) => gp.account_id !== params[0]);
+        return;
+      }
+      if (norm.startsWith('INSERT INTO groups')) {
+        const [
+          id,
+          name,
+          description,
+          enabled,
+          startDate,
+          stopDate,
+          startTime,
+          stopTime,
+          weekdays,
+          createdAt,
+          updatedAt,
+        ] = params;
+        const idx = s.groups.findIndex((g) => g.id === id);
+        const row = {
+          id,
+          name,
+          description,
+          enabled,
+          start_date: startDate,
+          stop_date: stopDate,
+          start_time: startTime,
+          stop_time: stopTime,
+          weekdays,
+          created_at: createdAt,
+          updated_at: updatedAt,
+        };
+        if (idx >= 0) s.groups[idx] = row;
+        else s.groups.push(row);
+        return;
+      }
       if (norm.startsWith('INSERT INTO devices')) {
         const [id, mac, name, enabled, groupId, createdAt, updatedAt] = params;
         const idx = s.devices.findIndex((d) => d.id === id);
-        const row = { id, mac, name, enabled, group_id: groupId, created_at: createdAt, updated_at: updatedAt };
+        const row = {
+          id,
+          mac,
+          name,
+          enabled,
+          group_id: groupId,
+          created_at: createdAt,
+          updated_at: updatedAt,
+        };
         if (idx >= 0) s.devices[idx] = row;
         else s.devices.push(row);
         return;
@@ -256,13 +421,23 @@ export function createInMemoryTestDb(): DbClient {
         return;
       }
       if (norm.startsWith('INSERT INTO draft_actions')) {
-        const [id, actorId, actionType, summary, inversePayload, forwardPayload, undone, createdAt] =
-          params;
+        const [
+          id,
+          actorId,
+          actorLabel,
+          actionType,
+          summary,
+          inversePayload,
+          forwardPayload,
+          undone,
+          createdAt,
+        ] = params;
         s.seqCounter += 1;
         s.draft_actions.push({
           seq: s.seqCounter,
           id,
           actor_id: actorId,
+          actor_label: actorLabel,
           action_type: actionType,
           summary,
           inverse_payload: JSON.parse(String(inversePayload)),
@@ -282,6 +457,36 @@ export function createInMemoryTestDb(): DbClient {
         if (item) item.undone = false;
         return;
       }
+      if (norm.startsWith('UPDATE audit_logs SET actor_label = COALESCE(actor_label, ?), actor_id = NULL WHERE actor_id = ?')) {
+        const [label, targetId] = params;
+        for (const al of s.audit_logs) {
+          if (al.actor_id === targetId) {
+            al.actor_label = al.actor_label ?? label;
+            al.actor_id = null;
+          }
+        }
+        return;
+      }
+      if (norm.startsWith('UPDATE draft_actions SET actor_label = COALESCE(actor_label, ?), actor_id = NULL WHERE actor_id = ?')) {
+        const [label, targetId] = params;
+        for (const da of s.draft_actions) {
+          if (da.actor_id === targetId) {
+            da.actor_label = da.actor_label ?? label;
+            da.actor_id = null;
+          }
+        }
+        return;
+      }
+      if (norm.startsWith('UPDATE published_configs SET published_by_label = COALESCE(published_by_label, ?), published_by_id = NULL WHERE published_by_id = ?')) {
+        const [label, targetId] = params;
+        for (const pc of s.published_configs) {
+          if (pc.published_by_id === targetId) {
+            pc.published_by_label = pc.published_by_label ?? label;
+            pc.published_by_id = null;
+          }
+        }
+        return;
+      }
       if (norm.startsWith('UPDATE router_settings SET has_unpublished_changes = ?')) {
         s.router_settings[0].has_unpublished_changes = Boolean(params[0]);
         s.router_settings[0].updated_at = params[1];
@@ -296,8 +501,22 @@ export function createInMemoryTestDb(): DbClient {
         s.router_settings[0].allow_all_mode = Boolean(params[0]);
         return;
       }
+      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?')) {
+        s.router_settings[0].base_firewall_template = String(params[0]);
+        s.router_settings[0].allow_all_mode = Boolean(params[1]);
+        s.router_settings[0].updated_at = params[2];
+        return;
+      }
       if (norm.startsWith('INSERT INTO published_configs')) {
-        const [id, hash, firewallText, ethersText, publishedById, createdAt] = params;
+        const [
+          id,
+          hash,
+          firewallText,
+          ethersText,
+          publishedById,
+          publishedByLabel,
+          createdAt,
+        ] = params;
         s.versionCounter += 1;
         s.published_configs.push({
           version: s.versionCounter,
@@ -306,19 +525,62 @@ export function createInMemoryTestDb(): DbClient {
           firewall_text: firewallText,
           ethers_text: ethersText,
           published_by_id: publishedById,
+          published_by_label: publishedByLabel,
           created_at: createdAt,
         });
         return;
       }
       if (norm.startsWith('INSERT INTO audit_logs')) {
-        const [id, actorId, action, targetType, targetId, details, createdAt] = params;
+        const [id, actorId, actorLabel, action, targetType, targetId, details, createdAt] =
+          params;
         s.audit_logs.push({
           id,
           actor_id: actorId,
+          actor_label: actorLabel,
           action,
           target_type: targetType,
           target_id: targetId,
           details: JSON.parse(String(details)),
+          created_at: createdAt,
+        });
+        return;
+      }
+      if (norm.startsWith('INSERT INTO router_sync_logs')) {
+        const [id, version, status, error, createdAt] = params;
+        s.router_sync_logs.push({
+          id,
+          version,
+          status,
+          error,
+          created_at: createdAt,
+        });
+        return;
+      }
+      if (norm.startsWith('INSERT INTO router_heartbeats')) {
+        const [
+          id,
+          uptime,
+          openwrtVersion,
+          configVersion,
+          cpuUsage,
+          memoryUsage,
+          diskFree,
+          wanStatus,
+          clientCount,
+          lastError,
+          createdAt,
+        ] = params;
+        s.router_heartbeats.push({
+          id,
+          uptime,
+          openwrt_version: openwrtVersion,
+          config_version: configVersion,
+          cpu_usage: cpuUsage,
+          memory_usage: memoryUsage,
+          disk_free: diskFree,
+          wan_status: wanStatus,
+          client_count: clientCount,
+          last_error: lastError,
           created_at: createdAt,
         });
         return;
@@ -330,6 +592,7 @@ export function createInMemoryTestDb(): DbClient {
 
   return {
     ...makeRunner(() => state),
+    queryLog,
     async transaction<T>(fn: (tx: DbQueryClient) => Promise<T>): Promise<T> {
       const snapshot = cloneState(state);
       try {
@@ -343,4 +606,28 @@ export function createInMemoryTestDb(): DbClient {
       // no-op
     },
   };
+}
+
+function filterAuditLogs(
+  s: StoreState,
+  norm: string,
+  params: SqlParam[]
+): Array<Record<string, unknown>> {
+  let idx = 0;
+  let rows = s.audit_logs;
+  if (norm.includes('al.target_type = ?')) {
+    const targetType = String(params[idx++] ?? '');
+    rows = rows.filter((al) => al.target_type === targetType);
+  }
+  if (norm.includes('LOWER(al.action) LIKE ?')) {
+    const q = String(params[idx] ?? '').replace(/%/g, '').toLowerCase();
+    rows = rows.filter((al) => {
+      const actor = s.accounts.find((a) => a.id === al.actor_id);
+      const hay = `${al.action} ${JSON.stringify(al.details)} ${actor?.name ?? ''} ${
+        actor?.email ?? ''
+      } ${al.actor_label ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+  return rows;
 }

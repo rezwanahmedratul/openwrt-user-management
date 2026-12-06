@@ -1,14 +1,13 @@
 # OpenWrt User Management — Design Specification
 
-> Status: Confirmed & aligned with implemented codebase (plus explicitly marked planned enhancements). See [GLOSSARY.md](../GLOSSARY.md) for canonical terms and [docs/adr/](adr/) for architectural decisions.
+> Status: Confirmed & aligned with implemented codebase. See [GLOSSARY.md](../GLOSSARY.md) for canonical terms and [docs/adr/](adr/) for architectural decisions.
 
 ## 1. Problem & Goal
 Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewall` + `/etc/ethers`) is slow and error-prone. This project provides a **Vercel-hosted web panel** (and mobile-ready REST API) where `ADMIN` and authorized `MEMBER` accounts can manage `DEVICE`s, `Group`s, and time restrictions, preview/undo/redo `Draft Action`s, and **Publish** versioned `firewall` and `ethers` configs for the OpenWrt router to poll and apply automatically.
 
 ## 2. Tech Stack & Architecture
-- **Target Framework (Decided — see [ADR-0003](adr/0003-tanstack-start-pg-and-cert-auth.md))**: **TanStack Start** (React 19, TypeScript, TanStack Router, Vite 6, Tailwind CSS v4, Lucide Icons) deployed via Nitro/Vercel Serverless, using TanStack Start server functions/routes while preserving REST endpoints (`/api/config/*` and Bearer-authed `/api/*` for mobile clients).
-- **Current Implementation (Pending Migration)**: React 19 + Vite 6 SPA (`src/`) paired with an Express 4 API (`src/server/api.ts`, `src/server/app.ts`) wrapped for Node (`server.ts`) and Vercel Serverless (`api/index.ts`, `vercel.json`).
-- **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql`).
+- **Framework (see [ADR-0003](adr/0003-tanstack-start-pg-and-cert-auth.md))**: **TanStack Start** (React 19, TypeScript, TanStack Router file-based routes with `defaultSsr: false`, Vite 8, Tailwind CSS v4, Lucide Icons) deployed via Nitro/Vercel, with unified Web-standard `/api/*` server routes (`src/routes/api/$.ts` → `src/server/api-handler.ts`) serving both the web panel and Bearer-authed mobile/OpenWrt clients.
+- **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql` and `supabase/migrations/0002_account_deletion_preserve_history.sql`).
 - **User Auth**: Firebase Auth (Google OAuth on client via `src/lib/firebase.ts`, with built-in default fallback keys for `REDACTED_FIREBASE_PROJECT_ID` when `VITE_FIREBASE_*` env vars are omitted). Server verifies RS256 Firebase ID tokens against Google's public X.509 certificates (`src/server/firebase-verify.ts`) and issues `HttpOnly`, `Secure`, `SameSite=None`, `Partitioned` HMAC-SHA256 `owrt_session` cookies (`src/server/auth.ts`). Protected routes also accept `Authorization: Bearer <token>` (both server HMAC session tokens and 3-segment RS256 Firebase ID tokens) for mobile/API clients.
 - **Router Auth**: Static `Authorization: Bearer <ROUTER_SECRET>` for `/api/config/*` router sync endpoints.
 
@@ -23,8 +22,9 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
   - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s.
   - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, undo/redo their own unpublished `Draft Action`s, and `Publish`.
 - **Account Deletion (`DELETE /api/admin/accounts/:id`)**:
-  - *Current behavior*: Blocks self-deletion (`400`) and blocks deleting any `Account` that authored a `Published Config` (`409`); deletes `group_permissions`, `draft_actions`, and `audit_logs` via `ON DELETE CASCADE`.
-  - *Planned update*: Require UI confirmation before deletion, enforce the last-active-`ADMIN` guard on `DELETE` as well as `PATCH`, and allow deleting any non-self `Account` (both `MEMBER` and secondary `ADMIN`, including accounts that authored `Published Config`s) while preserving history via `ON DELETE SET NULL` and author label snapshots (`actor_label` / `published_by_label`) on `audit_logs`, `published_configs`, and `draft_actions` (allowing `ADMIN` to undo/redo orphaned `Draft Action`s).
+  - Requires explicit confirmation in the Settings UI modal before deletion.
+  - Blocks self-deletion (`400`) and enforces the last-active-`ADMIN` guard (`400`) on `DELETE` as well as `PATCH`.
+  - Allows deleting any non-self `Account` (both `MEMBER` and secondary `ADMIN`, including accounts that authored `Published Config`s) while preserving history via `ON DELETE SET NULL` and author label snapshots (`actor_label` / `published_by_label`) on `audit_logs`, `published_configs`, and `draft_actions` (`0002_account_deletion_preserve_history.sql`). `ADMIN` accounts can undo/redo orphaned `Draft Action`s (`actor_id IS NULL`), while `MEMBER` accounts cannot.
 
 ## 4. Domain Rules & Config Generation
 - **`DEVICE`**:
@@ -81,15 +81,15 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
   - **Smart Paste**: Parses `ethers`-style lines (`<MAC> <Name>` or `<Name> <MAC>`) or standalone MACs (colon, hyphen, or plain 12-hex) and auto-fills both MAC and Name fields.
   - **Live Duplicate Check**: Debounced check showing `Available` / `Already exists` inline; `ADMIN` sees full match details (`DeviceName in GroupName`), while `MEMBER`s only see `"Already exists in another group"` for `DEVICE`s outside their assigned `Group`s.
 
-## 8. Caching & Performance Architecture *(Planned)*
+## 8. Caching & Performance Architecture
 Designed to keep Vercel Serverless and Supabase PostgreSQL fast with **zero external cache infrastructure**:
 - **Frontend In-Memory SWR Cache (TanStack Router Loaders)**:
-  - Leverage TanStack Router's built-in in-memory loader cache (`staleTime` of `15s` for standard views, `5s` for `Router` telemetry, plus `gcTime` cleared on sign-out / tab reload so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
-  - Renders cached routes immediately (`<10ms`) on tab switches, preloads on intent/hover, revalidates silently in the background when stale or on window refocus, deduplicates concurrent requests, and invalidates affected routes (`router.invalidate()`) immediately on local mutations, `Undo`, `Redo`, and `Publish`.
+  - Uses TanStack Router's built-in in-memory loader cache (`staleTime` of `15s` for standard views, `5s` for `Router` telemetry, plus `5m` `gcTime` cleared immediately on sign-out via `router.clearCache()` so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
+  - Renders cached routes immediately (`<10ms`) on tab switches, preloads on intent/hover (`defaultPreload: 'intent'`), revalidates silently in the background when stale or on window refocus, deduplicates concurrent requests, and invalidates affected routes (`router.invalidate()`) immediately on local mutations, `Undo`, `Redo`, and `Publish`.
 - **Optimistic UI**:
-  - Instant switch updates and local count adjustments on `DEVICE` and `Group` toggles without triggering full `loadData()` refetches, rolling back with an error toast if the API request fails.
+  - Instant switch updates and local count adjustments on `DEVICE` and `Group` toggles without triggering blocking full-page refetches, rolling back with an error toast if the API request fails.
 - **Backend Query Reduction & HTTP `ETag`**:
-  - Eliminate the N+1 `group_permissions` query in `listAllAccounts`.
-  - Use lightweight `(version, hash)` metadata projection (`getLatestPublishedMeta`) in `getDraftStateSummary` and `GET /api/config/version` instead of loading full `firewall_text`/`ethers_text` columns.
-  - Cache immutable `Published Config` bodies in server memory keyed by `(version, hash)` for `/api/config/firewall`, `/api/config/ethers`, and preview snapshots, while keeping `GET /api/config/version` live against Postgres so publishes are visible to the router immediately across all serverless instances.
-  - Return strong `ETag` + `Cache-Control: private, no-cache` + `Vary: Cookie, Authorization` (`304 Not Modified` on match) on read endpoints (`/api/dashboard`, `/api/groups`, `/api/devices`, `/api/config/preview`, `/api/config/version`).
+  - Eliminated the N+1 `group_permissions` query in `listAllAccounts` (two parallel queries grouped in memory).
+  - Uses lightweight `(version, hash)` metadata projection (`getLatestPublishedMeta`) in `getDraftStateSummary`, `/api/admin/router`, and `GET /api/config/version` instead of loading full `firewall_text`/`ethers_text` columns.
+  - Caches immutable `Published Config` bodies in server memory keyed by `(version, hash)` for `/api/config/firewall`, `/api/config/ethers`, and preview snapshots, while keeping `GET /api/config/version` live against Postgres so publishes are visible to the router immediately across all serverless instances.
+  - Emits strong `ETag` + `Cache-Control: private, no-cache` + `Vary: Cookie, Authorization` (`304 Not Modified` on `If-None-Match` hit) on read endpoints (`/api/dashboard`, `/api/groups`, `/api/devices`, `/api/config/preview`, `/api/config/version`, `/api/admin/*`).

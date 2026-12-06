@@ -1,0 +1,358 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { redirect, useRouter } from '@tanstack/react-router';
+import { api, ApiError, setAuthToken } from './api-client';
+import { signOutFirebase } from './firebase';
+import type { Account, DraftStateSummary } from './types';
+
+export type ThemeMode = 'dark' | 'light';
+
+export interface SessionSnapshot {
+  booted: boolean;
+  account: Account | null;
+  draftState: DraftStateSummary | null;
+  databaseError: string | null;
+}
+
+const DEFAULT_DRAFT_STATE: DraftStateSummary = {
+  hasUnpublishedChanges: false,
+  canUndo: false,
+  canRedo: false,
+  undoSummary: null,
+  redoSummary: null,
+  pendingActionCount: 0,
+  latestPublishedVersion: 0,
+  latestPublishedHash: null,
+  routerAppliedVersion: null,
+  routerOnline: false,
+  allowAllMode: false,
+};
+
+let sessionSnapshot: SessionSnapshot = {
+  booted: false,
+  account: null,
+  draftState: null,
+  databaseError: null,
+};
+
+let bootPromise: Promise<SessionSnapshot> | null = null;
+const sessionListeners = new Set<() => void>();
+
+function emitSessionChange(): void {
+  for (const listener of sessionListeners) {
+    listener();
+  }
+}
+
+export function subscribeSession(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+export function getSessionSnapshot(): SessionSnapshot {
+  return sessionSnapshot;
+}
+
+export function setAuthenticatedSession(
+  account: Account,
+  draftState: DraftStateSummary
+): void {
+  sessionSnapshot = {
+    booted: true,
+    account,
+    draftState,
+    databaseError: null,
+  };
+  emitSessionChange();
+}
+
+export function clearAuthenticatedSession(databaseError: string | null = null): void {
+  sessionSnapshot = {
+    booted: true,
+    account: null,
+    draftState: null,
+    databaseError,
+  };
+  bootPromise = null;
+  emitSessionChange();
+}
+
+export function updateDraftStateSnapshot(next: DraftStateSummary): void {
+  if (!sessionSnapshot.account) return;
+  sessionSnapshot = {
+    ...sessionSnapshot,
+    draftState: next,
+  };
+  emitSessionChange();
+}
+
+export async function ensureSessionBooted(): Promise<SessionSnapshot> {
+  if (sessionSnapshot.booted) {
+    return sessionSnapshot;
+  }
+  if (!bootPromise) {
+    bootPromise = api
+      .getSessionStatus()
+      .then((res) => {
+        if (res.authenticated && res.account && res.draftState) {
+          sessionSnapshot = {
+            booted: true,
+            account: res.account,
+            draftState: res.draftState,
+            databaseError: null,
+          };
+        } else {
+          sessionSnapshot = {
+            booted: true,
+            account: null,
+            draftState: null,
+            databaseError: res.databaseError ?? null,
+          };
+        }
+        emitSessionChange();
+        return sessionSnapshot;
+      })
+      .catch(() => {
+        sessionSnapshot = {
+          booted: true,
+          account: null,
+          draftState: null,
+          databaseError: null,
+        };
+        emitSessionChange();
+        return sessionSnapshot;
+      })
+      .finally(() => {
+        bootPromise = null;
+      });
+  }
+  return bootPromise;
+}
+
+export function handleLoaderError(err: unknown): never {
+  if (err instanceof ApiError && err.status === 401) {
+    setAuthToken(null);
+    clearAuthenticatedSession();
+    throw redirect({ to: '/login', replace: true });
+  }
+  throw err;
+}
+
+function readInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark';
+  try {
+    const saved = window.localStorage.getItem('openwrt_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore restricted storage environments
+  }
+  return 'dark';
+}
+
+export interface AppContextValue {
+  account: Account | null;
+  draftState: DraftStateSummary;
+  databaseError: string | null;
+  booted: boolean;
+  theme: ThemeMode;
+  setTheme: (next: ThemeMode) => void;
+  toggleTheme: () => void;
+  toast: { kind: 'info' | 'error'; message: string } | null;
+  notify: (message: string, kind?: 'info' | 'error') => void;
+  dismissToast: () => void;
+  busyAction: 'undo' | 'redo' | 'publish' | null;
+  setDraftState: (next: DraftStateSummary) => void;
+  onAuthenticated: (account: Account, draftState: DraftStateSummary) => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onUndo: () => Promise<void>;
+  onRedo: () => Promise<void>;
+  onPublish: () => Promise<void>;
+  invalidateRoutes: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const router = useRouter();
+  const session = useSyncExternalStore(
+    subscribeSession,
+    getSessionSnapshot,
+    getSessionSnapshot
+  );
+
+  const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme);
+  const [toast, setToast] = useState<{ kind: 'info' | 'error'; message: string } | null>(null);
+  const [busyAction, setBusyAction] = useState<'undo' | 'redo' | 'publish' | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const lastFocusRevalidateRef = useRef<number>(0);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('openwrt_theme', theme);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [theme]);
+
+  // Background revalidation on window focus when authenticated (throttled to 10s)
+  useEffect(() => {
+    const handleFocus = () => {
+      if (!getSessionSnapshot().account) return;
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastFocusRevalidateRef.current < 10_000) return;
+      lastFocusRevalidateRef.current = now;
+      void router.invalidate();
+    };
+
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [router]);
+
+  const notify = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
+    setToast({ kind, message });
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setToast(null);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const setTheme = useCallback((next: ThemeMode) => {
+    setThemeState(next);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const setDraftState = useCallback((next: DraftStateSummary) => {
+    updateDraftStateSnapshot(next);
+  }, []);
+
+  const invalidateRoutes = useCallback(async () => {
+    await router.invalidate();
+  }, [router]);
+
+  const onAuthenticated = useCallback(
+    async (account: Account, draftState: DraftStateSummary) => {
+      setAuthenticatedSession(account, draftState);
+      router.clearCache();
+      await router.navigate({ to: '/', replace: true });
+    },
+    [router]
+  );
+
+  const onSignOut = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session regardless of network outcome
+    }
+    await signOutFirebase();
+    setAuthToken(null);
+    clearAuthenticatedSession();
+    router.clearCache();
+    await router.navigate({ to: '/login', replace: true });
+  }, [router]);
+
+  const onUndo = useCallback(async () => {
+    setBusyAction('undo');
+    try {
+      const res = await api.undoDraft();
+      updateDraftStateSnapshot(res.draftState);
+      notify(`Undid: ${res.action.summary}`);
+      await router.invalidate();
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Unable to undo', 'error');
+    } finally {
+      setBusyAction(null);
+    }
+  }, [notify, router]);
+
+  const onRedo = useCallback(async () => {
+    setBusyAction('redo');
+    try {
+      const res = await api.redoDraft();
+      updateDraftStateSnapshot(res.draftState);
+      notify(`Redid: ${res.action.summary}`);
+      await router.invalidate();
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Unable to redo', 'error');
+    } finally {
+      setBusyAction(null);
+    }
+  }, [notify, router]);
+
+  const onPublish = useCallback(async () => {
+    setBusyAction('publish');
+    try {
+      const res = await api.publishDraft();
+      updateDraftStateSnapshot(res.draftState);
+      notify(`Published v${res.published.version}`);
+      await router.invalidate();
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Unable to publish', 'error');
+    } finally {
+      setBusyAction(null);
+    }
+  }, [notify, router]);
+
+  const value: AppContextValue = {
+    account: session.account,
+    draftState: session.draftState ?? DEFAULT_DRAFT_STATE,
+    databaseError: session.databaseError,
+    booted: session.booted,
+    theme,
+    setTheme,
+    toggleTheme,
+    toast,
+    notify,
+    dismissToast,
+    busyAction,
+    setDraftState,
+    onAuthenticated,
+    onSignOut,
+    onUndo,
+    onRedo,
+    onPublish,
+    invalidateRoutes,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+};
+
+export function useAppContext(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useAppContext must be used inside AppProvider');
+  }
+  return ctx;
+}

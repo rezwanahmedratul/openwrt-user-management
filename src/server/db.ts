@@ -12,6 +12,7 @@ import type {
   GroupPermission,
   PermissionLevel,
   PublishedConfig,
+  PublishedConfigMeta,
   RouterHeartbeat,
   RouterSettings,
   RouterSyncLog,
@@ -19,6 +20,46 @@ import type {
   Weekday,
 } from '../lib/types.js';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template.js';
+
+export function formatActorLabel(actor: { name?: string | null; email?: string | null }): string {
+  const name = actor.name?.trim() ?? '';
+  const email = actor.email?.trim() ?? '';
+  if (name && email && !name.includes(email)) {
+    return `${name} (${email})`;
+  }
+  return name || email || 'Deleted account';
+}
+
+const PUBLISHED_BODY_CACHE_LIMIT = 8;
+const publishedBodyCache = new Map<string, { firewallText: string; ethersText: string }>();
+
+export function clearPublishedConfigCache(): void {
+  publishedBodyCache.clear();
+}
+
+export function setPublishedBodyCache(
+  version: number,
+  hash: string,
+  firewallText: string,
+  ethersText: string
+): void {
+  const key = `${version}:${hash}`;
+  if (publishedBodyCache.has(key)) {
+    publishedBodyCache.delete(key);
+  }
+  publishedBodyCache.set(key, { firewallText, ethersText });
+  if (publishedBodyCache.size > PUBLISHED_BODY_CACHE_LIMIT) {
+    const oldest = publishedBodyCache.keys().next().value;
+    if (oldest !== undefined) publishedBodyCache.delete(oldest);
+  }
+}
+
+export function getPublishedBodyFromCache(
+  version: number,
+  hash: string
+): { firewallText: string; ethersText: string } | null {
+  return publishedBodyCache.get(`${version}:${hash}`) ?? null;
+}
 
 export type DbDialect = 'postgres';
 export type SqlParam = string | number | boolean | null;
@@ -224,6 +265,7 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
       );
     }
 
+    await ensureHistoryPreserveSchema(client);
     await ensureBootstrapAdmin(client);
     await ensureRouterSettingsRow(client);
     console.log('Connected to PostgreSQL database');
@@ -284,6 +326,35 @@ async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
   }
 }
 
+async function ensureHistoryPreserveSchema(db: DbQueryClient): Promise<void> {
+  try {
+    const col = await db.queryOne<{ exists: string | null }>(
+      `SELECT column_name AS exists
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'audit_logs'
+         AND column_name = 'actor_label'`
+    );
+    if (col?.exists) return;
+
+    await db.execute('ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS actor_label TEXT');
+    await db.execute('ALTER TABLE public.draft_actions ADD COLUMN IF NOT EXISTS actor_label TEXT');
+    await db.execute(
+      'ALTER TABLE public.published_configs ADD COLUMN IF NOT EXISTS published_by_label TEXT'
+    );
+    await db.execute('ALTER TABLE public.audit_logs ALTER COLUMN actor_id DROP NOT NULL');
+    await db.execute('ALTER TABLE public.draft_actions ALTER COLUMN actor_id DROP NOT NULL');
+    await db.execute(
+      'ALTER TABLE public.published_configs ALTER COLUMN published_by_id DROP NOT NULL'
+    );
+  } catch (err) {
+    console.warn(
+      'Schema migration 0002 notice (run supabase/migrations/0002_account_deletion_preserve_history.sql in Supabase SQL Editor):',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
+
 async function ensureRouterSettingsRow(db: DbQueryClient): Promise<void> {
   const existing = await db.queryOne<{ id: number }>('SELECT id FROM router_settings WHERE id = 1');
   if (!existing) {
@@ -320,11 +391,59 @@ export async function getAccountByEmail(
   return mapAccountRow(db, row);
 }
 
+function buildAccountObject(
+  row: Record<string, unknown>,
+  groupPermissions: GroupPermission[]
+): Account {
+  return {
+    id: String(row.id),
+    email: String(row.email),
+    firebaseUid: row.firebase_uid ? String(row.firebase_uid) : null,
+    name: String(row.name),
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    role: String(row.role) as AccountRole,
+    status: String(row.status) as AccountStatus,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+    groupPermissions,
+  };
+}
+
+function mapPermissionRow(p: Record<string, unknown>): GroupPermission {
+  return {
+    id: String(p.id),
+    accountId: String(p.account_id),
+    groupId: String(p.group_id),
+    groupName: p.group_name ? String(p.group_name) : undefined,
+    permission: String(p.permission) as PermissionLevel,
+  };
+}
+
 export async function listAllAccounts(db: DbQueryClient): Promise<Account[]> {
-  const rows = await db.queryAll<Record<string, unknown>>(
-    "SELECT * FROM accounts ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, created_at ASC"
-  );
-  return Promise.all(rows.map((r) => mapAccountRow(db, r)));
+  const [rows, permRows] = await Promise.all([
+    db.queryAll<Record<string, unknown>>(
+      "SELECT * FROM accounts ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, created_at ASC"
+    ),
+    db.queryAll<Record<string, unknown>>(
+      `SELECT gp.id, gp.account_id, gp.group_id, gp.permission, g.name as group_name
+       FROM group_permissions gp
+       LEFT JOIN groups g ON g.id = gp.group_id
+       ORDER BY g.name ASC`
+    ),
+  ]);
+
+  const permsByAccount = new Map<string, GroupPermission[]>();
+  for (const p of permRows) {
+    const mapped = mapPermissionRow(p);
+    const list = permsByAccount.get(mapped.accountId);
+    if (list) {
+      list.push(mapped);
+    } else {
+      permsByAccount.set(mapped.accountId, [mapped]);
+    }
+  }
+
+  return rows.map((r) => buildAccountObject(r, permsByAccount.get(String(r.id)) ?? []));
 }
 
 async function mapAccountRow(
@@ -340,26 +459,7 @@ async function mapAccountRow(
     [String(row.id)]
   );
 
-  const groupPermissions: GroupPermission[] = permRows.map((p) => ({
-    id: String(p.id),
-    accountId: String(p.account_id),
-    groupId: String(p.group_id),
-    groupName: p.group_name ? String(p.group_name) : undefined,
-    permission: String(p.permission) as PermissionLevel,
-  }));
-
-  return {
-    id: String(row.id),
-    email: String(row.email),
-    firebaseUid: row.firebase_uid ? String(row.firebase_uid) : null,
-    name: String(row.name),
-    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
-    role: String(row.role) as AccountRole,
-    status: String(row.status) as AccountStatus,
-    createdAt: toIsoString(row.created_at),
-    updatedAt: toIsoString(row.updated_at),
-    groupPermissions,
-  };
+  return buildAccountObject(row, permRows.map(mapPermissionRow));
 }
 
 export function mapGroupRow(row: Record<string, unknown>): Group {
@@ -461,11 +561,12 @@ export async function getRouterSettings(db: DbQueryClient): Promise<RouterSettin
   };
 }
 
-export async function getLatestPublishedConfig(
+export async function getLatestPublishedMeta(
   db: DbQueryClient
-): Promise<PublishedConfig | null> {
+): Promise<PublishedConfigMeta | null> {
   const row = await db.queryOne<Record<string, unknown>>(`
-    SELECT p.*, a.name as published_by_name
+    SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label, p.created_at,
+           a.name as published_by_name
     FROM published_configs p
     LEFT JOIN accounts a ON a.id = p.published_by_id
     ORDER BY p.version DESC
@@ -473,15 +574,51 @@ export async function getLatestPublishedConfig(
   `);
 
   if (!row) return null;
+  const label = row.published_by_label ? String(row.published_by_label) : null;
   return {
     id: String(row.id),
     version: Number(row.version),
     hash: String(row.hash),
-    firewallText: String(row.firewall_text),
-    ethersText: String(row.ethers_text),
-    publishedById: String(row.published_by_id),
-    publishedByName: row.published_by_name ? String(row.published_by_name) : undefined,
+    publishedById: row.published_by_id ? String(row.published_by_id) : null,
+    publishedByName: row.published_by_name
+      ? String(row.published_by_name)
+      : label ?? undefined,
+    publishedByLabel: label,
     createdAt: toIsoString(row.created_at),
+  };
+}
+
+export async function getLatestPublishedConfig(
+  db: DbQueryClient
+): Promise<PublishedConfig | null> {
+  const meta = await getLatestPublishedMeta(db);
+  if (!meta) return null;
+
+  const cached = getPublishedBodyFromCache(meta.version, meta.hash);
+  if (cached) {
+    return {
+      ...meta,
+      firewallText: cached.firewallText,
+      ethersText: cached.ethersText,
+    };
+  }
+
+  const bodyRow = await db.queryOne<Record<string, unknown>>(
+    `SELECT firewall_text, ethers_text
+     FROM published_configs
+     WHERE id = ?`,
+    [meta.id]
+  );
+
+  if (!bodyRow) return null;
+  const firewallText = String(bodyRow.firewall_text);
+  const ethersText = String(bodyRow.ethers_text);
+  setPublishedBodyCache(meta.version, meta.hash, firewallText, ethersText);
+
+  return {
+    ...meta,
+    firewallText,
+    ethersText,
   };
 }
 
@@ -493,18 +630,22 @@ export async function listDraftActions(db: DbQueryClient): Promise<DraftAction[]
     ORDER BY da.seq ASC
   `);
 
-  return rows.map((r) => ({
-    id: String(r.id),
-    seq: Number(r.seq),
-    actorId: String(r.actor_id),
-    actorName: r.actor_name ? String(r.actor_name) : undefined,
-    actionType: String(r.action_type),
-    summary: String(r.summary),
-    inversePayload: parseJsonRecord(r.inverse_payload),
-    forwardPayload: parseJsonRecord(r.forward_payload),
-    undone: Boolean(r.undone),
-    createdAt: toIsoString(r.created_at),
-  }));
+  return rows.map((r) => {
+    const label = r.actor_label ? String(r.actor_label) : null;
+    return {
+      id: String(r.id),
+      seq: Number(r.seq),
+      actorId: r.actor_id ? String(r.actor_id) : null,
+      actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
+      actorLabel: label,
+      actionType: String(r.action_type),
+      summary: String(r.summary),
+      inversePayload: parseJsonRecord(r.inverse_payload),
+      forwardPayload: parseJsonRecord(r.forward_payload),
+      undone: Boolean(r.undone),
+      createdAt: toIsoString(r.created_at),
+    };
+  });
 }
 
 export async function getLatestHeartbeat(db: DbQueryClient): Promise<RouterHeartbeat | null> {
@@ -543,16 +684,28 @@ export async function listSyncLogs(db: DbQueryClient, limit = 50): Promise<Route
 
 export async function writeAuditLog(
   db: DbQueryClient,
-  actorId: string,
+  actor: string | { id: string | null; name?: string | null; email?: string | null },
   action: string,
   targetType: string,
   targetId: string | null,
   details: Record<string, unknown>
 ): Promise<void> {
+  const actorId = typeof actor === 'string' ? actor : actor.id;
+  const actorLabel = typeof actor === 'string' ? null : formatActorLabel(actor);
+
   await db.execute(
-    `INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [newId('aud'), actorId, action, targetType, targetId, JSON.stringify(details), new Date().toISOString()]
+    `INSERT INTO audit_logs (id, actor_id, actor_label, action, target_type, target_id, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      newId('aud'),
+      actorId,
+      actorLabel,
+      action,
+      targetType,
+      targetId,
+      JSON.stringify(details),
+      new Date().toISOString(),
+    ]
   );
 }
 
@@ -572,9 +725,9 @@ export async function listAuditLogs(
   if (options.search && options.search.trim()) {
     const q = `%${options.search.trim().toLowerCase()}%`;
     conditions.push(
-      '(LOWER(al.action) LIKE ? OR LOWER(CAST(al.details AS TEXT)) LIKE ? OR LOWER(a.name) LIKE ? OR LOWER(a.email) LIKE ?)'
+      `(LOWER(al.action) LIKE ? OR LOWER(CAST(al.details AS TEXT)) LIKE ? OR LOWER(COALESCE(a.name, '')) LIKE ? OR LOWER(COALESCE(a.email, '')) LIKE ? OR LOWER(COALESCE(al.actor_label, '')) LIKE ?)`
     );
-    params.push(q, q, q, q);
+    params.push(q, q, q, q, q);
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -596,16 +749,55 @@ export async function listAuditLogs(
 
   return {
     total: Number(totalRow?.cnt ?? 0),
-    items: rows.map((r) => ({
-      id: String(r.id),
-      actorId: String(r.actor_id),
-      actorName: r.actor_name ? String(r.actor_name) : undefined,
-      actorEmail: r.actor_email ? String(r.actor_email) : undefined,
-      action: String(r.action),
-      targetType: String(r.target_type),
-      targetId: r.target_id ? String(r.target_id) : null,
-      details: parseJsonRecord(r.details),
-      createdAt: toIsoString(r.created_at),
-    })),
+    items: rows.map((r) => {
+      const label = r.actor_label ? String(r.actor_label) : null;
+      return {
+        id: String(r.id),
+        actorId: r.actor_id ? String(r.actor_id) : null,
+        actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
+        actorEmail: r.actor_email ? String(r.actor_email) : undefined,
+        actorLabel: label,
+        action: String(r.action),
+        targetType: String(r.target_type),
+        targetId: r.target_id ? String(r.target_id) : null,
+        details: parseJsonRecord(r.details),
+        createdAt: toIsoString(r.created_at),
+      };
+    }),
   };
+}
+
+export async function deleteAccountPreservingHistory(
+  db: DbClient,
+  actor: Account,
+  target: Account
+): Promise<void> {
+  const snapshotLabel = formatActorLabel(target);
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      `UPDATE audit_logs
+       SET actor_label = COALESCE(actor_label, ?), actor_id = NULL
+       WHERE actor_id = ?`,
+      [snapshotLabel, target.id]
+    );
+    await tx.execute(
+      `UPDATE draft_actions
+       SET actor_label = COALESCE(actor_label, ?), actor_id = NULL
+       WHERE actor_id = ?`,
+      [snapshotLabel, target.id]
+    );
+    await tx.execute(
+      `UPDATE published_configs
+       SET published_by_label = COALESCE(published_by_label, ?), published_by_id = NULL
+       WHERE published_by_id = ?`,
+      [snapshotLabel, target.id]
+    );
+    await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [target.id]);
+    await tx.execute('DELETE FROM accounts WHERE id = ?', [target.id]);
+    await writeAuditLog(tx, actor, 'account.delete', 'Account', target.id, {
+      email: target.email,
+      name: target.name,
+      role: target.role,
+    });
+  });
 }

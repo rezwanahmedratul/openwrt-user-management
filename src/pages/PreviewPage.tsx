@@ -1,15 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { diffLines } from 'diff';
 import { Check, Copy, Download, Upload } from 'lucide-react';
-import { api, ApiError } from '../lib/api-client';
 import { downloadTextFile, formatRelativeTime } from '../lib/format';
 import { canPublish } from '../lib/rbac';
-import type { Account, ConfigPreviewResponse, DraftStateSummary } from '../lib/types';
+import type { Account, ConfigPreviewResponse } from '../lib/types';
 
 interface PreviewPageProps {
   account: Account;
-  refreshNonce: number;
-  onDraftStateChange: (next: DraftStateSummary) => void;
+  data: ConfigPreviewResponse;
   onPublish: () => Promise<void>;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
@@ -57,7 +55,11 @@ function foldUnchangedRows(rows: UnifiedDiffRow[], contextLines = 3): UnifiedDif
 
   const keep = new Set<number>();
   for (const idx of changedIndices) {
-    for (let j = Math.max(0, idx - contextLines); j <= Math.min(rows.length - 1, idx + contextLines); j++) {
+    for (
+      let j = Math.max(0, idx - contextLines);
+      j <= Math.min(rows.length - 1, idx + contextLines);
+      j++
+    ) {
       keep.add(j);
     }
   }
@@ -93,13 +95,10 @@ function foldUnchangedRows(rows: UnifiedDiffRow[], contextLines = 3): UnifiedDif
 
 export const PreviewPage: React.FC<PreviewPageProps> = ({
   account,
-  refreshNonce,
-  onDraftStateChange,
+  data,
   onPublish,
   onNotify,
 }) => {
-  const [data, setData] = useState<ConfigPreviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   const [fileTab, setFileTab] = useState<FileTab>('firewall');
   const [viewMode, setViewMode] = useState<ViewMode>('unified');
   const [changesOnly, setChangesOnly] = useState(true);
@@ -107,33 +106,13 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
 
   const publishAllowed = canPublish(account);
 
-  useEffect(() => {
-    let active = true;
-    api
-      .getConfigPreview()
-      .then((res) => {
-        if (!active) return;
-        setData(res);
-        onDraftStateChange(res.draftState);
-      })
-      .catch((err) => {
-        onNotify(err instanceof ApiError ? err.message : 'Failed to load config', 'error');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [refreshNonce]);
-
-  const draftText = useMemo(() => {
-    if (!data) return '';
-    return fileTab === 'firewall' ? data.draft.firewallText : data.draft.ethersText;
-  }, [data, fileTab]);
+  const draftText = useMemo(
+    () => (fileTab === 'firewall' ? data.draft.firewallText : data.draft.ethersText),
+    [data, fileTab]
+  );
 
   const publishedText = useMemo(() => {
-    if (!data?.published) return '';
+    if (!data.published) return '';
     return fileTab === 'firewall' ? data.published.firewallText : data.published.ethersText;
   }, [data, fileTab]);
 
@@ -175,23 +154,19 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
     downloadTextFile(fileTab === 'firewall' ? 'firewall' : 'ethers', content);
   };
 
-  if (loading && !data) {
-    return <div className="h-96 rounded-2xl card-surface animate-pulse" />;
-  }
-
-  if (!data) return null;
-
   return (
     <div className="space-y-5 lg:space-y-6">
       {/* Header & Actions */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-baseline gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
             Config
           </h1>
           <span className="text-xs text-ink-subtle tabular-nums">
             {data.published
-              ? `Published v${data.published.version} · ${formatRelativeTime(data.published.createdAt)}`
+              ? `Published v${data.published.version}${
+                  data.published.publishedByName ? ` by ${data.published.publishedByName}` : ''
+                } · ${formatRelativeTime(data.published.createdAt)}`
               : 'Not published yet'}
           </span>
         </div>
@@ -212,7 +187,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
             onClick={() => void handleCopy()}
             className="sm:order-1 h-11 sm:h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            {copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+            {copied ? (
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
           <button
@@ -228,7 +207,6 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
 
       {/* File Selector + Diff Mode Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        {/* File Tabs */}
         <div className="grid grid-cols-2 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
           {(['firewall', 'ethers'] as const).map((tab) => {
             const active = fileTab === tab;
@@ -238,9 +216,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                 type="button"
                 onClick={() => setFileTab(tab)}
                 className={`h-10 lg:h-8 px-3.5 rounded-lg text-xs font-mono font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-surface text-ink shadow-xs'
-                    : 'text-ink-muted hover:text-ink'
+                  active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 {tab === 'firewall' ? 'firewall' : 'ethers'}

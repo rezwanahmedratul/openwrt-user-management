@@ -21,11 +21,11 @@ A minimal monochrome access control panel and router configuration sync system f
 
 | Layer | Technology |
 | --- | --- |
-| **Frontend** | React 19, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons |
-| **Backend API** | Express 4 (`src/server/api.ts`) wrapped for both Node (`server.ts`) and Vercel Serverless (`api/index.ts`) |
-| **Database** | PostgreSQL on **Supabase** via `pg` (`src/server/db.ts`), with SQL schema & RLS in [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) |
+| **Framework** | **TanStack Start** (React 19, TanStack Router, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons) |
+| **Backend API** | TanStack Start Web-standard `/api/*` server routes (`src/routes/api/$.ts` → `src/server/api-handler.ts`) powered by Nitro |
+| **Database** | PostgreSQL on **Supabase** via `pg` (`src/server/db.ts`), with SQL schema & RLS in [`supabase/migrations/`](supabase/migrations/) |
 | **Authentication** | **Firebase Authentication** (Google Sign-In client SDK + server-side RS256 ID token verification via Google public X.509 certificates + HMAC-SHA256 `HttpOnly` session cookies) |
-| **Hosting** | **Vercel** (Vite static output + Serverless Express API) or any Node.js host |
+| **Hosting** | **Vercel** (Nitro TanStack Start preset) or any Node.js host |
 | **Router Client** | POSIX `ash` shell script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
 
 ---
@@ -47,8 +47,8 @@ npm install
 ### 3. Apply the Supabase Database Schema
 
 1. Open your Supabase project → **SQL Editor** → **New query**.
-2. Copy the entire contents of [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) and click **Run**.
-   This creates all 10 tables, indexes, Row Level Security (RLS) lockdown policies, the default OpenWrt base firewall template, and initial admin seed records.
+2. Run [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) to create all 10 tables, indexes, Row Level Security (RLS) lockdown policies, the default OpenWrt base firewall template, and initial admin seed records.
+3. Run [`supabase/migrations/0002_account_deletion_preserve_history.sql`](supabase/migrations/0002_account_deletion_preserve_history.sql) to enable history-preserving account deletion (`actor_label` / `published_by_label` snapshots and `ON DELETE SET NULL` foreign keys).
 
 ### 4. Configure Environment Variables
 
@@ -66,17 +66,17 @@ See [Environment Variables](#environment-variables) below or the step-by-step in
 npm run dev
 ```
 
-The Express server + Vite middleware starts on **http://localhost:3000**.
+The TanStack Start + Vite dev server starts on **http://localhost:3000**.
 
 ### Useful Scripts
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Start development server (`tsx server.ts`) on port 3000 |
-| `npm run build` | Build production frontend into `dist/` (`vite build`) |
-| `npm start` | Start production Node server (`node server.ts`) serving `dist/` and `/api` |
+| `npm run dev` | Start TanStack Start development server (`vite dev --port 3000 --host 0.0.0.0`) |
+| `npm run build` | Build production TanStack Start + Nitro bundle into `.output/` (`vite build`) |
+| `npm start` | Start production Nitro Node server (`node .output/server/index.mjs`) |
 | `npm run lint` | Run TypeScript type check (`tsc --noEmit`) |
-| `npm test` | Run unit & domain test suite (`tsx --test src/lib/__tests__/*.test.ts`) |
+| `npm test` | Run unit & API test suite (`tsx --test src/lib/__tests__/*.test.ts`) |
 
 ---
 

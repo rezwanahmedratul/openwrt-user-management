@@ -1,5 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, FileUp, FolderPlus, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import {
+  Clock,
+  FileUp,
+  FolderPlus,
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { BulkImportModal } from '../components/BulkImportModal';
 import { DeviceModal } from '../components/DeviceModal';
 import { GroupModal } from '../components/GroupModal';
@@ -11,65 +20,69 @@ import type { Account, Device, DraftStateSummary, Group } from '../lib/types';
 
 interface DevicesPageProps {
   account: Account;
-  refreshNonce: number;
+  initialGroups: Group[];
+  initialDevices: Device[];
   initialGroupFilter?: string;
+  initialStatusFilter?: 'all' | 'allowed' | 'blocked';
+  initialSearch?: string;
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
+  onInvalidate: () => Promise<void>;
 }
 
 export const DevicesPage: React.FC<DevicesPageProps> = ({
   account,
-  refreshNonce,
+  initialGroups,
+  initialDevices,
   initialGroupFilter = 'ALL',
+  initialStatusFilter = 'all',
+  initialSearch = '',
   onDraftStateChange,
   onNotify,
+  onInvalidate,
 }) => {
   const admin = isAdmin(account);
   const canManageAny =
     admin || account.groupPermissions.some((p) => p.permission === 'MANAGE');
 
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [groups, setGroups] = useState<Group[]>(initialGroups);
+  const [devices, setDevices] = useState<Device[]>(initialDevices);
 
   const [selectedGroup, setSelectedGroup] = useState<string>(initialGroupFilter);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'allowed' | 'blocked'>('all');
-  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'allowed' | 'blocked'>(
+    initialStatusFilter
+  );
+  const [search, setSearch] = useState(initialSearch);
 
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
-  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
-  const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
+  const [busyDeviceIds, setBusyDeviceIds] = useState<Set<string>>(() => new Set());
+  const [busyGroupIds, setBusyGroupIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setGroups(initialGroups);
+  }, [initialGroups]);
+
+  useEffect(() => {
+    setDevices(initialDevices);
+  }, [initialDevices]);
 
   useEffect(() => {
     setSelectedGroup(initialGroupFilter);
   }, [initialGroupFilter]);
 
-  const loadData = async () => {
-    try {
-      const [gRes, dRes] = await Promise.all([api.getGroups(), api.getDevices()]);
-      setGroups(gRes.groups);
-      setDevices(dRes.devices);
-      onDraftStateChange(dRes.draftState);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to load devices', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadData();
-  }, [refreshNonce]);
-
   const filteredDevices = useMemo(() => {
     const q = search.trim().toLowerCase();
     return devices.filter((d) => {
       if (selectedGroup === 'UNGROUPED' && d.groupId !== null) return false;
-      if (selectedGroup !== 'ALL' && selectedGroup !== 'UNGROUPED' && d.groupId !== selectedGroup) {
+      if (
+        selectedGroup !== 'ALL' &&
+        selectedGroup !== 'UNGROUPED' &&
+        d.groupId !== selectedGroup
+      ) {
         return false;
       }
       if (statusFilter === 'allowed' && !d.enabled) return false;
@@ -88,44 +101,91 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   );
 
   const handleToggleDevice = async (device: Device, nextEnabled: boolean) => {
-    setBusyDeviceId(device.id);
+    const prevDevices = devices;
+    const prevGroups = groups;
+    const delta = nextEnabled ? 1 : -1;
+
+    // Optimistically flip the switch and update group allowedCount immediately
+    setBusyDeviceIds((prev) => new Set(prev).add(device.id));
+    setDevices((curr) =>
+      curr.map((d) => (d.id === device.id ? { ...d, enabled: nextEnabled } : d))
+    );
+    if (device.groupId) {
+      setGroups((curr) =>
+        curr.map((g) =>
+          g.id === device.groupId
+            ? { ...g, allowedCount: Math.max(0, (g.allowedCount ?? 0) + delta) }
+            : g
+        )
+      );
+    }
+
     try {
       const res = await api.updateDevice(device.id, { enabled: nextEnabled });
       onDraftStateChange(res.draftState);
+      if (res.device) {
+        setDevices((curr) => curr.map((d) => (d.id === device.id ? res.device : d)));
+      }
       onNotify(`${device.name} ${nextEnabled ? 'allowed' : 'blocked'}`);
-      await loadData();
+      void onInvalidate();
     } catch (err) {
+      // Roll back optimistic state on error
+      setDevices(prevDevices);
+      setGroups(prevGroups);
       onNotify(err instanceof ApiError ? err.message : 'Unable to update device', 'error');
     } finally {
-      setBusyDeviceId(null);
+      setBusyDeviceIds((prev) => {
+        const next = new Set(prev);
+        next.delete(device.id);
+        return next;
+      });
     }
   };
 
   const handleDeleteDevice = async (device: Device) => {
-    setBusyDeviceId(device.id);
+    setBusyDeviceIds((prev) => new Set(prev).add(device.id));
     try {
       const res = await api.deleteDevice(device.id);
       onDraftStateChange(res.draftState);
       onNotify(`Removed ${device.name}`);
-      await loadData();
+      await onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Unable to remove device', 'error');
     } finally {
-      setBusyDeviceId(null);
+      setBusyDeviceIds((prev) => {
+        const next = new Set(prev);
+        next.delete(device.id);
+        return next;
+      });
     }
   };
 
   const handleToggleGroup = async (group: Group, nextEnabled: boolean) => {
-    setBusyGroupId(group.id);
+    const prevGroups = groups;
+
+    // Optimistically flip group toggle immediately
+    setBusyGroupIds((prev) => new Set(prev).add(group.id));
+    setGroups((curr) =>
+      curr.map((g) => (g.id === group.id ? { ...g, enabled: nextEnabled } : g))
+    );
+
     try {
       const res = await api.updateGroup(group.id, { enabled: nextEnabled });
       onDraftStateChange(res.draftState);
+      if (res.group) {
+        setGroups((curr) => curr.map((g) => (g.id === group.id ? res.group : g)));
+      }
       onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
-      await loadData();
+      void onInvalidate();
     } catch (err) {
+      setGroups(prevGroups);
       onNotify(err instanceof ApiError ? err.message : 'Unable to update group', 'error');
     } finally {
-      setBusyGroupId(null);
+      setBusyGroupIds((prev) => {
+        const next = new Set(prev);
+        next.delete(group.id);
+        return next;
+      });
     }
   };
 
@@ -177,7 +237,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         )}
       </div>
 
-      {/* Groups: Horizontal App Carousel on Mobile, Responsive Grid on Desktop */}
+      {/* Groups */}
       {groups.length > 0 && (
         <section
           aria-label="Device groups"
@@ -209,7 +269,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                   </button>
                   <ToggleSwitch
                     checked={group.enabled}
-                    disabled={!manageable || busyGroupId === group.id}
+                    disabled={!manageable || busyGroupIds.has(group.id)}
                     onChange={(next) => void handleToggleGroup(group, next)}
                     label={`Enable group ${group.name}`}
                     size="sm"
@@ -289,9 +349,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                   type="button"
                   onClick={() => setStatusFilter(status)}
                   className={`h-9 md:h-7 px-3 rounded-lg text-xs font-medium capitalize transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-accent text-on-accent'
-                      : 'text-ink-muted hover:text-ink'
+                    active ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   {status}
@@ -304,9 +362,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
 
       {/* Devices List / Table */}
       <section className="rounded-2xl card-surface overflow-hidden">
-        {loading ? (
-          <div className="p-8 text-center text-xs text-ink-muted">Loading…</div>
-        ) : filteredDevices.length === 0 ? (
+        {filteredDevices.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm text-ink-muted">No devices found.</p>
             {canManageAny && (
@@ -339,6 +395,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                 <tbody className="divide-y divide-hairline text-sm">
                   {filteredDevices.map((device) => {
                     const manageable = canManageGroup(account, device.groupId);
+                    const busy = busyDeviceIds.has(device.id);
                     return (
                       <tr key={device.id} className="hover:bg-surface-2/40 transition-colors">
                         <td className="py-3 px-4 font-medium text-ink whitespace-nowrap">
@@ -354,7 +411,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                           <div className="inline-flex items-center gap-2.5">
                             <ToggleSwitch
                               checked={device.enabled}
-                              disabled={!manageable || busyDeviceId === device.id}
+                              disabled={!manageable || busy}
                               onChange={(next) => void handleToggleDevice(device, next)}
                               label={`Toggle internet access for ${device.name}`}
                               size="sm"
@@ -384,7 +441,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={busyDeviceId === device.id}
+                                disabled={busy}
                                 onClick={() => void handleDeleteDevice(device)}
                                 aria-label={`Remove ${device.name}`}
                                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-err hover:bg-surface-hover disabled:opacity-35 transition-colors"
@@ -407,6 +464,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
             <div className="md:hidden divide-y divide-hairline">
               {filteredDevices.map((device) => {
                 const manageable = canManageGroup(account, device.groupId);
+                const busy = busyDeviceIds.has(device.id);
                 return (
                   <div key={device.id} className="p-4 space-y-3">
                     <div className="flex items-center justify-between gap-3">
@@ -427,13 +485,14 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                           {device.mac}
                         </div>
                         <div className="text-xs text-ink-subtle mt-1">
-                          {device.groupName ?? 'Ungrouped'} · {device.enabled ? 'Allowed' : 'Blocked'}
+                          {device.groupName ?? 'Ungrouped'} ·{' '}
+                          {device.enabled ? 'Allowed' : 'Blocked'}
                         </div>
                       </button>
 
                       <ToggleSwitch
                         checked={device.enabled}
-                        disabled={!manageable || busyDeviceId === device.id}
+                        disabled={!manageable || busy}
                         onChange={(next) => void handleToggleDevice(device, next)}
                         label={`Toggle internet access for ${device.name}`}
                       />
@@ -454,7 +513,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={busyDeviceId === device.id}
+                          disabled={busy}
                           onClick={() => void handleDeleteDevice(device)}
                           className="h-10 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-status-err active:bg-surface-hover disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
                         >
@@ -480,7 +539,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         onClose={() => setDeviceModalOpen(false)}
         onSaved={async (msg) => {
           onNotify(msg);
-          await loadData();
+          await onInvalidate();
         }}
       />
 
@@ -492,7 +551,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         onClose={() => setBulkModalOpen(false)}
         onImported={async (msg) => {
           onNotify(msg);
-          await loadData();
+          await onInvalidate();
         }}
       />
 
@@ -503,7 +562,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         onClose={() => setGroupModalOpen(false)}
         onSaved={async (msg) => {
           onNotify(msg);
-          await loadData();
+          await onInvalidate();
         }}
       />
     </div>

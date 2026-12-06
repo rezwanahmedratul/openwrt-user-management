@@ -4,6 +4,10 @@ A web-based access control panel and router sync system for managing per-device 
 
 ## Language
 
+**Account**:
+An invite-only operator identity identified by a Google email address, assigned either the **ADMIN** or **MEMBER** role and an `ACTIVE` or `DISABLED` status.
+_Avoid_: User, profile, member (when referring to both roles)
+
 **ADMIN**:
 An invite-only operator role with full control over **MEMBER** accounts, **Group** permissions, **Devices**, **Ungrouped** devices, the **Base Firewall Template**, **Allow All Mode**, and config publishing.
 _Avoid_: Superuser, owner, root
@@ -51,3 +55,7 @@ _Avoid_: Deploy log, sync event
 **Router Heartbeat**:
 A periodic telemetry report from the OpenWrt router capturing uptime, firmware version, applied **Published Config** version, resource usage, WAN status, and active lease count.
 _Avoid_: Ping, health check, status poll
+
+**Audit Log**:
+An immutable historical record of operator mutations, undo/redo steps, account changes, and config publishes, preserving the author's display label even after an **Account** is deleted.
+_Avoid_: Activity feed, system log, event stream

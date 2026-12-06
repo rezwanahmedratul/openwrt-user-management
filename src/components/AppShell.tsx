@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link, useRouterState } from '@tanstack/react-router';
 import {
   ChevronRight,
   FileDiff,
@@ -20,17 +21,17 @@ import {
 import { canPublish, isAdmin } from '../lib/rbac';
 import type { Account, DraftStateSummary } from '../lib/types';
 
-export type RouteKey =
-  | 'dashboard'
-  | 'devices'
-  | 'preview'
-  | 'router'
-  | 'logs'
-  | 'settings'
-  | 'profile';
+export type RoutePath =
+  | '/'
+  | '/devices'
+  | '/preview'
+  | '/router'
+  | '/logs'
+  | '/settings'
+  | '/profile';
 
 interface NavItem {
-  key: RouteKey;
+  to: RoutePath;
   label: string;
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
@@ -38,18 +39,16 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { key: 'dashboard', label: 'Overview', shortLabel: 'Home', icon: LayoutGrid },
-  { key: 'devices', label: 'Devices', shortLabel: 'Devices', icon: Wifi },
-  { key: 'preview', label: 'Config', shortLabel: 'Config', icon: FileDiff },
-  { key: 'router', label: 'Router', shortLabel: 'Router', icon: Router, adminOnly: true },
-  { key: 'logs', label: 'Audit Log', shortLabel: 'Logs', icon: ScrollText, adminOnly: true },
-  { key: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, adminOnly: true },
-  { key: 'profile', label: 'Account', shortLabel: 'Account', icon: User },
+  { to: '/', label: 'Overview', shortLabel: 'Home', icon: LayoutGrid },
+  { to: '/devices', label: 'Devices', shortLabel: 'Devices', icon: Wifi },
+  { to: '/preview', label: 'Config', shortLabel: 'Config', icon: FileDiff },
+  { to: '/router', label: 'Router', shortLabel: 'Router', icon: Router, adminOnly: true },
+  { to: '/logs', label: 'Audit Log', shortLabel: 'Logs', icon: ScrollText, adminOnly: true },
+  { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, adminOnly: true },
+  { to: '/profile', label: 'Account', shortLabel: 'Account', icon: User },
 ];
 
 interface AppShellProps {
-  route: RouteKey;
-  onNavigate: (route: RouteKey) => void;
   account: Account;
   draftState: DraftStateSummary;
   theme: 'dark' | 'light';
@@ -75,9 +74,12 @@ function getInitials(name: string): string {
   );
 }
 
+function isRouteActive(pathname: string, to: RoutePath): boolean {
+  if (to === '/') return pathname === '/' || pathname === '';
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
+
 export const AppShell: React.FC<AppShellProps> = ({
-  route,
-  onNavigate,
   account,
   draftState,
   theme,
@@ -91,23 +93,30 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const admin = isAdmin(account);
   const publishAllowed = canPublish(account);
   const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || admin);
-  const currentItem = visibleItems.find((i) => i.key === route) ?? visibleItems[0];
+  const currentItem =
+    visibleItems.find((i) => isRouteActive(pathname, i.to)) ?? visibleItems[0];
 
-  const mobileTabs: Array<NavItem | { key: 'more'; shortLabel: string; icon: React.FC<{ className?: string }> }> = admin
+  const mobileTabs: Array<
+    NavItem | { to: 'more'; shortLabel: string; icon: React.FC<{ className?: string }> }
+  > = admin
     ? [
         NAV_ITEMS[0],
         NAV_ITEMS[1],
         NAV_ITEMS[2],
         NAV_ITEMS[3],
-        { key: 'more', shortLabel: 'More', icon: MoreHorizontal },
+        { to: 'more', shortLabel: 'More', icon: MoreHorizontal },
       ]
     : [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[6]];
 
-  const moreRouteActive = route === 'settings' || route === 'logs' || route === 'profile';
+  const moreRouteActive =
+    isRouteActive(pathname, '/settings') ||
+    isRouteActive(pathname, '/logs') ||
+    isRouteActive(pathname, '/profile');
 
   const syncUpToDate =
     draftState.routerAppliedVersion !== null &&
@@ -121,35 +130,39 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:fixed lg:inset-y-0 lg:left-0 border-r border-hairline bg-surface z-30">
         <div className="h-14 px-4 flex items-center justify-between border-b border-hairline">
-          <button
-            type="button"
-            onClick={() => onNavigate('dashboard')}
+          <Link
+            to="/"
+            preload="intent"
             className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-ink whitespace-nowrap shrink-0"
           >
             <span className="h-7 w-7 rounded-lg bg-brand text-on-brand inline-flex items-center justify-center shrink-0">
               <Wifi className="h-4 w-4" aria-hidden="true" />
             </span>
             <span>OpenWrt</span>
-          </button>
+          </Link>
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
           >
-            {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
         </div>
 
         <nav aria-label="Primary navigation" className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
           {visibleItems.map((item) => {
             const Icon = item.icon;
-            const active = route === item.key;
+            const active = isRouteActive(pathname, item.to);
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => onNavigate(item.key)}
+              <Link
+                key={item.to}
+                to={item.to}
+                preload="intent"
                 aria-current={active ? 'page' : undefined}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                   active
@@ -159,15 +172,15 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="truncate">{item.label}</span>
-              </button>
+              </Link>
             );
           })}
         </nav>
 
         <div className="p-3 border-t border-hairline">
-          <button
-            type="button"
-            onClick={() => onNavigate('profile')}
+          <Link
+            to="/profile"
+            preload="intent"
             className="w-full text-left flex items-center gap-2.5 p-2 rounded-xl hover:bg-surface-hover transition-colors"
           >
             {account.avatarUrl ? (
@@ -189,7 +202,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="text-xs font-semibold text-ink truncate">{account.name}</div>
               <div className="text-[11px] text-ink-subtle truncate">{account.email}</div>
             </div>
-          </button>
+          </Link>
         </div>
       </aside>
 
@@ -244,12 +257,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="rounded-2xl border border-hairline bg-canvas overflow-hidden divide-y divide-hairline">
               {admin && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate('settings');
-                      setMoreSheetOpen(false);
-                    }}
+                  <Link
+                    to="/settings"
+                    preload="intent"
+                    onClick={() => setMoreSheetOpen(false)}
                     className="w-full min-h-[52px] px-4 flex items-center justify-between text-sm font-medium text-ink active:bg-surface-hover"
                   >
                     <span className="flex items-center gap-3">
@@ -257,13 +268,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                       <span>Settings</span>
                     </span>
                     <ChevronRight className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate('logs');
-                      setMoreSheetOpen(false);
-                    }}
+                  </Link>
+                  <Link
+                    to="/logs"
+                    preload="intent"
+                    onClick={() => setMoreSheetOpen(false)}
                     className="w-full min-h-[52px] px-4 flex items-center justify-between text-sm font-medium text-ink active:bg-surface-hover"
                   >
                     <span className="flex items-center gap-3">
@@ -271,15 +280,13 @@ export const AppShell: React.FC<AppShellProps> = ({
                       <span>Audit Log</span>
                     </span>
                     <ChevronRight className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-                  </button>
+                  </Link>
                 </>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  onNavigate('profile');
-                  setMoreSheetOpen(false);
-                }}
+              <Link
+                to="/profile"
+                preload="intent"
+                onClick={() => setMoreSheetOpen(false)}
                 className="w-full min-h-[52px] px-4 flex items-center justify-between text-sm font-medium text-ink active:bg-surface-hover"
               >
                 <span className="flex items-center gap-3">
@@ -287,12 +294,10 @@ export const AppShell: React.FC<AppShellProps> = ({
                   <span>Account</span>
                 </span>
                 <ChevronRight className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-              </button>
+              </Link>
               <button
                 type="button"
-                onClick={() => {
-                  onToggleTheme();
-                }}
+                onClick={() => onToggleTheme()}
                 className="w-full min-h-[52px] px-4 flex items-center justify-between text-sm font-medium text-ink active:bg-surface-hover"
               >
                 <span className="flex items-center gap-3">
@@ -303,7 +308,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                   )}
                   <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
                 </span>
-                <span className="text-xs text-ink-subtle">{theme === 'dark' ? 'Dark' : 'Light'}</span>
+                <span className="text-xs text-ink-subtle">
+                  {theme === 'dark' ? 'Dark' : 'Light'}
+                </span>
               </button>
             </div>
           </div>
@@ -312,7 +319,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
-        {/* Top App Bar (52px mobile / 56px desktop — keeps sticky chrome <= 14% on mobile) */}
+        {/* Top App Bar */}
         <header className="sticky top-0 z-20 h-13 lg:h-14 border-b border-hairline bg-surface/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="lg:hidden h-7 w-7 rounded-lg bg-brand text-on-brand inline-flex items-center justify-center shrink-0">
@@ -387,7 +394,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             )}
           </div>
 
-          {/* Mobile/Tablet Top Right Controls (Compact & Clean) */}
+          {/* Mobile/Tablet Top Right Controls */}
           <div className="flex lg:hidden items-center gap-1 shrink-0">
             {!admin && (
               <button
@@ -417,13 +424,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               <span className="truncate">Allow All Mode is active</span>
             </div>
             {admin && (
-              <button
-                type="button"
-                onClick={() => onNavigate('settings')}
+              <Link
+                to="/settings"
+                preload="intent"
                 className="text-ink font-medium underline underline-offset-4 whitespace-nowrap shrink-0"
               >
                 Manage
-              </button>
+              </Link>
             )}
           </div>
         )}
@@ -435,7 +442,11 @@ export const AppShell: React.FC<AppShellProps> = ({
             aria-live="polite"
             className="fixed bottom-20 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm rounded-2xl float-surface px-4 py-3 flex items-center justify-between gap-3 text-xs"
           >
-            <span className={toast.kind === 'error' ? 'text-status-err font-medium' : 'text-ink font-medium'}>
+            <span
+              className={
+                toast.kind === 'error' ? 'text-status-err font-medium' : 'text-ink font-medium'
+              }
+            >
               {toast.message}
             </span>
             <button
@@ -459,7 +470,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </main>
       </div>
 
-      {/* Mobile Ergonomic Thumb-Zone Draft Action Bar (Only visible when draft changes/undo exist) */}
+      {/* Mobile Ergonomic Thumb-Zone Draft Action Bar */}
       {hasDraftActions && (
         <div className="lg:hidden fixed bottom-[70px] inset-x-3 z-30 pointer-events-none">
           <div className="pointer-events-auto max-w-md mx-auto rounded-2xl float-surface p-2 flex items-center justify-between gap-2">
@@ -485,16 +496,16 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             {draftState.hasUnpublishedChanges && (
-              <button
-                type="button"
-                onClick={() => onNavigate('preview')}
-                className="flex-1 min-w-0 h-11 px-2 text-left rounded-xl hover:bg-surface-hover transition-colors"
+              <Link
+                to="/preview"
+                preload="intent"
+                className="flex-1 min-w-0 h-11 px-2 text-left rounded-xl hover:bg-surface-hover transition-colors flex flex-col justify-center"
               >
                 <div className="text-xs font-semibold text-ink truncate">
                   {draftState.pendingActionCount} unpublished
                 </div>
                 <div className="text-[11px] text-ink-subtle truncate">Review diff</div>
-              </button>
+              </Link>
             )}
 
             {publishAllowed && draftState.hasUnpublishedChanges && (
@@ -512,7 +523,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar (60px height + safe area) */}
+      {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-hairline bg-surface/92 backdrop-blur-md pb-safe"
@@ -520,19 +531,30 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="grid grid-flow-col auto-cols-fr h-15 max-w-lg mx-auto">
           {mobileTabs.map((item) => {
             const Icon = item.icon;
-            const active = item.key === 'more' ? moreRouteActive || moreSheetOpen : route === item.key;
+            if (item.to === 'more') {
+              const active = moreRouteActive || moreSheetOpen;
+              return (
+                <button
+                  key="more"
+                  type="button"
+                  onClick={() => setMoreSheetOpen(true)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors active:scale-95 ${
+                    active ? 'text-brand' : 'text-ink-subtle hover:text-ink-muted'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                  <span className="truncate leading-tight">{item.shortLabel}</span>
+                </button>
+              );
+            }
+            const active = isRouteActive(pathname, item.to);
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => {
-                  if (item.key === 'more') {
-                    setMoreSheetOpen(true);
-                  } else {
-                    setMoreSheetOpen(false);
-                    onNavigate(item.key);
-                  }
-                }}
+              <Link
+                key={item.to}
+                to={item.to}
+                preload="intent"
+                onClick={() => setMoreSheetOpen(false)}
                 aria-current={active ? 'page' : undefined}
                 className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors active:scale-95 ${
                   active ? 'text-brand' : 'text-ink-subtle hover:text-ink-muted'
@@ -540,7 +562,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 <Icon className="h-5 w-5" aria-hidden="true" />
                 <span className="truncate leading-tight">{item.shortLabel}</span>
-              </button>
+              </Link>
             );
           })}
         </div>

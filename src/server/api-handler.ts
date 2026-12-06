@@ -1,0 +1,1601 @@
+import {
+  canManageGroup,
+  canPublish,
+  formatDuplicateResult,
+  getAccessibleGroupIds,
+  isAdmin,
+} from '../lib/rbac.js';
+import type { Account, AccountRole, AccountStatus, PermissionLevel } from '../lib/types.js';
+import {
+  normalizeMac,
+  parseBulkImportLines,
+  sanitizeEthersName,
+  validateGroupSchedule,
+} from '../lib/validators.js';
+import {
+  buildClearSessionCookieHeader,
+  buildSessionCookieHeader,
+  resolveAuthenticatedAccount,
+  signSessionToken,
+  verifyCsrfForCookieAuth,
+  verifyRouterSecret,
+} from './auth.js';
+import {
+  type DbClient,
+  deleteAccountPreservingHistory,
+  getAccountByEmail,
+  getAccountWithPermissions,
+  getDeviceById,
+  getGroupById,
+  getLatestHeartbeat,
+  getLatestPublishedConfig,
+  getLatestPublishedMeta,
+  getRouterSettings,
+  getSharedDatabase,
+  listAllAccounts,
+  listAllDevices,
+  listAllGroups,
+  listAuditLogs,
+  listSyncLogs,
+  newId,
+  writeAuditLog,
+} from './db.js';
+import {
+  applyMutationOp,
+  getConfigPreview,
+  getDraftStateSummary,
+  publishDraftConfig,
+  recordDraftAction,
+  redoDraftAction,
+  undoDraftAction,
+} from './draft-engine.js';
+import {
+  getFirebaseProjectId,
+  verifyFirebaseIdTokenDetailed,
+} from './firebase-verify.js';
+import {
+  jsonResponse,
+  jsonWithEtag,
+  PayloadTooLargeError,
+  readJsonBody,
+  textWithEtag,
+} from './http-utils.js';
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+async function requireAuth(
+  db: DbClient,
+  req: Request
+): Promise<{ account: Account } | { response: Response }> {
+  try {
+    const resolved = await resolveAuthenticatedAccount(db, req);
+    if (!resolved) {
+      return { response: jsonResponse({ error: 'Authentication required' }, { status: 401 }) };
+    }
+    if (
+      resolved.viaCookie &&
+      MUTATING_METHODS.has(req.method.toUpperCase()) &&
+      !verifyCsrfForCookieAuth(req)
+    ) {
+      return { response: jsonResponse({ error: 'CSRF check failed' }, { status: 403 }) };
+    }
+    return { account: resolved.account };
+  } catch {
+    return {
+      response: jsonResponse({ error: 'Authentication verification failed' }, { status: 401 }),
+    };
+  }
+}
+
+function requireAdmin(account: Account): Response | null {
+  if (!isAdmin(account)) {
+    return jsonResponse({ error: 'ADMIN role required' }, { status: 403 });
+  }
+  return null;
+}
+
+function requireRouterAuth(req: Request): Response | null {
+  const check = verifyRouterSecret(req);
+  if (!check.ok) {
+    return jsonResponse({ error: check.error }, { status: check.status });
+  }
+  return null;
+}
+
+function normalizeApiPath(pathname: string): string {
+  const stripped = pathname.startsWith('/api') ? pathname.slice(4) : pathname;
+  if (!stripped || stripped === '/') return '/';
+  return stripped.endsWith('/') ? stripped.slice(0, -1) : stripped;
+}
+
+function matchSingleParam(path: string, prefix: string): string | null {
+  if (!path.startsWith(prefix)) return null;
+  const rest = path.slice(prefix.length);
+  if (!rest || rest.includes('/')) return null;
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}
+
+function asScheduleString(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return typeof value === 'string' ? value : String(value);
+}
+
+function asScheduleWeekdays(value: unknown): string[] | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (Array.isArray(value)) return value.map((item) => String(item));
+  return undefined;
+}
+
+export async function handleApiRequest(
+  req: Request,
+  dbOverride?: DbClient
+): Promise<Response> {
+  const url = new URL(req.url);
+  const method = req.method.toUpperCase();
+  const path = normalizeApiPath(url.pathname);
+
+  let db: DbClient;
+  if (dbOverride) {
+    db = dbOverride;
+  } else {
+    try {
+      db = await getSharedDatabase();
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'PostgreSQL database is not connected. Set DATABASE_URL and run supabase/migrations/0001_initial_schema.sql.';
+
+      if (method === 'GET' && path === '/auth/config') {
+        return jsonResponse({
+          firebaseConfigured: true,
+          projectId: getFirebaseProjectId(),
+          databaseConfigured: false,
+          databaseError: message,
+        });
+      }
+
+      if (method === 'GET' && path === '/auth/session-status') {
+        return jsonResponse({
+          authenticated: false,
+          account: null,
+          draftState: null,
+          firebaseConfigured: true,
+          projectId: getFirebaseProjectId(),
+          databaseConfigured: false,
+          databaseError: message,
+        });
+      }
+
+      if (method === 'POST' && path === '/auth/logout') {
+        return jsonResponse(
+          { ok: true },
+          { headers: { 'Set-Cookie': buildClearSessionCookieHeader() } }
+        );
+      }
+
+      return jsonResponse({ error: message }, { status: 503 });
+    }
+  }
+
+  try {
+    return await dispatchApiRoute(db, req, url, method, path);
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      return jsonResponse({ error: err.message }, { status: 413 });
+    }
+    console.error('API route error:', err instanceof Error ? err.message : String(err));
+    return jsonResponse({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+async function dispatchApiRoute(
+  db: DbClient,
+  req: Request,
+  url: URL,
+  method: string,
+  path: string
+): Promise<Response> {
+  // =========================================================================
+  // AUTH ROUTES
+  // =========================================================================
+
+  if (method === 'GET' && path === '/auth/config') {
+    return jsonResponse({
+      firebaseConfigured: true,
+      projectId: getFirebaseProjectId(),
+      databaseConfigured: true,
+      databaseError: null,
+    });
+  }
+
+  if (method === 'GET' && path === '/auth/session-status') {
+    try {
+      const resolved = await resolveAuthenticatedAccount(db, req);
+      if (resolved) {
+        return jsonResponse({
+          authenticated: true,
+          account: resolved.account,
+          draftState: await getDraftStateSummary(db, resolved.account),
+          firebaseConfigured: true,
+          projectId: getFirebaseProjectId(),
+          databaseConfigured: true,
+          databaseError: null,
+        });
+      }
+    } catch {
+      // Fall through to unauthenticated response
+    }
+
+    return jsonResponse({
+      authenticated: false,
+      account: null,
+      draftState: null,
+      firebaseConfigured: true,
+      projectId: getFirebaseProjectId(),
+      databaseConfigured: true,
+      databaseError: null,
+    });
+  }
+
+  if (method === 'POST' && path === '/auth/session') {
+    const body = await readJsonBody(req);
+    const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+    if (!idToken) {
+      return jsonResponse({ error: 'A valid Firebase ID token is required' }, { status: 401 });
+    }
+
+    let verification;
+    try {
+      verification = await verifyFirebaseIdTokenDetailed(idToken);
+    } catch {
+      return jsonResponse(
+        { error: 'Unable to verify Google sign-in token right now. Try again.' },
+        { status: 503 }
+      );
+    }
+
+    if (!verification.ok) {
+      console.warn('Firebase token rejected:', verification.code, verification.reason);
+      return jsonResponse({ error: verification.reason }, { status: 401 });
+    }
+
+    const verified = verification.token;
+    const account = await getAccountByEmail(db, verified.email);
+    if (!account) {
+      return jsonResponse(
+        {
+          error: `Access denied for ${verified.email}. This Google account is not on the invite-only allowlist. Ask an ADMIN to invite you.`,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (account.status !== 'ACTIVE') {
+      return jsonResponse(
+        { error: 'Account disabled. Contact an ADMIN to restore access.' },
+        { status: 403 }
+      );
+    }
+
+    const now = new Date().toISOString();
+    const nextName =
+      verified.name && (!account.firebaseUid || account.name === account.email.split('@')[0])
+        ? verified.name
+        : account.name;
+    const nextAvatar = verified.picture ?? account.avatarUrl;
+
+    await db.execute(
+      `UPDATE accounts
+       SET firebase_uid = ?, name = ?, avatar_url = ?, updated_at = ?
+       WHERE id = ?`,
+      [verified.uid, nextName, nextAvatar, now, account.id]
+    );
+
+    const token = signSessionToken(account.id);
+    const updatedAccount = (await getAccountWithPermissions(db, account.id))!;
+
+    return jsonResponse(
+      {
+        token,
+        account: updatedAccount,
+        draftState: await getDraftStateSummary(db, updatedAccount),
+      },
+      {
+        headers: {
+          'Set-Cookie': buildSessionCookieHeader(token),
+        },
+      }
+    );
+  }
+
+  if (method === 'POST' && path === '/auth/logout') {
+    return jsonResponse(
+      { ok: true },
+      { headers: { 'Set-Cookie': buildClearSessionCookieHeader() } }
+    );
+  }
+
+  if (method === 'GET' && path === '/me') {
+    const auth = await requireAuth(db, req);
+    if ('response' in auth) return auth.response;
+    return jsonResponse({
+      account: auth.account,
+      draftState: await getDraftStateSummary(db, auth.account),
+    });
+  }
+
+  // =========================================================================
+  // OPENWRT ROUTER SYNC CONTRACT (ROUTER_SECRET Bearer auth)
+  // =========================================================================
+
+  if (method === 'GET' && path === '/config/version') {
+    const denied = requireRouterAuth(req);
+    if (denied) return denied;
+    const latest = await getLatestPublishedMeta(db);
+    if (!latest) {
+      return jsonResponse({ error: 'No published config available' }, { status: 404 });
+    }
+    return jsonWithEtag(
+      req,
+      { version: latest.version, hash: latest.hash },
+      { vary: 'Authorization' }
+    );
+  }
+
+  if (method === 'GET' && path === '/config/firewall') {
+    const denied = requireRouterAuth(req);
+    if (denied) return denied;
+    const latest = await getLatestPublishedConfig(db);
+    if (!latest) {
+      return new Response('No published config available', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+    const headers: Record<string, string> = {};
+    if (url.searchParams.get('download') === 'true') {
+      headers['Content-Disposition'] = 'attachment; filename="firewall"';
+    }
+    return textWithEtag(req, latest.firewallText, { headers });
+  }
+
+  if (method === 'GET' && path === '/config/ethers') {
+    const denied = requireRouterAuth(req);
+    if (denied) return denied;
+    const latest = await getLatestPublishedConfig(db);
+    if (!latest) {
+      return new Response('No published config available', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+    const headers: Record<string, string> = {};
+    if (url.searchParams.get('download') === 'true') {
+      headers['Content-Disposition'] = 'attachment; filename="ethers"';
+    }
+    return textWithEtag(req, latest.ethersText, { headers });
+  }
+
+  if (method === 'POST' && path === '/config/status') {
+    const denied = requireRouterAuth(req);
+    if (denied) return denied;
+    const body = await readJsonBody(req);
+    const version = Number(body.version ?? 0);
+    const status = String(body.status ?? '');
+    const error =
+      typeof body.error === 'string' && body.error.trim() ? body.error.trim() : null;
+
+    if (!['applied', 'failed', 'rolled_back'].includes(status)) {
+      return jsonResponse(
+        { error: 'status must be applied, failed, or rolled_back' },
+        { status: 400 }
+      );
+    }
+
+    const id = newId('sync');
+    await db.execute(
+      `INSERT INTO router_sync_logs (id, version, status, error, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        id,
+        Number.isFinite(version) ? Math.trunc(version) : 0,
+        status,
+        error,
+        new Date().toISOString(),
+      ]
+    );
+
+    return jsonResponse({ ok: true, id }, { status: 201 });
+  }
+
+  if (method === 'POST' && path === '/config/heartbeat') {
+    const denied = requireRouterAuth(req);
+    if (denied) return denied;
+    const body = await readJsonBody(req);
+    const uptime = Math.max(0, Math.trunc(Number(body.uptime ?? 0)) || 0);
+    const openwrtVersion = String(
+      body.openwrt_version ?? body.openwrtVersion ?? 'OpenWrt'
+    ).slice(0, 120);
+    const configVersion = Math.max(
+      0,
+      Math.trunc(Number(body.config_version ?? body.configVersion ?? 0)) || 0
+    );
+    const cpuUsage = Number.isFinite(Number(body.cpu_usage ?? body.cpuUsage))
+      ? Number(body.cpu_usage ?? body.cpuUsage)
+      : 0;
+    const memoryUsage = Number.isFinite(Number(body.memory_usage ?? body.memoryUsage))
+      ? Number(body.memory_usage ?? body.memoryUsage)
+      : 0;
+    const diskFree = Math.max(
+      0,
+      Math.trunc(Number(body.disk_free ?? body.diskFree ?? 0)) || 0
+    );
+    const wanStatus =
+      body.wan_status === 'online' || body.wanStatus === 'online' ? 'online' : 'offline';
+    const clientCount = Math.max(
+      0,
+      Math.trunc(Number(body.client_count ?? body.connected_clients ?? body.clientCount ?? 0)) || 0
+    );
+    const rawError = body.last_error ?? body.last_sync_error ?? body.lastError;
+    const lastError =
+      typeof rawError === 'string' && rawError.trim() ? rawError.trim().slice(0, 500) : null;
+
+    const id = newId('hb');
+    await db.execute(
+      `INSERT INTO router_heartbeats (id, uptime, openwrt_version, config_version, cpu_usage, memory_usage, disk_free, wan_status, client_count, last_error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        uptime,
+        openwrtVersion,
+        configVersion,
+        cpuUsage,
+        memoryUsage,
+        diskFree,
+        wanStatus,
+        clientCount,
+        lastError,
+        new Date().toISOString(),
+      ]
+    );
+
+    return jsonResponse({ ok: true, id }, { status: 201 });
+  }
+
+  // =========================================================================
+  // AUTHENTICATED OPERATOR ROUTES
+  // =========================================================================
+
+  const auth = await requireAuth(db, req);
+  if ('response' in auth) return auth.response;
+  const account = auth.account;
+
+  // --- DASHBOARD ---
+  if (method === 'GET' && path === '/dashboard') {
+    const access = getAccessibleGroupIds(account);
+    const [allGroups, allDevices, draftState, heartbeat, syncLogs, auditResult] =
+      await Promise.all([
+        listAllGroups(db),
+        listAllDevices(db),
+        getDraftStateSummary(db, account),
+        getLatestHeartbeat(db),
+        isAdmin(account) ? listSyncLogs(db, 5) : Promise.resolve([]),
+        listAuditLogs(db, { limit: 8 }),
+      ]);
+
+    const visibleGroups =
+      access === 'ALL' ? allGroups : allGroups.filter((g) => access.includes(g.id));
+    const visibleDevices =
+      access === 'ALL'
+        ? allDevices
+        : allDevices.filter((d) => d.groupId !== null && access.includes(d.groupId));
+
+    const allowedDevices = visibleDevices.filter((d) => d.enabled).length;
+    const blockedDevices = visibleDevices.length - allowedDevices;
+    const activeGroups = visibleGroups.filter((g) => g.enabled).length;
+    const ungroupedCount =
+      access === 'ALL' ? allDevices.filter((d) => d.groupId === null).length : 0;
+
+    const recentAudit = auditResult.items.filter((entry) => {
+      if (isAdmin(account)) return true;
+      return entry.actorId === account.id;
+    });
+
+    return jsonWithEtag(req, {
+      stats: {
+        totalDevices: visibleDevices.length,
+        allowedDevices,
+        blockedDevices,
+        totalGroups: visibleGroups.length,
+        activeGroups,
+        ungroupedCount,
+      },
+      groups: visibleGroups,
+      draftState,
+      heartbeat,
+      syncLogs,
+      recentActivity: recentAudit,
+    });
+  }
+
+  // --- GROUPS ---
+  if (method === 'GET' && path === '/groups') {
+    const access = getAccessibleGroupIds(account);
+    const [allGroups, draftState] = await Promise.all([
+      listAllGroups(db),
+      getDraftStateSummary(db, account),
+    ]);
+    const groups = access === 'ALL' ? allGroups : allGroups.filter((g) => access.includes(g.id));
+    return jsonWithEtag(req, { groups, draftState });
+  }
+
+  if (method === 'POST' && path === '/groups') {
+    const adminDenied = requireAdmin(account);
+    if (adminDenied) return adminDenied;
+    const body = await readJsonBody(req);
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    const enabled = body.enabled !== false;
+
+    if (!name || name.length > 60) {
+      return jsonResponse({ error: 'Group name is required (max 60 characters)' }, { status: 400 });
+    }
+
+    const scheduleCheck = validateGroupSchedule({
+      startDate: asScheduleString(body.startDate),
+      stopDate: asScheduleString(body.stopDate),
+      startTime: asScheduleString(body.startTime),
+      stopTime: asScheduleString(body.stopTime),
+      weekdays: asScheduleWeekdays(body.weekdays),
+    });
+    if (!scheduleCheck.valid) {
+      return jsonResponse({ error: scheduleCheck.error }, { status: 400 });
+    }
+
+    const duplicate = await db.queryOne<{ id: string }>(
+      'SELECT id FROM groups WHERE LOWER(name) = ?',
+      [name.toLowerCase()]
+    );
+    if (duplicate) {
+      return jsonResponse({ error: `Group "${name}" already exists` }, { status: 409 });
+    }
+
+    const now = new Date().toISOString();
+    const id = newId('grp');
+    const newGroup = {
+      id,
+      name,
+      description,
+      enabled,
+      ...scheduleCheck.value,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'group.upsert', group: newGroup });
+      await recordDraftAction(
+        tx,
+        account,
+        'group.create',
+        `Created group ${name}`,
+        { kind: 'group.delete', id },
+        { kind: 'group.upsert', group: newGroup }
+      );
+      await writeAuditLog(tx, account, 'group.create', 'Group', id, { name });
+    });
+
+    return jsonResponse(
+      {
+        group: await getGroupById(db, id),
+        draftState: await getDraftStateSummary(db, account),
+      },
+      { status: 201 }
+    );
+  }
+
+  const groupIdParam = matchSingleParam(path, '/groups/');
+  if (groupIdParam && method === 'PATCH') {
+    const existing = await getGroupById(db, groupIdParam);
+    if (!existing) {
+      return jsonResponse({ error: 'Group not found' }, { status: 404 });
+    }
+    if (!canManageGroup(account, groupIdParam)) {
+      return jsonResponse({ error: 'MANAGE permission required for this group' }, { status: 403 });
+    }
+
+    const body = await readJsonBody(req);
+    const nextName = typeof body.name === 'string' ? body.name.trim() : existing.name;
+    if (!nextName || nextName.length > 60) {
+      return jsonResponse({ error: 'Group name is required (max 60 characters)' }, { status: 400 });
+    }
+
+    if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
+      const dup = await db.queryOne<{ id: string }>(
+        'SELECT id FROM groups WHERE LOWER(name) = ? AND id != ?',
+        [nextName.toLowerCase(), groupIdParam]
+      );
+      if (dup) {
+        return jsonResponse({ error: `Group "${nextName}" already exists` }, { status: 409 });
+      }
+    }
+
+    const scheduleCheck = validateGroupSchedule({
+      startDate:
+        body.startDate !== undefined ? asScheduleString(body.startDate) : existing.startDate,
+      stopDate:
+        body.stopDate !== undefined ? asScheduleString(body.stopDate) : existing.stopDate,
+      startTime:
+        body.startTime !== undefined ? asScheduleString(body.startTime) : existing.startTime,
+      stopTime:
+        body.stopTime !== undefined ? asScheduleString(body.stopTime) : existing.stopTime,
+      weekdays:
+        body.weekdays !== undefined ? asScheduleWeekdays(body.weekdays) : existing.weekdays,
+    });
+    if (!scheduleCheck.valid) {
+      return jsonResponse({ error: scheduleCheck.error }, { status: 400 });
+    }
+
+    const nextGroup = {
+      id: existing.id,
+      name: nextName,
+      description:
+        typeof body.description === 'string' ? body.description.trim() : existing.description,
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : existing.enabled,
+      ...scheduleCheck.value,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const prevSnapshot = {
+      id: existing.id,
+      name: existing.name,
+      description: existing.description,
+      enabled: existing.enabled,
+      startDate: existing.startDate,
+      stopDate: existing.stopDate,
+      startTime: existing.startTime,
+      stopTime: existing.stopTime,
+      weekdays: existing.weekdays,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    };
+
+    const summary =
+      nextGroup.enabled !== existing.enabled
+        ? `${nextGroup.enabled ? 'Enabled' : 'Disabled'} group ${nextGroup.name}`
+        : `Updated group ${nextGroup.name}`;
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'group.upsert', group: nextGroup });
+      await recordDraftAction(
+        tx,
+        account,
+        'group.update',
+        summary,
+        { kind: 'group.upsert', group: prevSnapshot },
+        { kind: 'group.upsert', group: nextGroup }
+      );
+      await writeAuditLog(tx, account, 'group.update', 'Group', existing.id, {
+        name: nextGroup.name,
+        enabled: nextGroup.enabled,
+      });
+    });
+
+    return jsonResponse({
+      group: await getGroupById(db, groupIdParam),
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  if (groupIdParam && method === 'DELETE') {
+    const adminDenied = requireAdmin(account);
+    if (adminDenied) return adminDenied;
+    const existing = await getGroupById(db, groupIdParam);
+    if (!existing) {
+      return jsonResponse({ error: 'Group not found' }, { status: 404 });
+    }
+
+    const memberDevices = await db.queryAll<{ id: string }>(
+      'SELECT id FROM devices WHERE group_id = ?',
+      [groupIdParam]
+    );
+    const restoreDeviceIds = memberDevices.map((d) => d.id);
+
+    const prevSnapshot = {
+      id: existing.id,
+      name: existing.name,
+      description: existing.description,
+      enabled: existing.enabled,
+      startDate: existing.startDate,
+      stopDate: existing.stopDate,
+      startTime: existing.startTime,
+      stopTime: existing.stopTime,
+      weekdays: existing.weekdays,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    };
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'group.delete', id: groupIdParam });
+      await recordDraftAction(
+        tx,
+        account,
+        'group.delete',
+        `Deleted group ${existing.name}`,
+        { kind: 'group.upsert', group: prevSnapshot, restoreDeviceIds },
+        { kind: 'group.delete', id: groupIdParam }
+      );
+      await writeAuditLog(tx, account, 'group.delete', 'Group', groupIdParam, {
+        name: existing.name,
+        unassignedDevices: restoreDeviceIds.length,
+      });
+    });
+
+    return jsonResponse({
+      ok: true,
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  // --- DEVICES ---
+  if (method === 'GET' && path === '/devices') {
+    const access = getAccessibleGroupIds(account);
+    const [allDevices, draftState] = await Promise.all([
+      listAllDevices(db),
+      getDraftStateSummary(db, account),
+    ]);
+    let devices =
+      access === 'ALL'
+        ? allDevices
+        : allDevices.filter((d) => d.groupId !== null && access.includes(d.groupId));
+
+    const groupFilter = url.searchParams.get('groupId');
+    if (groupFilter === 'UNGROUPED') {
+      devices = devices.filter((d) => d.groupId === null);
+    } else if (groupFilter && groupFilter !== 'ALL') {
+      devices = devices.filter((d) => d.groupId === groupFilter);
+    }
+
+    const statusFilter = url.searchParams.get('status');
+    if (statusFilter === 'allowed') {
+      devices = devices.filter((d) => d.enabled);
+    } else if (statusFilter === 'blocked') {
+      devices = devices.filter((d) => !d.enabled);
+    }
+
+    const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
+    if (search) {
+      devices = devices.filter(
+        (d) =>
+          d.name.toLowerCase().includes(search) ||
+          d.mac.toLowerCase().includes(search) ||
+          (d.groupName ?? 'ungrouped').toLowerCase().includes(search)
+      );
+    }
+
+    return jsonWithEtag(req, { devices, draftState });
+  }
+
+  if (method === 'POST' && path === '/devices/check-duplicate') {
+    const body = await readJsonBody(req);
+    const excludeId =
+      typeof body.excludeId === 'string' && body.excludeId.trim() ? body.excludeId.trim() : null;
+    const rawMac = typeof body.mac === 'string' ? body.mac : '';
+    const rawName = typeof body.name === 'string' ? body.name : '';
+
+    const normalizedMac = normalizeMac(rawMac);
+    const sanitizedName = sanitizeEthersName(rawName);
+
+    let macMatch: {
+      id: string;
+      name: string;
+      groupId: string | null;
+      groupName: string | null;
+    } | null = null;
+    if (normalizedMac) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        excludeId
+          ? `SELECT d.id, d.name, d.group_id, g.name as group_name
+             FROM devices d
+             LEFT JOIN groups g ON g.id = d.group_id
+             WHERE d.mac = ? AND d.id != ?`
+          : `SELECT d.id, d.name, d.group_id, g.name as group_name
+             FROM devices d
+             LEFT JOIN groups g ON g.id = d.group_id
+             WHERE d.mac = ?`,
+        excludeId ? [normalizedMac, excludeId] : [normalizedMac]
+      );
+      if (row) {
+        macMatch = {
+          id: String(row.id),
+          name: String(row.name),
+          groupId: row.group_id ? String(row.group_id) : null,
+          groupName: row.group_name ? String(row.group_name) : null,
+        };
+      }
+    }
+
+    let nameMatch: {
+      id: string;
+      name: string;
+      groupId: string | null;
+      groupName: string | null;
+    } | null = null;
+    if (sanitizedName) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        excludeId
+          ? `SELECT d.id, d.name, d.group_id, g.name as group_name
+             FROM devices d
+             LEFT JOIN groups g ON g.id = d.group_id
+             WHERE LOWER(d.name) = LOWER(?) AND d.id != ?`
+          : `SELECT d.id, d.name, d.group_id, g.name as group_name
+             FROM devices d
+             LEFT JOIN groups g ON g.id = d.group_id
+             WHERE LOWER(d.name) = LOWER(?)`,
+        excludeId ? [sanitizedName, excludeId] : [sanitizedName]
+      );
+      if (row) {
+        nameMatch = {
+          id: String(row.id),
+          name: String(row.name),
+          groupId: row.group_id ? String(row.group_id) : null,
+          groupName: row.group_name ? String(row.group_name) : null,
+        };
+      }
+    }
+
+    return jsonResponse({
+      mac: formatDuplicateResult(account, macMatch, 'MAC available'),
+      name: formatDuplicateResult(account, nameMatch, 'Name available'),
+    });
+  }
+
+  if (method === 'POST' && path === '/devices/bulk-import') {
+    const body = await readJsonBody(req);
+    const text = typeof body.text === 'string' ? body.text : '';
+    const groupId =
+      typeof body.groupId === 'string' && body.groupId.trim() !== '' ? body.groupId.trim() : null;
+    const enabled = body.enabled !== false;
+    const dryRun = Boolean(body.dryRun);
+
+    if (!text.trim()) {
+      return jsonResponse(
+        { error: 'Paste at least one "<MAC> <Name>" line to import' },
+        { status: 400 }
+      );
+    }
+    if (groupId && !(await getGroupById(db, groupId))) {
+      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
+    }
+    if (!canManageGroup(account, groupId)) {
+      return jsonResponse(
+        { error: 'MANAGE permission required for the target group' },
+        { status: 403 }
+      );
+    }
+
+    const parsedRows = parseBulkImportLines(text);
+    const existingDevices = await listAllDevices(db);
+    const macMap = new Map(existingDevices.map((d) => [d.mac, d]));
+    const nameMap = new Map(existingDevices.map((d) => [d.name.toLowerCase(), d]));
+
+    const report = parsedRows.map((row) => {
+      if (row.error) {
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: row.duplicateInBatch ? ('duplicate_in_batch' as const) : ('invalid' as const),
+          reason: row.error,
+        };
+      }
+
+      const existingMac = row.mac ? macMap.get(row.mac) : undefined;
+      if (existingMac) {
+        const formatted = formatDuplicateResult(
+          account,
+          {
+            id: existingMac.id,
+            name: existingMac.name,
+            groupId: existingMac.groupId,
+            groupName: existingMac.groupName ?? null,
+          },
+          ''
+        );
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: 'duplicate_in_db' as const,
+          reason: `MAC ${formatted.message}`,
+        };
+      }
+
+      const existingName = nameMap.get(row.name.toLowerCase());
+      if (existingName) {
+        const formatted = formatDuplicateResult(
+          account,
+          {
+            id: existingName.id,
+            name: existingName.name,
+            groupId: existingName.groupId,
+            groupName: existingName.groupName ?? null,
+          },
+          ''
+        );
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: 'duplicate_in_db' as const,
+          reason: `Name ${formatted.message}`,
+        };
+      }
+
+      return {
+        lineNumber: row.lineNumber,
+        raw: row.raw,
+        mac: row.mac,
+        name: row.name,
+        status: 'valid' as const,
+      };
+    });
+
+    const validRows = report.filter((r) => r.status === 'valid' && r.mac);
+
+    if (dryRun || validRows.length === 0) {
+      return jsonResponse({
+        importedCount: 0,
+        skippedCount: report.length - validRows.length,
+        report,
+        draftState: await getDraftStateSummary(db, account),
+      });
+    }
+
+    const now = new Date().toISOString();
+    const toInsert = validRows.map((row) => ({
+      id: newId('dev'),
+      mac: row.mac!,
+      name: row.name,
+      enabled,
+      groupId,
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'devices.bulk_upsert', devices: toInsert });
+      await recordDraftAction(
+        tx,
+        account,
+        'device.bulk_import',
+        `Bulk imported ${toInsert.length} device${toInsert.length === 1 ? '' : 's'}`,
+        { kind: 'devices.bulk_delete', ids: toInsert.map((d) => d.id) },
+        { kind: 'devices.bulk_upsert', devices: toInsert }
+      );
+      await writeAuditLog(tx, account, 'device.bulk_import', 'Device', null, {
+        importedCount: toInsert.length,
+        skippedCount: report.length - toInsert.length,
+        groupId,
+      });
+    });
+
+    return jsonResponse(
+      {
+        importedCount: toInsert.length,
+        skippedCount: report.length - toInsert.length,
+        report,
+        draftState: await getDraftStateSummary(db, account),
+      },
+      { status: 201 }
+    );
+  }
+
+  if (method === 'POST' && path === '/devices') {
+    const body = await readJsonBody(req);
+    const mac = normalizeMac(typeof body.mac === 'string' ? body.mac : '');
+    const name = sanitizeEthersName(typeof body.name === 'string' ? body.name : '');
+    const enabled = body.enabled !== false;
+    const groupId =
+      typeof body.groupId === 'string' && body.groupId.trim() !== '' ? body.groupId.trim() : null;
+
+    if (!mac) {
+      return jsonResponse(
+        { error: 'Valid MAC address is required (AA:BB:CC:DD:EE:FF)' },
+        { status: 400 }
+      );
+    }
+    if (!name) {
+      return jsonResponse({ error: 'Valid ethers device name is required' }, { status: 400 });
+    }
+    if (groupId && !(await getGroupById(db, groupId))) {
+      return jsonResponse({ error: 'Selected group does not exist' }, { status: 400 });
+    }
+    if (!canManageGroup(account, groupId)) {
+      return jsonResponse(
+        {
+          error: groupId
+            ? 'MANAGE permission required for the target group'
+            : 'Only ADMIN accounts can create Ungrouped devices',
+        },
+        { status: 403 }
+      );
+    }
+
+    const dupMac = await db.queryOne<Record<string, unknown>>(
+      `SELECT d.id, d.name, d.group_id, g.name as group_name
+       FROM devices d LEFT JOIN groups g ON g.id = d.group_id
+       WHERE d.mac = ?`,
+      [mac]
+    );
+    if (dupMac) {
+      const formatted = formatDuplicateResult(
+        account,
+        {
+          id: String(dupMac.id),
+          name: String(dupMac.name),
+          groupId: dupMac.group_id ? String(dupMac.group_id) : null,
+          groupName: dupMac.group_name ? String(dupMac.group_name) : null,
+        },
+        ''
+      );
+      return jsonResponse({ error: `MAC ${formatted.message}` }, { status: 409 });
+    }
+
+    const dupName = await db.queryOne<Record<string, unknown>>(
+      `SELECT d.id, d.name, d.group_id, g.name as group_name
+       FROM devices d LEFT JOIN groups g ON g.id = d.group_id
+       WHERE LOWER(d.name) = LOWER(?)`,
+      [name]
+    );
+    if (dupName) {
+      const formatted = formatDuplicateResult(
+        account,
+        {
+          id: String(dupName.id),
+          name: String(dupName.name),
+          groupId: dupName.group_id ? String(dupName.group_id) : null,
+          groupName: dupName.group_name ? String(dupName.group_name) : null,
+        },
+        ''
+      );
+      return jsonResponse({ error: `Name ${formatted.message}` }, { status: 409 });
+    }
+
+    const now = new Date().toISOString();
+    const id = newId('dev');
+    const newDevice = {
+      id,
+      mac,
+      name,
+      enabled,
+      groupId,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'device.upsert', device: newDevice });
+      await recordDraftAction(
+        tx,
+        account,
+        'device.create',
+        `Added device ${name} (${mac})`,
+        { kind: 'device.delete', id },
+        { kind: 'device.upsert', device: newDevice }
+      );
+      await writeAuditLog(tx, account, 'device.create', 'Device', id, {
+        name,
+        mac,
+        groupId,
+        enabled,
+      });
+    });
+
+    return jsonResponse(
+      {
+        device: await getDeviceById(db, id),
+        draftState: await getDraftStateSummary(db, account),
+      },
+      { status: 201 }
+    );
+  }
+
+  const deviceIdParam = matchSingleParam(path, '/devices/');
+  if (deviceIdParam && method === 'PATCH') {
+    const existing = await getDeviceById(db, deviceIdParam);
+    if (!existing) {
+      return jsonResponse({ error: 'Device not found' }, { status: 404 });
+    }
+    if (!canManageGroup(account, existing.groupId)) {
+      return jsonResponse(
+        { error: 'MANAGE permission required for this device' },
+        { status: 403 }
+      );
+    }
+
+    const body = await readJsonBody(req);
+    const nextMac = body.mac !== undefined ? normalizeMac(String(body.mac)) : existing.mac;
+    if (!nextMac) {
+      return jsonResponse({ error: 'Invalid MAC address' }, { status: 400 });
+    }
+
+    const nextName =
+      body.name !== undefined ? sanitizeEthersName(String(body.name)) : existing.name;
+    if (!nextName) {
+      return jsonResponse({ error: 'Invalid ethers device name' }, { status: 400 });
+    }
+
+    const nextGroupId =
+      body.groupId !== undefined
+        ? body.groupId === null || body.groupId === ''
+          ? null
+          : String(body.groupId)
+        : existing.groupId;
+
+    if (nextGroupId && !(await getGroupById(db, nextGroupId))) {
+      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
+    }
+    if (!canManageGroup(account, nextGroupId)) {
+      return jsonResponse(
+        { error: 'MANAGE permission required for the target group' },
+        { status: 403 }
+      );
+    }
+
+    if (nextMac !== existing.mac) {
+      const dupMac = await db.queryOne<{ id: string }>(
+        'SELECT id FROM devices WHERE mac = ? AND id != ?',
+        [nextMac, deviceIdParam]
+      );
+      if (dupMac) {
+        return jsonResponse({ error: 'MAC address already exists' }, { status: 409 });
+      }
+    }
+    if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
+      const dupName = await db.queryOne<{ id: string }>(
+        'SELECT id FROM devices WHERE LOWER(name) = LOWER(?) AND id != ?',
+        [nextName, deviceIdParam]
+      );
+      if (dupName) {
+        return jsonResponse({ error: 'Device name already exists' }, { status: 409 });
+      }
+    }
+
+    const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : existing.enabled;
+
+    const nextDevice = {
+      id: existing.id,
+      mac: nextMac,
+      name: nextName,
+      enabled: nextEnabled,
+      groupId: nextGroupId,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    const prevDevice = {
+      id: existing.id,
+      mac: existing.mac,
+      name: existing.name,
+      enabled: existing.enabled,
+      groupId: existing.groupId,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    };
+
+    const summary =
+      nextEnabled !== existing.enabled &&
+      nextMac === existing.mac &&
+      nextName === existing.name &&
+      nextGroupId === existing.groupId
+        ? `${nextEnabled ? 'Allowed' : 'Blocked'} ${nextName}`
+        : `Updated device ${nextName}`;
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'device.upsert', device: nextDevice });
+      await recordDraftAction(
+        tx,
+        account,
+        nextEnabled !== existing.enabled ? 'device.toggle' : 'device.update',
+        summary,
+        { kind: 'device.upsert', device: prevDevice },
+        { kind: 'device.upsert', device: nextDevice }
+      );
+      await writeAuditLog(tx, account, 'device.update', 'Device', existing.id, {
+        name: nextName,
+        mac: nextMac,
+        enabled: nextEnabled,
+        groupId: nextGroupId,
+      });
+    });
+
+    return jsonResponse({
+      device: await getDeviceById(db, deviceIdParam),
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  if (deviceIdParam && method === 'DELETE') {
+    const existing = await getDeviceById(db, deviceIdParam);
+    if (!existing) {
+      return jsonResponse({ error: 'Device not found' }, { status: 404 });
+    }
+    if (!canManageGroup(account, existing.groupId)) {
+      return jsonResponse(
+        { error: 'MANAGE permission required to remove this device' },
+        { status: 403 }
+      );
+    }
+
+    const prevDevice = {
+      id: existing.id,
+      mac: existing.mac,
+      name: existing.name,
+      enabled: existing.enabled,
+      groupId: existing.groupId,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    };
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, { kind: 'device.delete', id: deviceIdParam });
+      await recordDraftAction(
+        tx,
+        account,
+        'device.delete',
+        `Removed device ${existing.name}`,
+        { kind: 'device.upsert', device: prevDevice },
+        { kind: 'device.delete', id: deviceIdParam }
+      );
+      await writeAuditLog(tx, account, 'device.delete', 'Device', deviceIdParam, {
+        name: existing.name,
+        mac: existing.mac,
+      });
+    });
+
+    return jsonResponse({
+      ok: true,
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  // --- DRAFT, UNDO/REDO, PREVIEW & PUBLISH ---
+  if (method === 'GET' && path === '/config/preview') {
+    const [preview, draftState] = await Promise.all([
+      getConfigPreview(db),
+      getDraftStateSummary(db, account),
+    ]);
+    return jsonWithEtag(req, { ...preview, draftState });
+  }
+
+  if (method === 'POST' && path === '/config/undo') {
+    const result = await undoDraftAction(db, account);
+    if (!result) {
+      return jsonResponse({ error: 'Nothing to undo' }, { status: 400 });
+    }
+    return jsonResponse(result);
+  }
+
+  if (method === 'POST' && path === '/config/redo') {
+    const result = await redoDraftAction(db, account);
+    if (!result) {
+      return jsonResponse({ error: 'Nothing to redo' }, { status: 400 });
+    }
+    return jsonResponse(result);
+  }
+
+  if (method === 'POST' && path === '/config/publish') {
+    if (!canPublish(account)) {
+      return jsonResponse(
+        { error: 'MANAGE permission or ADMIN role required to publish' },
+        { status: 403 }
+      );
+    }
+    const result = await publishDraftConfig(db, account);
+    return jsonResponse(result);
+  }
+
+  // =========================================================================
+  // ADMIN ROUTES
+  // =========================================================================
+
+  if (path.startsWith('/admin/')) {
+    const adminDenied = requireAdmin(account);
+    if (adminDenied) return adminDenied;
+  }
+
+  if (method === 'GET' && path === '/admin/accounts') {
+    const [accounts, groups] = await Promise.all([listAllAccounts(db), listAllGroups(db)]);
+    return jsonWithEtag(req, { accounts, groups });
+  }
+
+  if (method === 'POST' && path === '/admin/accounts') {
+    const body = await readJsonBody(req);
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const role: AccountRole = body.role === 'ADMIN' ? 'ADMIN' : 'MEMBER';
+    const permissions = Array.isArray(body.permissions)
+      ? (body.permissions as Array<{ groupId: string; permission: PermissionLevel }>)
+      : [];
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonResponse({ error: 'A valid Gmail / email address is required' }, { status: 400 });
+    }
+
+    const existing = await getAccountByEmail(db, email);
+    if (existing) {
+      return jsonResponse({ error: `Account "${email}" is already invited` }, { status: 409 });
+    }
+
+    const id = newId('acc');
+    const now = new Date().toISOString();
+    const displayName = name || email.split('@')[0];
+
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO accounts (id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at)
+         VALUES (?, ?, NULL, ?, NULL, ?, 'ACTIVE', ?, ?)`,
+        [id, email, displayName, role, now, now]
+      );
+
+      if (role === 'MEMBER') {
+        for (const p of permissions) {
+          if (
+            (p.permission === 'VIEW' || p.permission === 'MANAGE') &&
+            (await getGroupById(tx, p.groupId))
+          ) {
+            await tx.execute(
+              `INSERT INTO group_permissions (id, account_id, group_id, permission)
+               VALUES (?, ?, ?, ?)`,
+              [newId('gp'), id, p.groupId, p.permission]
+            );
+          }
+        }
+      }
+
+      await writeAuditLog(tx, account, 'account.invite', 'Account', id, {
+        email,
+        role,
+        permissionCount: role === 'MEMBER' ? permissions.length : 0,
+      });
+    });
+
+    return jsonResponse({ account: await getAccountWithPermissions(db, id) }, { status: 201 });
+  }
+
+  const accountIdParam = matchSingleParam(path, '/admin/accounts/');
+  if (accountIdParam && method === 'PATCH') {
+    const existing = await getAccountWithPermissions(db, accountIdParam);
+    if (!existing) {
+      return jsonResponse({ error: 'Account not found' }, { status: 404 });
+    }
+
+    const body = await readJsonBody(req);
+    const nextRole: AccountRole =
+      body.role === 'ADMIN' || body.role === 'MEMBER' ? body.role : existing.role;
+    const nextStatus: AccountStatus =
+      body.status === 'ACTIVE' || body.status === 'DISABLED' ? body.status : existing.status;
+    const nextName =
+      typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name;
+
+    if (existing.role === 'ADMIN' && (nextRole !== 'ADMIN' || nextStatus !== 'ACTIVE')) {
+      const countRow = await db.queryOne<{ cnt: number | string }>(
+        "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'"
+      );
+      if (Number(countRow?.cnt ?? 0) <= 1) {
+        return jsonResponse(
+          { error: 'Cannot remove or disable the last active ADMIN account' },
+          { status: 400 }
+        );
+      }
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        'UPDATE accounts SET name = ?, role = ?, status = ?, updated_at = ? WHERE id = ?',
+        [nextName, nextRole, nextStatus, new Date().toISOString(), accountIdParam]
+      );
+
+      if (Array.isArray(body.permissions)) {
+        await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [accountIdParam]);
+        if (nextRole === 'MEMBER') {
+          for (const p of body.permissions as Array<{
+            groupId: string;
+            permission: PermissionLevel;
+          }>) {
+            if (
+              (p.permission === 'VIEW' || p.permission === 'MANAGE') &&
+              (await getGroupById(tx, p.groupId))
+            ) {
+              await tx.execute(
+                `INSERT INTO group_permissions (id, account_id, group_id, permission)
+                 VALUES (?, ?, ?, ?)`,
+                [newId('gp'), accountIdParam, p.groupId, p.permission]
+              );
+            }
+          }
+        }
+      }
+
+      await writeAuditLog(tx, account, 'account.update', 'Account', accountIdParam, {
+        email: existing.email,
+        role: nextRole,
+        status: nextStatus,
+      });
+    });
+
+    return jsonResponse({ account: await getAccountWithPermissions(db, accountIdParam) });
+  }
+
+  if (accountIdParam && method === 'DELETE') {
+    if (accountIdParam === account.id) {
+      return jsonResponse(
+        { error: 'You cannot delete your own active account' },
+        { status: 400 }
+      );
+    }
+
+    const existing = await getAccountWithPermissions(db, accountIdParam);
+    if (!existing) {
+      return jsonResponse({ error: 'Account not found' }, { status: 404 });
+    }
+
+    // Enforce the last-active-ADMIN guard on DELETE as well as PATCH
+    if (existing.role === 'ADMIN' && existing.status === 'ACTIVE') {
+      const countRow = await db.queryOne<{ cnt: number | string }>(
+        "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'"
+      );
+      if (Number(countRow?.cnt ?? 0) <= 1) {
+        return jsonResponse(
+          { error: 'Cannot delete the last active ADMIN account' },
+          { status: 400 }
+        );
+      }
+    }
+
+    await deleteAccountPreservingHistory(db, account, existing);
+    return jsonResponse({ ok: true });
+  }
+
+  if (method === 'GET' && path === '/admin/settings') {
+    const [settings, draftState] = await Promise.all([
+      getRouterSettings(db),
+      getDraftStateSummary(db, account),
+    ]);
+    return jsonWithEtag(req, { settings, draftState });
+  }
+
+  if (method === 'PATCH' && path === '/admin/settings') {
+    const prev = await getRouterSettings(db);
+    const body = await readJsonBody(req);
+
+    const nextTemplate =
+      typeof body.baseFirewallTemplate === 'string'
+        ? body.baseFirewallTemplate
+        : prev.baseFirewallTemplate;
+    const nextAllowAll =
+      typeof body.allowAllMode === 'boolean' ? body.allowAllMode : prev.allowAllMode;
+
+    if (!nextTemplate.trim() || !nextTemplate.includes('config ')) {
+      return jsonResponse(
+        { error: 'Base Firewall Template must contain valid OpenWrt UCI directives' },
+        { status: 400 }
+      );
+    }
+
+    const summary =
+      nextAllowAll !== prev.allowAllMode
+        ? `${nextAllowAll ? 'Enabled' : 'Disabled'} Allow All Mode`
+        : 'Updated Base Firewall Template';
+
+    await db.transaction(async (tx) => {
+      await applyMutationOp(tx, {
+        kind: 'settings.update',
+        baseFirewallTemplate: nextTemplate,
+        allowAllMode: nextAllowAll,
+      });
+      await recordDraftAction(
+        tx,
+        account,
+        'settings.update',
+        summary,
+        {
+          kind: 'settings.update',
+          baseFirewallTemplate: prev.baseFirewallTemplate,
+          allowAllMode: prev.allowAllMode,
+        },
+        {
+          kind: 'settings.update',
+          baseFirewallTemplate: nextTemplate,
+          allowAllMode: nextAllowAll,
+        }
+      );
+      await writeAuditLog(tx, account, 'settings.update', 'RouterSettings', '1', {
+        allowAllMode: nextAllowAll,
+        templateChanged: nextTemplate !== prev.baseFirewallTemplate,
+      });
+    });
+
+    return jsonResponse({
+      settings: await getRouterSettings(db),
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  if (method === 'GET' && path === '/admin/logs') {
+    const limit = Number(url.searchParams.get('limit') ?? 50);
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const targetType = url.searchParams.get('targetType') ?? 'ALL';
+    const search = url.searchParams.get('search') ?? '';
+    return jsonWithEtag(req, await listAuditLogs(db, { limit, offset, targetType, search }));
+  }
+
+  if (method === 'GET' && path === '/admin/router') {
+    const [heartbeat, syncLogs, latestPublished] = await Promise.all([
+      getLatestHeartbeat(db),
+      listSyncLogs(db, 30),
+      getLatestPublishedMeta(db),
+    ]);
+    return jsonWithEtag(req, { heartbeat, syncLogs, latestPublished });
+  }
+
+  if (method === 'POST' && path === '/admin/router/simulate-sync') {
+    const latest = await getLatestPublishedMeta(db);
+    if (!latest) {
+      return jsonResponse({ error: 'No Published Config available yet' }, { status: 400 });
+    }
+    const now = new Date().toISOString();
+    const [prevHb, allDevices] = await Promise.all([
+      getLatestHeartbeat(db),
+      listAllDevices(db),
+    ]);
+    const allowedDevices = allDevices.filter((d) => d.enabled).length;
+
+    await db.execute(
+      `INSERT INTO router_sync_logs (id, version, status, error, created_at)
+       VALUES (?, ?, 'applied', NULL, ?)`,
+      [newId('sync'), latest.version, now]
+    );
+
+    await db.execute(
+      `INSERT INTO router_heartbeats (id, uptime, openwrt_version, config_version, cpu_usage, memory_usage, disk_free, wan_status, client_count, last_error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'online', ?, NULL, ?)`,
+      [
+        newId('hb'),
+        (prevHb?.uptime ?? 1578000) + 300,
+        prevHb?.openwrtVersion ?? 'OpenWrt 23.05.5 r24106-10cc5fcd00',
+        latest.version,
+        0.16,
+        35.1,
+        19440,
+        allowedDevices,
+        now,
+      ]
+    );
+
+    await writeAuditLog(db, account, 'router.sync_applied', 'RouterSyncLog', null, {
+      version: latest.version,
+      status: 'applied',
+    });
+
+    return jsonResponse({
+      heartbeat: await getLatestHeartbeat(db),
+      syncLogs: await listSyncLogs(db, 30),
+      latestPublished: latest,
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  return jsonResponse({ error: 'API route not found' }, { status: 404 });
+}

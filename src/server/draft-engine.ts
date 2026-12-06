@@ -14,13 +14,16 @@ import type {
 import {
   type DbClient,
   type DbQueryClient,
+  formatActorLabel,
   getLatestHeartbeat,
   getLatestPublishedConfig,
+  getLatestPublishedMeta,
   getRouterSettings,
   listAllDevices,
   listAllGroups,
   listDraftActions,
   newId,
+  setPublishedBodyCache,
   writeAuditLog,
 } from './db.js';
 
@@ -103,11 +106,11 @@ export async function buildDraftConfig(db: DbQueryClient): Promise<{
 }
 
 export async function refreshUnpublishedFlag(db: DbQueryClient): Promise<boolean> {
-  const [draft, published] = await Promise.all([
+  const [draft, publishedMeta] = await Promise.all([
     buildDraftConfig(db),
-    getLatestPublishedConfig(db),
+    getLatestPublishedMeta(db),
   ]);
-  const hasChanges = !published || published.hash !== draft.hash;
+  const hasChanges = !publishedMeta || publishedMeta.hash !== draft.hash;
   await db.execute(
     'UPDATE router_settings SET has_unpublished_changes = ?, updated_at = ? WHERE id = 1',
     [db.bool(hasChanges), new Date().toISOString()]
@@ -248,11 +251,12 @@ export async function recordDraftAction(
   }
 
   await db.execute(
-    `INSERT INTO draft_actions (id, actor_id, action_type, summary, inverse_payload, forward_payload, undone, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO draft_actions (id, actor_id, actor_label, action_type, summary, inverse_payload, forward_payload, undone, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       newId('drf'),
       account.id,
+      formatActorLabel(account),
       actionType,
       summary,
       JSON.stringify(inverseOp),
@@ -269,10 +273,10 @@ export async function getDraftStateSummary(
   db: DbQueryClient,
   account: Account
 ): Promise<DraftStateSummary> {
-  const [settings, actions, published, heartbeat] = await Promise.all([
+  const [settings, actions, publishedMeta, heartbeat] = await Promise.all([
     getRouterSettings(db),
     listDraftActions(db),
-    getLatestPublishedConfig(db),
+    getLatestPublishedMeta(db),
     getLatestHeartbeat(db),
   ]);
   const undoCandidate = [...actions]
@@ -288,8 +292,8 @@ export async function getDraftStateSummary(
     undoSummary: undoCandidate?.summary ?? null,
     redoSummary: redoCandidate?.summary ?? null,
     pendingActionCount,
-    latestPublishedVersion: published?.version ?? 0,
-    latestPublishedHash: published?.hash ?? null,
+    latestPublishedVersion: publishedMeta?.version ?? 0,
+    latestPublishedHash: publishedMeta?.hash ?? null,
     routerAppliedVersion: heartbeat?.configVersion ?? null,
     routerOnline: heartbeat?.wanStatus === 'online',
     allowAllMode: settings.allowAllMode,
@@ -311,7 +315,7 @@ export async function undoDraftAction(
     await applyMutationOp(tx, target.inversePayload as unknown as MutationOp);
     await tx.execute('UPDATE draft_actions SET undone = TRUE WHERE id = ?', [target.id]);
     await refreshUnpublishedFlag(tx);
-    await writeAuditLog(tx, account.id, 'draft.undo', 'DraftAction', target.id, {
+    await writeAuditLog(tx, account, 'draft.undo', 'DraftAction', target.id, {
       revertedAction: target.actionType,
       summary: target.summary,
     });
@@ -336,7 +340,7 @@ export async function redoDraftAction(
     await applyMutationOp(tx, target.forwardPayload as unknown as MutationOp);
     await tx.execute('UPDATE draft_actions SET undone = FALSE WHERE id = ?', [target.id]);
     await refreshUnpublishedFlag(tx);
-    await writeAuditLog(tx, account.id, 'draft.redo', 'DraftAction', target.id, {
+    await writeAuditLog(tx, account, 'draft.redo', 'DraftAction', target.id, {
       reappliedAction: target.actionType,
       summary: target.summary,
     });
@@ -355,12 +359,13 @@ export async function publishDraftConfig(
   const draft = await buildDraftConfig(db);
   const id = newId('pub');
   const now = new Date().toISOString();
+  const authorLabel = formatActorLabel(account);
 
   const published = await db.transaction(async (tx) => {
     await tx.execute(
-      `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, published_by_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, draft.hash, draft.firewallText, draft.ethersText, account.id, now]
+      `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, published_by_id, published_by_label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, draft.hash, draft.firewallText, draft.ethersText, account.id, authorLabel, now]
     );
 
     await tx.execute('DELETE FROM draft_actions');
@@ -371,7 +376,7 @@ export async function publishDraftConfig(
 
     const latest = (await getLatestPublishedConfig(tx))!;
 
-    await writeAuditLog(tx, account.id, 'config.publish', 'PublishedConfig', latest.id, {
+    await writeAuditLog(tx, account, 'config.publish', 'PublishedConfig', latest.id, {
       version: latest.version,
       hash: latest.hash.slice(0, 12),
       allowAllMode: draft.allowAllMode,
@@ -379,6 +384,13 @@ export async function publishDraftConfig(
 
     return latest;
   });
+
+  setPublishedBodyCache(
+    published.version,
+    published.hash,
+    published.firewallText,
+    published.ethersText
+  );
 
   return {
     published,

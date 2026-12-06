@@ -46,7 +46,7 @@ export function canUndoRedoAction(
   action: Pick<DraftAction, 'actorId'>
 ): boolean {
   if (account.role === 'ADMIN') return true;
-  return action.actorId === account.id;
+  return action.actorId !== null && action.actorId === account.id;
 }
 
 export interface DuplicateMatchInput {

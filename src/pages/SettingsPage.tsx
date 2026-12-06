@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Save, ShieldAlert, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Plus, Save, ShieldAlert, Trash2, X } from 'lucide-react';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { api, ApiError } from '../lib/api-client';
 import type {
@@ -13,24 +13,48 @@ import type {
 
 interface SettingsPageProps {
   currentAccount: Account;
-  refreshNonce: number;
+  initialData: {
+    accounts: Account[];
+    groups: Group[];
+    settings: RouterSettings;
+    draftState: DraftStateSummary;
+  };
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
+  onInvalidate: () => Promise<void>;
 }
 
 type MatrixPerm = 'NONE' | PermissionLevel;
 
+function buildPermMatrix(
+  accounts: Account[],
+  groups: Group[]
+): Record<string, Record<string, MatrixPerm>> {
+  const matrix: Record<string, Record<string, MatrixPerm>> = {};
+  for (const acc of accounts) {
+    const row: Record<string, MatrixPerm> = {};
+    for (const g of groups) {
+      const found = acc.groupPermissions.find((p) => p.groupId === g.id);
+      row[g.id] = found ? found.permission : 'NONE';
+    }
+    matrix[acc.id] = row;
+  }
+  return matrix;
+}
+
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   currentAccount,
-  refreshNonce,
+  initialData,
   onDraftStateChange,
   onNotify,
+  onInvalidate,
 }) => {
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [settings, setSettings] = useState<RouterSettings | null>(null);
-  const [templateDraft, setTemplateDraft] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [accounts, setAccounts] = useState<Account[]>(initialData.accounts);
+  const [groups, setGroups] = useState<Group[]>(initialData.groups);
+  const [settings, setSettings] = useState<RouterSettings>(initialData.settings);
+  const [templateDraft, setTemplateDraft] = useState(
+    initialData.settings.baseFirewallTemplate
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [inviteEmail, setInviteEmail] = useState('');
@@ -39,41 +63,35 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [invitePerms, setInvitePerms] = useState<Record<string, MatrixPerm>>({});
   const [inviting, setInviting] = useState(false);
 
-  const [permMatrix, setPermMatrix] = useState<Record<string, Record<string, MatrixPerm>>>({});
+  const [permMatrix, setPermMatrix] = useState<Record<string, Record<string, MatrixPerm>>>(() =>
+    buildPermMatrix(initialData.accounts, initialData.groups)
+  );
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
-
-  const load = async () => {
-    try {
-      const [accRes, setRes] = await Promise.all([
-        api.getAdminAccounts(),
-        api.getAdminSettings(),
-      ]);
-      setAccounts(accRes.accounts);
-      setGroups(accRes.groups);
-      setSettings(setRes.settings);
-      setTemplateDraft(setRes.settings.baseFirewallTemplate);
-      onDraftStateChange(setRes.draftState);
-
-      const nextMatrix: Record<string, Record<string, MatrixPerm>> = {};
-      for (const acc of accRes.accounts) {
-        const row: Record<string, MatrixPerm> = {};
-        for (const g of accRes.groups) {
-          const found = acc.groupPermissions.find((p) => p.groupId === g.id);
-          row[g.id] = found ? found.permission : 'NONE';
-        }
-        nextMatrix[acc.id] = row;
-      }
-      setPermMatrix(nextMatrix);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to load settings', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [accountPendingDelete, setAccountPendingDelete] = useState<Account | null>(null);
 
   useEffect(() => {
-    void load();
-  }, [refreshNonce]);
+    setAccounts(initialData.accounts);
+    setGroups(initialData.groups);
+    setSettings(initialData.settings);
+    setTemplateDraft(initialData.settings.baseFirewallTemplate);
+    setPermMatrix(buildPermMatrix(initialData.accounts, initialData.groups));
+  }, [initialData]);
+
+  useEffect(() => {
+    if (!accountPendingDelete) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && busyAccountId !== accountPendingDelete.id) {
+        setAccountPendingDelete(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [accountPendingDelete, busyAccountId]);
+
+  const activeAdminCount = useMemo(
+    () => accounts.filter((a) => a.role === 'ADMIN' && a.status === 'ACTIVE').length,
+    [accounts]
+  );
 
   const handleToggleAllowAll = async (nextAllowAll: boolean) => {
     setSavingSettings(true);
@@ -82,8 +100,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setSettings(res.settings);
       onDraftStateChange(res.draftState);
       onNotify(`Allow All Mode ${nextAllowAll ? 'enabled' : 'disabled'}`);
+      void onInvalidate();
     } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to update Allow All Mode', 'error');
+      onNotify(
+        err instanceof ApiError ? err.message : 'Failed to update Allow All Mode',
+        'error'
+      );
     } finally {
       setSavingSettings(false);
     }
@@ -96,6 +118,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setSettings(res.settings);
       onDraftStateChange(res.draftState);
       onNotify('Saved firewall template');
+      void onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to save template', 'error');
     } finally {
@@ -118,8 +141,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               }))
           : [];
 
+      const emailToInvite = inviteEmail.trim();
       await api.inviteAccount({
-        email: inviteEmail.trim(),
+        email: emailToInvite,
         name: inviteName.trim() || undefined,
         role: inviteRole,
         permissions,
@@ -128,8 +152,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setInviteName('');
       setInviteRole('MEMBER');
       setInvitePerms({});
-      onNotify(`Invited ${inviteEmail.trim()}`);
-      await load();
+      onNotify(`Invited ${emailToInvite}`);
+      await onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to invite account', 'error');
     } finally {
@@ -158,7 +182,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       await api.updateAccount(acc.id, { role, status, permissions });
       onNotify(`Updated ${acc.email}`);
-      await load();
+      await onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to update account', 'error');
     } finally {
@@ -166,27 +190,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  const handleDeleteAccount = async (acc: Account) => {
-    setBusyAccountId(acc.id);
+  const handleConfirmDeleteAccount = async () => {
+    if (!accountPendingDelete) return;
+    const target = accountPendingDelete;
+    setBusyAccountId(target.id);
     try {
-      await api.deleteAccount(acc.id);
-      onNotify(`Removed ${acc.email}`);
-      await load();
+      await api.deleteAccount(target.id);
+      setAccountPendingDelete(null);
+      onNotify(`Deleted ${target.email}`);
+      await onInvalidate();
     } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to remove account', 'error');
+      onNotify(err instanceof ApiError ? err.message : 'Failed to delete account', 'error');
     } finally {
       setBusyAccountId(null);
     }
   };
-
-  if (loading || !settings) {
-    return (
-      <div className="space-y-5">
-        <div className="h-24 rounded-2xl card-surface animate-pulse" />
-        <div className="h-80 rounded-2xl card-surface animate-pulse" />
-      </div>
-    );
-  }
 
   const templateDirty = templateDraft !== settings.baseFirewallTemplate;
 
@@ -208,7 +226,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </p>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          <span className={`hidden sm:inline text-xs font-medium ${settings.allowAllMode ? 'text-status-warn' : 'text-ink-subtle'}`}>
+          <span
+            className={`hidden sm:inline text-xs font-medium ${
+              settings.allowAllMode ? 'text-status-warn' : 'text-ink-subtle'
+            }`}
+          >
             {settings.allowAllMode ? 'On' : 'Off'}
           </span>
           <ToggleSwitch
@@ -228,7 +250,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         {/* Invite Form */}
-        <form onSubmit={handleInviteSubmit} className="p-4 sm:p-5 border-b border-hairline bg-surface-2/40 space-y-4">
+        <form
+          onSubmit={handleInviteSubmit}
+          className="p-4 sm:p-5 border-b border-hairline bg-surface-2/40 space-y-4"
+        >
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-5 space-y-1">
               <label htmlFor="invite-email" className="block text-xs font-medium text-ink-muted">
@@ -287,7 +312,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2.5 pt-1">
               <span className="text-xs text-ink-subtle">Group access:</span>
               {groups.map((g) => (
-                <label key={g.id} className="flex items-center justify-between sm:inline-flex gap-2 text-xs text-ink">
+                <label
+                  key={g.id}
+                  className="flex items-center justify-between sm:inline-flex gap-2 text-xs text-ink"
+                >
                   <span className="text-ink-muted truncate">{g.name}</span>
                   <select
                     aria-label={`Initial permission for ${g.name}`}
@@ -338,12 +366,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <tbody className="divide-y divide-hairline">
               {accounts.map((acc) => {
                 const isSelf = acc.id === currentAccount.id;
+                const isLastActiveAdmin =
+                  acc.role === 'ADMIN' && acc.status === 'ACTIVE' && activeAdminCount <= 1;
                 const rowPerms = permMatrix[acc.id] ?? {};
                 return (
                   <tr key={acc.id} className="hover:bg-surface-2/40">
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="font-medium text-ink">
-                        {acc.name} {isSelf && <span className="text-ink-subtle font-normal">(You)</span>}
+                        {acc.name}{' '}
+                        {isSelf && <span className="text-ink-subtle font-normal">(You)</span>}
                       </div>
                       <div className="font-mono text-[11px] text-ink-subtle">{acc.email}</div>
                     </td>
@@ -417,10 +448,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         {!isSelf && (
                           <button
                             type="button"
-                            disabled={busyAccountId === acc.id}
-                            onClick={() => void handleDeleteAccount(acc)}
-                            aria-label={`Remove account ${acc.email}`}
-                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-err hover:bg-surface-hover"
+                            disabled={busyAccountId === acc.id || isLastActiveAdmin}
+                            onClick={() => setAccountPendingDelete(acc)}
+                            title={
+                              isLastActiveAdmin
+                                ? 'Cannot delete the last active ADMIN account'
+                                : `Delete account ${acc.email}`
+                            }
+                            aria-label={`Delete account ${acc.email}`}
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-err hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -438,23 +474,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div className="md:hidden divide-y divide-hairline">
           {accounts.map((acc) => {
             const isSelf = acc.id === currentAccount.id;
+            const isLastActiveAdmin =
+              acc.role === 'ADMIN' && acc.status === 'ACTIVE' && activeAdminCount <= 1;
             const rowPerms = permMatrix[acc.id] ?? {};
             return (
               <div key={acc.id} className="p-4 space-y-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-ink truncate">
-                      {acc.name} {isSelf && <span className="text-ink-subtle font-normal">(You)</span>}
+                      {acc.name}{' '}
+                      {isSelf && <span className="text-ink-subtle font-normal">(You)</span>}
                     </div>
                     <div className="font-mono text-xs text-ink-subtle truncate">{acc.email}</div>
                   </div>
                   {!isSelf && (
                     <button
                       type="button"
-                      disabled={busyAccountId === acc.id}
-                      onClick={() => void handleDeleteAccount(acc)}
-                      aria-label={`Remove account ${acc.email}`}
-                      className="h-10 w-10 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-xl text-ink-muted hover:text-status-err active:bg-surface-hover shrink-0"
+                      disabled={busyAccountId === acc.id || isLastActiveAdmin}
+                      onClick={() => setAccountPendingDelete(acc)}
+                      aria-label={`Delete account ${acc.email}`}
+                      className="h-10 w-10 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-xl text-ink-muted hover:text-status-err active:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -577,6 +616,72 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           />
         </div>
       </section>
+
+      {/* Account Deletion Confirmation Modal */}
+      {accountPendingDelete && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => {
+              if (busyAccountId !== accountPendingDelete.id) {
+                setAccountPendingDelete(null);
+              }
+            }}
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-title"
+            className="relative z-10 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl float-surface p-5 sm:p-6 pb-safe-sheet space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 id="delete-account-title" className="text-base font-semibold text-ink">
+                  Delete account?
+                </h2>
+                <p className="text-xs font-mono text-ink-subtle break-all">
+                  {accountPendingDelete.name} ({accountPendingDelete.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyAccountId === accountPendingDelete.id}
+                onClick={() => setAccountPendingDelete(null)}
+                aria-label="Close delete confirmation"
+                className="h-9 w-9 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-surface-hover shrink-0"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-xs text-ink-muted leading-relaxed">
+              This account will lose access immediately and cannot sign in unless invited again.
+              Past audit logs, published config versions, and draft history will remain preserved
+              with their name label.
+            </p>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyAccountId === accountPendingDelete.id}
+                onClick={() => setAccountPendingDelete(null)}
+                className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAccountId === accountPendingDelete.id}
+                onClick={() => void handleConfirmDeleteAccount()}
+                className="h-11 sm:h-9 px-4 rounded-xl bg-status-err text-white text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+              >
+                {busyAccountId === accountPendingDelete.id ? 'Deleting…' : 'Delete Account'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

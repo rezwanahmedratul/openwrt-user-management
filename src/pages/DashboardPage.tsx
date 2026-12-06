@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { ChevronRight, Clock, FileDiff, Wifi } from 'lucide-react';
-import type { RouteKey } from '../components/AppShell';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { api, ApiError, type DashboardResponse } from '../lib/api-client';
 import { formatRelativeTime, formatScheduleSummary, formatUptime } from '../lib/format';
@@ -9,69 +9,69 @@ import type { Account, DraftStateSummary, Group } from '../lib/types';
 
 interface DashboardPageProps {
   account: Account;
-  refreshNonce: number;
-  onNavigate: (route: RouteKey, opts?: { groupId?: string }) => void;
+  initialData: DashboardResponse;
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
+  onInvalidate: () => Promise<void>;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   account,
-  refreshNonce,
-  onNavigate,
+  initialData,
   onDraftStateChange,
   onNotify,
+  onInvalidate,
 }) => {
-  const [data, setData] = useState<DashboardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [data, setData] = useState<DashboardResponse>(initialData);
+  const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
 
   const admin = isAdmin(account);
 
-  const load = async () => {
-    try {
-      const res = await api.getDashboard();
-      setData(res);
-      onDraftStateChange(res.draftState);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to load dashboard', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void load();
-  }, [refreshNonce]);
+    setData(initialData);
+  }, [initialData]);
 
   const handleToggleGroup = async (group: Group, nextEnabled: boolean) => {
-    setTogglingId(group.id);
+    const previous = data;
+    const delta = nextEnabled ? 1 : -1;
+
+    // Optimistic update: flip group switch and active count immediately
+    setTogglingIds((prev) => new Set(prev).add(group.id));
+    setData((curr) => ({
+      ...curr,
+      groups: curr.groups.map((g) =>
+        g.id === group.id ? { ...g, enabled: nextEnabled } : g
+      ),
+      stats: {
+        ...curr.stats,
+        activeGroups: Math.max(0, curr.stats.activeGroups + delta),
+      },
+    }));
+
     try {
       const res = await api.updateGroup(group.id, { enabled: nextEnabled });
       onDraftStateChange(res.draftState);
+      setData((curr) => ({
+        ...curr,
+        draftState: res.draftState,
+        groups: curr.groups.map((g) =>
+          g.id === group.id && res.group ? res.group : g
+        ),
+      }));
       onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
-      await load();
+      void onInvalidate();
     } catch (err) {
+      // Roll back optimistic state on error
+      setData(previous);
       onNotify(err instanceof ApiError ? err.message : 'Unable to update group', 'error');
     } finally {
-      setTogglingId(null);
+      setTogglingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(group.id);
+        return next;
+      });
     }
   };
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-5">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 rounded-2xl card-surface animate-pulse" />
-          ))}
-        </div>
-        <div className="h-72 rounded-2xl card-surface animate-pulse" />
-      </div>
-    );
-  }
-
-  if (!data) return null;
 
   const { stats, groups, heartbeat, recentActivity, draftState } = data;
   const syncMatched =
@@ -79,35 +79,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   return (
     <div className="space-y-6 lg:space-y-7">
-      {/* Desktop Header Row (Mobile already shows title in Top App Bar) */}
+      {/* Desktop Header Row */}
       <div className="hidden lg:flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Overview</h1>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('devices')}
-            className="h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover transition-colors whitespace-nowrap"
+          <Link
+            to="/devices"
+            preload="intent"
+            className="h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover transition-colors whitespace-nowrap inline-flex items-center"
           >
             Devices
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('preview')}
+          </Link>
+          <Link
+            to="/preview"
+            preload="intent"
             className="h-9 px-3.5 rounded-xl bg-accent text-on-accent text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-accent-hover transition-colors whitespace-nowrap"
           >
             <FileDiff className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Review Diff</span>
-          </button>
+          </Link>
         </div>
       </div>
 
-      {/* Metrics Grid: 2x2 Native App Cards on Mobile, 4-Column Row on Desktop */}
+      {/* Metrics Grid */}
       <section aria-label="Network metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button
-          type="button"
-          onClick={() => onNavigate('devices')}
-          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5"
+        <Link
+          to="/devices"
+          preload="intent"
+          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5 block"
         >
           <div className="text-xs font-medium text-ink-muted">Allowed</div>
           <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
@@ -117,12 +117,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="text-xs text-ink-subtle tabular-nums truncate">
             {stats.blockedDevices} blocked
           </div>
-        </button>
+        </Link>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('devices')}
-          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5"
+        <Link
+          to="/devices"
+          preload="intent"
+          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5 block"
         >
           <div className="text-xs font-medium text-ink-muted">Groups</div>
           <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
@@ -132,12 +132,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="text-xs text-ink-subtle tabular-nums truncate">
             {groups.filter((g) => formatScheduleSummary(g)).length} scheduled
           </div>
-        </button>
+        </Link>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('preview')}
-          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5"
+        <Link
+          to="/preview"
+          preload="intent"
+          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5 block"
         >
           <div className="text-xs font-medium text-ink-muted">Config</div>
           <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
@@ -152,26 +152,41 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <span className="text-ink-subtle">Up to date</span>
             )}
           </div>
-        </button>
+        </Link>
 
-        <button
-          type="button"
-          onClick={() => admin && onNavigate('router')}
-          disabled={!admin}
-          className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] disabled:cursor-default transition-all space-y-1.5"
-        >
-          <div className="text-xs font-medium text-ink-muted">Router</div>
-          <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {heartbeat ? (heartbeat.wanStatus === 'online' ? 'Online' : 'Offline') : '—'}
+        {admin ? (
+          <Link
+            to="/router"
+            preload="intent"
+            className="text-left p-4 lg:p-5 rounded-2xl card-surface hover:border-hairline-strong active:scale-[0.99] transition-all space-y-1.5 block"
+          >
+            <div className="text-xs font-medium text-ink-muted">Router</div>
+            <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+              {heartbeat ? (heartbeat.wanStatus === 'online' ? 'Online' : 'Offline') : '—'}
+            </div>
+            <div className="text-xs text-ink-subtle tabular-nums truncate">
+              {heartbeat
+                ? syncMatched
+                  ? `${formatUptime(heartbeat.uptime)} · v${heartbeat.configVersion}`
+                  : `On v${heartbeat.configVersion}`
+                : 'No signal'}
+            </div>
+          </Link>
+        ) : (
+          <div className="text-left p-4 lg:p-5 rounded-2xl card-surface space-y-1.5">
+            <div className="text-xs font-medium text-ink-muted">Router</div>
+            <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+              {heartbeat ? (heartbeat.wanStatus === 'online' ? 'Online' : 'Offline') : '—'}
+            </div>
+            <div className="text-xs text-ink-subtle tabular-nums truncate">
+              {heartbeat
+                ? syncMatched
+                  ? `${formatUptime(heartbeat.uptime)} · v${heartbeat.configVersion}`
+                  : `On v${heartbeat.configVersion}`
+                : 'No signal'}
+            </div>
           </div>
-          <div className="text-xs text-ink-subtle tabular-nums truncate">
-            {heartbeat
-              ? syncMatched
-                ? `${formatUptime(heartbeat.uptime)} · v${heartbeat.configVersion}`
-                : `On v${heartbeat.configVersion}`
-              : 'No signal'}
-          </div>
-        </button>
+        )}
       </section>
 
       {/* Main 2-Column Layout */}
@@ -180,27 +195,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         <section className="lg:col-span-7 rounded-2xl card-surface overflow-hidden">
           <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-ink">Groups</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('devices')}
+            <Link
+              to="/devices"
+              preload="intent"
               className="h-8 px-2 -mr-2 text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-0.5 whitespace-nowrap"
             >
               <span>All devices</span>
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            </Link>
           </div>
 
           {groups.length === 0 ? (
             <div className="p-8 text-center space-y-3">
               <p className="text-sm text-ink-muted">No groups yet.</p>
               {admin && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('devices')}
-                  className="h-11 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-xs font-semibold"
+                <Link
+                  to="/devices"
+                  preload="intent"
+                  className="inline-flex items-center justify-center h-11 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-xs font-semibold"
                 >
                   Create Group
-                </button>
+                </Link>
               )}
             </div>
           ) : (
@@ -213,9 +228,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     key={group.id}
                     className="px-4 sm:px-5 py-3.5 min-h-[64px] flex items-center justify-between gap-4 hover:bg-surface-2/60 transition-colors"
                   >
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('devices', { groupId: group.id })}
+                    <Link
+                      to="/devices"
+                      search={{ groupId: group.id }}
+                      preload="intent"
                       className="min-w-0 text-left flex-1 space-y-1"
                     >
                       <div className="flex items-center gap-2">
@@ -239,7 +255,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           )}
                         </div>
                       )}
-                    </button>
+                    </Link>
 
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="hidden sm:inline text-xs text-ink-subtle w-12 text-right">
@@ -247,7 +263,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       </span>
                       <ToggleSwitch
                         checked={group.enabled}
-                        disabled={!manageable || togglingId === group.id}
+                        disabled={!manageable || togglingIds.has(group.id)}
                         onChange={(next) => void handleToggleGroup(group, next)}
                         label={`Toggle group ${group.name}`}
                       />
@@ -265,14 +281,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
               <h2 className="text-sm font-semibold text-ink">Router</h2>
               {admin && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('router')}
+                <Link
+                  to="/router"
+                  preload="intent"
                   className="h-8 px-2 -mr-2 text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-0.5 whitespace-nowrap"
                 >
                   <span>Details</span>
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                </Link>
               )}
             </div>
 
@@ -300,7 +316,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </div>
                 <div className="pt-3 border-t border-hairline flex items-center justify-between gap-2 text-xs text-ink-subtle">
                   <span className="font-mono truncate">{heartbeat.openwrtVersion}</span>
-                  <span className="tabular-nums shrink-0">{formatRelativeTime(heartbeat.createdAt)}</span>
+                  <span className="tabular-nums shrink-0">
+                    {formatRelativeTime(heartbeat.createdAt)}
+                  </span>
                 </div>
               </div>
             ) : (
@@ -315,14 +333,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
               <h2 className="text-sm font-semibold text-ink">Activity</h2>
               {admin && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('logs')}
+                <Link
+                  to="/logs"
+                  preload="intent"
                   className="h-8 px-2 -mr-2 text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-0.5 whitespace-nowrap"
                 >
                   <span>All logs</span>
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                </Link>
               )}
             </div>
 
@@ -331,13 +349,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             ) : (
               <div className="divide-y divide-hairline">
                 {recentActivity.slice(0, 5).map((entry) => (
-                  <div key={entry.id} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
+                  <div
+                    key={entry.id}
+                    className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
+                  >
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-xs font-medium text-ink truncate">
                         {entry.action}
                       </div>
                       <div className="text-[11px] text-ink-subtle truncate">
-                        {entry.actorName ?? 'Operator'}
+                        {entry.actorName ?? entry.actorLabel ?? 'Deleted account'}
                       </div>
                     </div>
                     <span className="text-[11px] text-ink-subtle whitespace-nowrap tabular-nums shrink-0">

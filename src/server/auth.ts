@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import type { Request, Response } from 'express';
 import type { Account } from '../lib/types.js';
 import { type DbQueryClient, getAccountByEmail, getAccountWithPermissions } from './db.js';
 import { verifyFirebaseIdToken } from './firebase-verify.js';
@@ -61,8 +60,26 @@ export function verifySessionToken(token: string): SessionPayload | null {
   }
 }
 
-export function setSessionCookie(res: Response, token: string): void {
-  const attrs = [
+export function parseCookies(cookieHeader: string | null): Record<string, string> {
+  if (!cookieHeader) return {};
+  const result: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(rawVal);
+    } catch {
+      result[key] = rawVal;
+    }
+  }
+  return result;
+}
+
+export function buildSessionCookieHeader(token: string): string {
+  return [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
@@ -70,12 +87,11 @@ export function setSessionCookie(res: Response, token: string): void {
     'SameSite=None',
     'Partitioned',
     'Max-Age=604800',
-  ];
-  res.setHeader('Set-Cookie', attrs.join('; '));
+  ].join('; ');
 }
 
-export function clearSessionCookie(res: Response): void {
-  const attrs = [
+export function buildClearSessionCookieHeader(): string {
+  return [
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
@@ -83,12 +99,11 @@ export function clearSessionCookie(res: Response): void {
     'SameSite=None',
     'Partitioned',
     'Max-Age=0',
-  ];
-  res.setHeader('Set-Cookie', attrs.join('; '));
+  ].join('; ');
 }
 
 export function extractBearerToken(req: Request): string | null {
-  const header = req.headers.authorization;
+  const header = req.headers.get('authorization');
   if (!header) return null;
   const match = header.match(/^Bearer\s+(.+)$/i);
   return match ? match[1].trim() : null;
@@ -120,7 +135,8 @@ export async function resolveAuthenticatedAccount(
     return null;
   }
 
-  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const cookies = parseCookies(req.headers.get('cookie'));
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
   if (cookieToken) {
     const payload = verifySessionToken(cookieToken);
     if (!payload) return null;
@@ -136,11 +152,20 @@ export async function resolveAuthenticatedAccount(
  * Verifies CSRF protection when authenticating via cookie on mutating requests.
  */
 export function verifyCsrfForCookieAuth(req: Request): boolean {
-  if (req.headers['x-requested-with'] === 'OpenWrtAccessManager') {
+  if (req.headers.get('x-requested-with') === 'OpenWrtAccessManager') {
     return true;
   }
-  const origin = req.headers.origin;
-  const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+  const origin = req.headers.get('origin');
+  const host =
+    req.headers.get('x-forwarded-host') ||
+    req.headers.get('host') ||
+    (() => {
+      try {
+        return new URL(req.url).host;
+      } catch {
+        return null;
+      }
+    })();
   if (!origin || !host) return false;
   try {
     const originHost = new URL(origin).host;
