@@ -102,8 +102,8 @@ test('Supabase SQL migration enables RLS on all tables and seeds matching baseli
   }
 
   assert.match(sql, /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;/);
-  assert.match(sql, /internetopenwrt@gmail\.com/);
-  assert.match(sql, /rezwanahmedratul007@gmail\.com/);
+  assert.doesNotMatch(sql, /@gmail\.com/);
+  assert.match(sql, /published_by_id TEXT NULL REFERENCES public\.accounts\(id\) ON DELETE SET NULL/);
 
   const fw = generateFirewall({
     baseFirewallTemplate: DEFAULT_BASE_FIREWALL_TEMPLATE,

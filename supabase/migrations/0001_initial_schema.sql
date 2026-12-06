@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS public.published_configs (
   hash            TEXT NOT NULL,
   firewall_text   TEXT NOT NULL,
   ethers_text     TEXT NOT NULL,
-  published_by_id TEXT NOT NULL REFERENCES public.accounts(id) ON DELETE RESTRICT,
+  published_by_id TEXT NULL REFERENCES public.accounts(id) ON DELETE SET NULL,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -157,8 +157,8 @@ CREATE INDEX IF NOT EXISTS audit_logs_target_type_idx
 -- ----------------------------------------------------------------------------
 -- 3. Row Level Security (RLS) — Block Public Supabase PostgREST Access
 -- ----------------------------------------------------------------------------
--- All reads/writes occur through the authenticated Express API server using
--- DATABASE_URL. Enabling RLS and revoking anon/authenticated privileges ensures
+-- All reads/writes occur through the authenticated TanStack Start / Nitro API server
+-- using DATABASE_URL. Enabling RLS and revoking anon/authenticated privileges ensures
 -- public Supabase Data API keys cannot read or modify any table directly.
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
@@ -220,46 +220,9 @@ CREATE POLICY deny_public_api_audit_logs ON public.audit_logs
   FOR ALL TO anon, authenticated USING (FALSE) WITH CHECK (FALSE);
 
 -- ----------------------------------------------------------------------------
--- 4. Clean Initial Seed (Bootstrap ADMIN + Default OpenWrt Base Template)
+-- 4. Clean Initial Seed (Default OpenWrt Base Template & Initial Published Config)
+--    Bootstrap ADMIN accounts are provisioned from ADMIN_EMAIL on server boot.
 -- ----------------------------------------------------------------------------
-
-INSERT INTO public.accounts (
-  id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at
-)
-VALUES (
-  'acc_admin_primary',
-  'internetopenwrt@gmail.com',
-  NULL,
-  'OpenWrt Admin',
-  NULL,
-  'ADMIN',
-  'ACTIVE',
-  NOW(),
-  NOW()
-)
-ON CONFLICT (email) DO UPDATE
-  SET role = 'ADMIN',
-      status = 'ACTIVE',
-      updated_at = NOW();
-
-INSERT INTO public.accounts (
-  id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at
-)
-VALUES (
-  'acc_admin_rezwan',
-  'rezwanahmedratul007@gmail.com',
-  NULL,
-  'Rezwan Ahmed',
-  NULL,
-  'ADMIN',
-  'ACTIVE',
-  NOW(),
-  NOW()
-)
-ON CONFLICT (email) DO UPDATE
-  SET role = 'ADMIN',
-      status = 'ACTIVE',
-      updated_at = NOW();
 
 INSERT INTO public.router_settings (
   id, base_firewall_template, allow_all_mode, has_unpublished_changes, updated_at
@@ -408,7 +371,7 @@ SELECT
   '446c3b18d1f6f0b555c6fe99a27edeea2ef79a4138ec7015526fcec37075d60d',
   base_firewall_template || E'\n',
   '',
-  'acc_admin_primary',
+  NULL,
   NOW()
 FROM public.router_settings
 WHERE id = 1

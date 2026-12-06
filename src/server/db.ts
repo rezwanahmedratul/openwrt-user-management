@@ -396,13 +396,13 @@ export async function getSharedDatabase(): Promise<DbClient> {
 }
 
 async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
+  const rawAdminEmails = process.env.ADMIN_EMAIL ?? '';
   const candidates = [
     ...new Set(
-      [
-        process.env.ADMIN_EMAIL?.trim().toLowerCase(),
-        'rezwanahmedratul007@gmail.com',
-        'internetopenwrt@gmail.com',
-      ].filter((v): v is string => Boolean(v))
+      rawAdminEmails
+        .split(',')
+        .map((v) => v.trim().toLowerCase())
+        .filter((v) => v.length > 0)
     ),
   ];
   if (candidates.length === 0) return;

@@ -29,7 +29,7 @@ import { createInMemoryTestDb } from './_memory-db';
 test('draft undo, redo, preview diff, and publish lifecycle', async () => {
   const db = createInMemoryTestDb();
   try {
-    const admin = await getAccountByEmail(db, 'internetopenwrt@gmail.com');
+    const admin = await getAccountByEmail(db, 'admin@example.com');
     assert.ok(admin, 'Seeded admin should exist');
 
     const initialDraft = await getDraftStateSummary(db, admin);
@@ -100,7 +100,7 @@ test('draft undo, redo, preview diff, and publish lifecycle', async () => {
 test('MEMBER can only undo their own draft steps while ADMIN can undo any step including orphaned actions', async () => {
   const db = createInMemoryTestDb();
   try {
-    const admin = (await getAccountByEmail(db, 'internetopenwrt@gmail.com'))!;
+    const admin = (await getAccountByEmail(db, 'admin@example.com'))!;
     const manager = (await getAccountWithPermissions(db, 'acc_member_manager'))!;
     const now = new Date().toISOString();
 

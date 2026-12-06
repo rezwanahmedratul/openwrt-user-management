@@ -52,7 +52,7 @@ export function createInMemoryTestDb(): InMemoryTestDb {
     accounts: [
       {
         id: 'acc_admin_primary',
-        email: 'internetopenwrt@gmail.com',
+        email: 'admin@example.com',
         firebase_uid: null,
         name: 'OpenWrt Admin',
         avatar_url: null,
@@ -130,7 +130,7 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         snapshot_json: null,
         restored_from_version: null,
         published_by_id: 'acc_admin_primary',
-        published_by_label: 'OpenWrt Admin (internetopenwrt@gmail.com)',
+        published_by_label: 'OpenWrt Admin (admin@example.com)',
         created_at: now,
       },
     ],

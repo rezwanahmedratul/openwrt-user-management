@@ -28,7 +28,7 @@ function mintJwt(
     iat: now - 10,
     exp: now + 3600,
     sub: 'firebase-uid-123',
-    email: 'internetopenwrt@gmail.com',
+    email: 'admin@example.com',
     email_verified: true,
     name: 'OpenWrt Admin',
     picture: 'https://lh3.googleusercontent.com/avatar',
@@ -52,7 +52,7 @@ test('verifyFirebaseIdToken accepts valid RS256 Firebase token and extracts clai
   });
   assert.ok(verified);
   assert.equal(verified.uid, 'firebase-uid-123');
-  assert.equal(verified.email, 'internetopenwrt@gmail.com');
+  assert.equal(verified.email, 'admin@example.com');
   assert.equal(verified.emailVerified, true);
   assert.equal(verified.name, 'OpenWrt Admin');
 });

@@ -1,81 +1,141 @@
+<div align="center">
+
+<img src="public/favicon.svg" alt="OpenWrt Access Manager" width="56" height="56" />
+
 # OpenWrt Access Manager
 
-A minimal monochrome access control panel and router configuration sync system for managing per-device internet access, group schedules, draft-and-publish diffs, and automated `/etc/config/firewall` + `/etc/ethers` updates on OpenWrt routers.
+**Minimal monochrome access control panel and automated router sync system for OpenWrt.**
+
+Manage per-device internet access, local-time **Group** schedules, draft-and-publish diffs with undo/redo, and automated `/etc/config/firewall` + `/etc/ethers` rollouts—without touching LuCI or SSH.
+
+[![TanStack Start](https://img.shields.io/badge/TanStack_Start-React_19-000000?style=flat-square)](https://tanstack.com/start)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-000000?style=flat-square)](https://www.typescriptlang.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-000000?style=flat-square)](https://supabase.com/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-000000?style=flat-square)](https://tailwindcss.com/)
+[![Vercel](https://img.shields.io/badge/Deploy-Vercel_%2F_Nitro-000000?style=flat-square)](https://vercel.com/)
+
+[Quick Start](#quick-start) · [Architecture](#architecture) · [Environment Variables](#environment-variables) · [Router Sync API](#router-sync-api-contract) · [Deployment Guide](docs/deployment.md)
+
+</div>
 
 ---
 
-## Features
+## Highlights
 
-- **Device & Group Access Control**: Manage devices by MAC address and sanitized `/etc/ethers` hostname, organize them into groups, and toggle allow/block states.
-- **OpenWrt Local-Time Schedules**: Configure per-group `start_date`, `stop_date`, `start_time`, `stop_time`, and `weekdays` rules (emits `option utc_time '0'` so the router evaluates schedules in local time).
-- **Draft, Undo/Redo, History Drawer & Publish Workflow**: Every change edits the draft state backed by an undo/redo stack in PostgreSQL. Inspect pending draft actions in the Draft History drawer, preview unified/split diffs against the active configuration, publish a new immutable version, or restore any snapshotted previous version.
-- **Safety-First Config Generator**: Automatically omits disabled groups or groups with zero allowed devices so empty `ACCEPT` rules never open unintended traffic.
-- **Invite-Only Google Sign-In & RBAC**:
-  - **ADMIN**: Full access to all groups, ungrouped devices, account invites, group permissions (`VIEW` / `MANAGE`), Base Firewall Template, Allow All Mode, audit logs, and router telemetry.
-  - **MEMBER**: Scoped strictly to assigned groups with `VIEW` (read-only) or `MANAGE` permissions.
-- **Automated Router Sync & Rollback**: OpenWrt polls `/api/config/*` via [`scripts/sync-config.sh`](scripts/sync-config.sh), validates `uci` syntax and SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails. Includes an `ADMIN`-only `POST /api/admin/router/simulate-sync` helper on the Router page for verifying sync logs and heartbeats without a physical router.
+- **Per-Device & Group Access Control** — Manage every **DEVICE** by normalized MAC address (`AA:BB:CC:DD:EE:FF`) and sanitized `/etc/ethers` name, organize clients into **Group**s, and toggle internet access with instant optimistic UI updates.
+- **OpenWrt Local-Time Schedules** — Configure per-**Group** `start_date`, `stop_date`, `start_time`, `stop_time`, and `weekdays` rules. Automatically emits `option utc_time '0'` so OpenWrt evaluates schedules in local router time.
+- **Draft, Undo/Redo, History Drawer & Publish** — Every edit modifies the database draft state and records a reversible **Draft Action** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`). Inspect pending actions in the Draft History drawer, review unified/split diffs against the active **Published Config**, publish immutable versions, or restore any snapshotted previous version.
+- **Safety-First Config Generator** — Disabled **Group**s or **Group**s with zero allowed **DEVICE**s are omitted from `/etc/config/firewall` so empty `ACCEPT` rules never open unintended traffic.
+- **Invite-Only Google Sign-In & RBAC** — Unknown Google accounts are rejected (`403`).
+  - **ADMIN**: Full control over **Group**s, **Ungrouped** **DEVICE**s, **Account** invites, **Group Permission**s (`VIEW` / `MANAGE`), **Base Firewall Template**, **Allow All Mode**, **Audit Log**s, **Router Heartbeat** telemetry, and version rollbacks.
+  - **MEMBER**: Strictly scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with scoped draft undo/redo and publish).
+- **Automated Router Sync & WAN Rollback** — [`scripts/sync-config.sh`](scripts/sync-config.sh) polls `/api/config/*`, verifies `uci` syntax and combined SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails.
 
 ---
 
-## Tech Stack
+## Architecture
+
+```text
+┌──────────────────────┐       HTTPS        ┌───────────────────────────────────────────┐
+│   Admin / Member     │ ─────────────────► │              Vercel / Node.js               │
+│   Browser (SPA)      │                    │  ┌─────────────────────────────────────┐  │
+└──────────────────────┘                    │  │ TanStack Start Client (.output/)    │  │
+           │                                │  │ TanStack Router (defaultSsr: false) │  │
+           │ Google OAuth                   │  └─────────────────────────────────────┘  │
+           ▼                                │  ┌─────────────────────────────────────┐  │
+┌──────────────────────┐                    │  │ Nitro API (src/routes/api/$.ts)     │  │
+│    Firebase Auth     │ ── ID Token ─────► │  │ -> src/server/api-handler.ts        │  │
+│  (X.509 RS256 Certs) │                    │  └──────────────────┬──────────────────┘  │
+└──────────────────────┘                    └─────────────────────┼─────────────────────┘
+                                                                  │
+┌──────────────────────┐       HTTPS +                            │ pg.Pool (TLS,
+│    OpenWrt Router    │    Bearer ROUTER_SECRET                  │ Transaction Mode
+│  (sync-config.sh)    │ ─────────────────────────────►           │ Port 6543)
+└──────────────────────┘  /api/config/*                           ▼
+                                                        ┌───────────────────────────────┐
+                                                        │   Supabase PostgreSQL + RLS   │
+                                                        └───────────────────────────────┘
+```
 
 | Layer | Technology |
 | --- | --- |
-| **Framework** | **TanStack Start** (React 19, TanStack Router, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons) |
-| **Backend API** | TanStack Start Web-standard `/api/*` server routes (`src/routes/api/$.ts` → `src/server/api-handler.ts`) powered by Nitro |
-| **Database** | PostgreSQL on **Supabase** via `pg` (`src/server/db.ts`), with SQL schema & RLS in [`supabase/migrations/`](supabase/migrations/) |
-| **Authentication** | **Firebase Authentication** (Google Sign-In client SDK + server-side RS256 ID token verification via Google public X.509 certificates + HMAC-SHA256 `HttpOnly` session cookies) |
-| **Hosting** | **Vercel** (Nitro TanStack Start preset) or any Node.js host |
-| **Router Client** | POSIX `ash` shell script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
+| **Frontend** | **TanStack Start** (React 19, TanStack Router `defaultSsr: false`, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons) |
+| **Backend API** | Web-standard `/api/*` server routes ([`src/routes/api/$.ts`](src/routes/api/$.ts) → [`src/server/api-handler.ts`](src/server/api-handler.ts)) powered by Nitro |
+| **Caching** | Client in-memory TTL cache + idle warmup ([`client-cache.ts`](src/lib/client-cache.ts), [`prefetch.ts`](src/lib/prefetch.ts)), server `DbClient` micro-cache ([`cache.ts`](src/server/cache.ts)), and strong `ETag` (`304 Not Modified`) |
+| **Database** | PostgreSQL on **Supabase** via `pg.Pool` ([`src/server/db.ts`](src/server/db.ts)) with raw parameterized SQL & RLS in [`supabase/migrations/`](supabase/migrations/) |
+| **Authentication** | **Firebase Auth** (Google Sign-In + server-side RS256 X.509 verification) + HMAC-SHA256 `HttpOnly` cookies + Bearer tokens |
+| **Router Client** | POSIX `ash` script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
 
 ---
 
-## Quick Start (Local Development)
+## Project Structure
+
+```text
+├── docs/
+│   ├── adr/                        # Architecture Decision Records (ADR-0002, ADR-0003)
+│   ├── deployment.md               # Step-by-step production deployment guide
+│   └── design-spec.md              # Product goals, RBAC rules, UI & caching architecture
+├── scripts/
+│   └── sync-config.sh              # OpenWrt router polling, validation & rollback script
+├── src/
+│   ├── components/                 # AppShell, Modals, MacSegmentInput, ToggleSwitch
+│   ├── lib/                        # API client, client cache, prefetch, RBAC, validators, tests
+│   ├── pages/                      # Dashboard, Devices, Config Preview, Router, Logs, Settings, Profile
+│   ├── routes/                     # TanStack Router file routes + /api/$ Nitro catch-all
+│   └── server/                     # api-handler, auth, cache, db, draft-engine, firebase-verify
+├── supabase/migrations/            # 0001 initial schema, 0002 history preservation, 0003 snapshots
+├── GLOSSARY.md                     # Canonical domain terminology
+└── vite.config.ts                  # TanStack Start + Nitro + Tailwind v4 configuration
+```
+
+---
+
+## Quick Start
 
 ### 1. Prerequisites
 
-- **Node.js** 20+ and **npm**
+- **Node.js** 20+ (with `npm` or `bun`)
 - A **Supabase** project (free tier works)
-- A **Firebase** project with Google Sign-In enabled (see [Deployment Guide](docs/deployment.md) for full setup)
+- A **Firebase** project with Google Sign-In enabled (see [Deployment Guide](docs/deployment.md))
 
 ### 2. Install Dependencies
 
 ```bash
 npm install
+# or: bun install
 ```
 
-### 3. Apply the Supabase Database Schema
+### 3. Apply Supabase Migrations
 
-1. Open your Supabase project → **SQL Editor** → **New query**.
-2. Run [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) to create all 10 tables, indexes, Row Level Security (RLS) lockdown policies, the default OpenWrt base firewall template, and initial admin seed records.
-3. Run [`supabase/migrations/0002_account_deletion_preserve_history.sql`](supabase/migrations/0002_account_deletion_preserve_history.sql) to enable history-preserving account deletion (`actor_label` / `published_by_label` snapshots and `ON DELETE SET NULL` foreign keys).
-4. Run [`supabase/migrations/0003_draft_safety_and_config_snapshots.sql`](supabase/migrations/0003_draft_safety_and_config_snapshots.sql) to add draft conflict-guard metadata (`entity_keys`, `target_group_ids`, `undone_by_admin`) and `published_configs` restore snapshots (`snapshot_json`, `restored_from_version`).
+Open your Supabase project → **SQL Editor** → **New query**, and run these idempotent migrations in order:
+
+1. [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables, indexes, RLS lockdown policies, default base firewall template, and bootstrap admin seed rows.
+2. [`supabase/migrations/0002_account_deletion_preserve_history.sql`](supabase/migrations/0002_account_deletion_preserve_history.sql) — Adds `actor_label` / `published_by_label` snapshots and `ON DELETE SET NULL` foreign keys for history-preserving account deletion.
+3. [`supabase/migrations/0003_draft_safety_and_config_snapshots.sql`](supabase/migrations/0003_draft_safety_and_config_snapshots.sql) — Adds draft conflict-guard metadata (`entity_keys`, `target_group_ids`, `undone_by_admin`) and `published_configs` restore snapshots (`snapshot_json`, `restored_from_version`).
 
 ### 4. Configure Environment Variables
-
-Copy the template and fill in your values:
 
 ```bash
 cp .env.example .env
 ```
 
-See [Environment Variables](#environment-variables) below or the step-by-step instructions in [`docs/deployment.md`](docs/deployment.md).
+Fill in `DATABASE_URL`, `SESSION_SECRET`, `ROUTER_SECRET`, `ADMIN_EMAIL`, and your Firebase keys (see [Environment Variables](#environment-variables) below).
 
-### 5. Run Locally
+### 5. Start Local Development
 
 ```bash
 npm run dev
 ```
 
-The TanStack Start + Vite dev server starts on **http://localhost:3000**.
+The TanStack Start + Vite dev server starts at **http://localhost:3000**.
 
-### Useful Scripts
+### Available Scripts
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Start TanStack Start development server (`vite dev --port 3000 --host 0.0.0.0`) |
-| `npm run build` | Build production TanStack Start + Nitro bundle into `.output/` (`vite build`) |
-| `npm start` | Start production Nitro Node server (`node .output/server/index.mjs`) |
+| `npm run dev` | Start TanStack Start + Vite dev server (`http://localhost:3000`) |
+| `npm run build` | Build production client and Nitro server bundle into `.output/` |
+| `npm start` | Run production Nitro Node server (`node .output/server/index.mjs`) |
 | `npm run lint` | Run TypeScript type check (`tsc --noEmit`) |
 | `npm test` | Run unit & API test suite (`tsx --test src/lib/__tests__/*.test.ts`) |
 
@@ -83,43 +143,47 @@ The TanStack Start + Vite dev server starts on **http://localhost:3000**.
 
 ## Environment Variables
 
-All environment variables are declared in [`.env.example`](.env.example).
+All variables are declared in [`.env.example`](.env.example).
 
-| Variable | Scope | Required | Description & Where to Find |
+| Variable | Scope | Required | Description |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | Server | **Yes** | Supabase PostgreSQL URI. Use **Transaction Pooler (port `6543`)** on Vercel Serverless or **Session Pooler (port `5432`)** on persistent Node servers. Found in **Supabase → Connect**. |
-| `DIRECT_URL` | Server / CLI | Recommended | Supabase Direct or Session Pooler URI (port `5432`) for manual `psql`/migration tasks. Found in **Supabase → Connect**. |
-| `SESSION_SECRET` | Server | **Yes (Prod)** | Secret string (min 16 chars) used to sign HMAC-SHA256 `owrt_session` cookies. Generate with `openssl rand -hex 32`. Required on Vercel so sessions persist across serverless instances. |
-| `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints. Must match `ROUTER_SECRET` on your OpenWrt router. Generate with `openssl rand -hex 32`. |
-| `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot (alongside the pre-seeded bootstrap admins in `0001_initial_schema.sql` and `ensureBootstrapAdmin`). |
-| `FIREBASE_PROJECT_ID` | Server | **Yes** | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Found in **Firebase Console → Project Settings → General**. |
-| `ENABLE_DEV_AUTH` | Server | Optional | Local dev only (`NODE_ENV=development` + `ENABLE_DEV_AUTH=true`) to allow the `"Sign in as Admin (Dev)"` shortcut. |
-| `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes*** | Firebase Web App `apiKey` (**Firebase Console → Project Settings → General → Your apps**). |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes*** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
-| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes*** | Firebase Web App `projectId`. |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | **Yes*** | Firebase Web App `storageBucket`. |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | **Yes*** | Firebase Web App `messagingSenderId`. |
-| `VITE_FIREBASE_APP_ID` | Client (Build) | **Yes*** | Firebase Web App `appId`. |
+| `DATABASE_URL` | Server | **Yes** | Supabase PostgreSQL URI. Use **Transaction Pooler (`6543`)** on Vercel Serverless or **Session Pooler (`5432`)** on persistent Node servers. |
+| `DIRECT_URL` | Server / CLI | Recommended | Supabase Direct or Session Pooler URI (`5432`) for manual `psql` / migration tasks. |
+| `SESSION_SECRET` | Server | **Yes (Prod)** | Secret (min 16 chars) signing HMAC-SHA256 `owrt_session` cookies (`openssl rand -hex 32`). Required when `NODE_ENV=production` or `VERCEL=1`. |
+| `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints (`openssl rand -hex 32`). |
+| `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot. |
+| `FIREBASE_PROJECT_ID` | Server | **Yes** | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. |
+| `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes\*** | Firebase Web App `apiKey`. |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes\*** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
+| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes\*** | Firebase Web App `projectId`. |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | **Yes\*** | Firebase Web App `storageBucket`. |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | **Yes\*** | Firebase Web App `messagingSenderId`. |
+| `VITE_FIREBASE_APP_ID` | Client (Build) | **Yes\*** | Firebase Web App `appId`. |
+| `ENABLE_DEV_AUTH` | Server | Optional | Local dev only: set to `true` alongside `NODE_ENV=development` to allow `"Sign in as Admin (Dev)"`. |
 
-> \* `src/lib/firebase.ts` includes fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). For your own deployment, override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` with your own Firebase project values.
+> \* [`src/lib/firebase.ts`](src/lib/firebase.ts) includes fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). Override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` for your own deployment.
 
 ---
 
 ## Router Sync API Contract
 
-All router endpoints require `Authorization: Bearer <ROUTER_SECRET>`:
+All router endpoints require `Authorization: Bearer <ROUTER_SECRET>` and bypass server metadata caching so newly published configs are visible immediately across all serverless instances:
 
-- `GET /api/config/version` — Returns `{ "version": <number>, "hash": "<sha256>" }`.
-- `GET /api/config/firewall?download=true` — Returns generated `/etc/config/firewall` as `text/plain`.
-- `GET /api/config/ethers?download=true` — Returns generated `/etc/ethers` as `text/plain`.
-- `POST /api/config/status` — Records apply/failure/rollback status (`applied`, `failed`, `rolled_back`).
-- `POST /api/config/heartbeat` — Records router telemetry (`uptime`, `openwrt_version`, `config_version`, `cpu_usage`, `memory_usage`, `disk_free`, `wan_status`, `client_count`, `last_error`).
+| Method & Path | Description |
+| --- | --- |
+| `GET /api/config/version` | Returns `{ "version": <number>, "hash": "<sha256>" }` with strong `ETag` |
+| `GET /api/config/firewall?download=true` | Returns generated `/etc/config/firewall` (`text/plain`) |
+| `GET /api/config/ethers?download=true` | Returns generated `/etc/ethers` (`text/plain`) |
+| `POST /api/config/status` | Records **Router Sync Log** status (`applied`, `failed`, or `rolled_back`) |
+| `POST /api/config/heartbeat` | Records **Router Heartbeat** telemetry (`uptime`, `openwrt_version`, `config_version`, `cpu_usage`, `memory_usage`, `disk_free`, `wan_status`, `client_count`, `last_error`) |
+
+> **Testing without a router**: `ADMIN` accounts can trigger `POST /api/admin/router/simulate-sync` from the **Router** page (`Test Sync`) to verify sync logs and heartbeats.
 
 ---
 
 ## Documentation
 
-- **[Detailed Deployment Guide](docs/deployment.md)** — Complete step-by-step instructions for hosting on Vercel, setting up Supabase PostgreSQL, configuring Firebase Google Auth & Supabase Google Auth, finding every `.env` key/secret, and connecting an OpenWrt router.
-- **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety rules, and UI flows.
-- **[Domain Glossary](GLOSSARY.md)** — Canonical project terminology.
-- **[Architecture Decision Records](docs/adr/)** — Key architectural decisions (including the decided migration target to **TanStack Start** in [`0003-tanstack-start-pg-and-cert-auth.md`](docs/adr/0003-tanstack-start-pg-and-cert-auth.md)).
+- **[Deployment Guide](docs/deployment.md)** — Production setup for Supabase PostgreSQL, Firebase Auth, Vercel (TanStack Start + Nitro), and OpenWrt `sync-config.sh`.
+- **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety invariants, UI flows, and caching architecture.
+- **[Domain Glossary](GLOSSARY.md)** — Canonical project vocabulary.
+- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md) and [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md).

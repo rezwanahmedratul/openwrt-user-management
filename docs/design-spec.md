@@ -12,7 +12,7 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 - **Router Auth**: Static `Authorization: Bearer <ROUTER_SECRET>` for `/api/config/*` router sync endpoints.
 
 ## 3. Accounts, RBAC & Account Deletion
-- **Invite-only & Bootstrap Admins**: Unknown Google emails not pre-added by an `ADMIN` are rejected on login (`403`). On startup and in `0001_initial_schema.sql`, `ensureBootstrapAdmin` ensures `ADMIN_EMAIL` (if configured) plus the pre-seeded bootstrap addresses (`internetopenwrt@gmail.com` and `rezwanahmedratul007@gmail.com`) exist as active `ADMIN` accounts.
+- **Invite-only & Bootstrap Admins**: Unknown Google emails not pre-added by an `ADMIN` are rejected on login (`403`). On startup, `ensureBootstrapAdmin` ensures any email configured in `ADMIN_EMAIL` (supports comma-separated addresses) exists as an active `ADMIN` account.
 - **`ADMIN`**:
   - Full access to all `Group`s and `Ungrouped` `DEVICE`s.
   - Manage `Account` invites, roles, status (`ACTIVE`/`DISABLED`), and per-`Group` `Group Permission`s (`VIEW` / `MANAGE`).
