@@ -249,9 +249,51 @@ test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate pri
   assert.equal(canViewGroup(memberManager, null), false);
   assert.equal(canPublish(memberManager), true);
 
-  assert.equal(canUndoRedoAction(admin, { actorId: 'acc-member' }), true);
-  assert.equal(canUndoRedoAction(memberManager, { actorId: 'acc-member' }), true);
-  assert.equal(canUndoRedoAction(memberManager, { actorId: 'acc-admin' }), false);
+  assert.equal(
+    canUndoRedoAction(admin, {
+      actorId: 'acc-member',
+      undone: false,
+      undoneByAdmin: false,
+      targetGroupIds: ['g-family'],
+    }),
+    true
+  );
+  assert.equal(
+    canUndoRedoAction(memberManager, {
+      actorId: 'acc-member',
+      undone: false,
+      undoneByAdmin: false,
+      targetGroupIds: ['g-family'],
+    }),
+    true
+  );
+  assert.equal(
+    canUndoRedoAction(memberManager, {
+      actorId: 'acc-admin',
+      undone: false,
+      undoneByAdmin: false,
+      targetGroupIds: ['g-family'],
+    }),
+    false
+  );
+  assert.equal(
+    canUndoRedoAction(memberManager, {
+      actorId: 'acc-member',
+      undone: true,
+      undoneByAdmin: true,
+      targetGroupIds: ['g-family'],
+    }),
+    false
+  );
+  assert.equal(
+    canUndoRedoAction(memberManager, {
+      actorId: 'acc-member',
+      undone: false,
+      undoneByAdmin: false,
+      targetGroupIds: ['g-kids'],
+    }),
+    false
+  );
 
   // Duplicate check privacy: MEMBER checking a device in an unassigned group
   const secretMatch = { id: 'd9', name: 'Prod_Server', groupId: 'g-homelab', groupName: 'Home Lab' };

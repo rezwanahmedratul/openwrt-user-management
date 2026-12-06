@@ -62,18 +62,22 @@ http_get() {
     _attempt=1
     while [ "$_attempt" -le "$MAX_RETRIES" ]; do
         rm -f "$_output" 2>/dev/null
+        _rc=1
         if command -v curl >/dev/null 2>&1; then
             curl -s -f -k -m "$TRANSFER_TIMEOUT" \
                 -H "Authorization: Bearer $AUTH_TOKEN" \
                 -o "$_output" "$_url" 2>/dev/null
+            _rc=$?
         else
             wget -q -T "$TRANSFER_TIMEOUT" --no-check-certificate \
                 --header="Authorization: Bearer $AUTH_TOKEN" \
                 -O "$_output" "$_url" 2>/dev/null
+            _rc=$?
         fi
-        if [ -f "$_output" ] && [ -s "$_output" ]; then
+        if [ "$_rc" -eq 0 ] && [ -f "$_output" ]; then
             return 0
         fi
+        rm -f "$_output" 2>/dev/null
         _attempt=$(( _attempt + 1 ))
         [ "$_attempt" -le "$MAX_RETRIES" ] && sleep "$RETRY_DELAY"
     done
@@ -207,13 +211,18 @@ main() {
     _local_hash=$(cat "$HASH_FILE" 2>/dev/null || echo "")
 
     _version_file="$TMP_DIR/version.json"
-    if ! http_get "$SERVER_URL/api/config/version" "$_version_file"; then
+    if ! http_get "$SERVER_URL/api/config/version" "$_version_file" || [ ! -s "$_version_file" ]; then
         send_heartbeat "$_local_version" "Cannot reach server version endpoint"
         exit 1
     fi
 
     _remote_hash=$(sed 's/.*"hash"[[:space:]]*:[[:space:]]*"//;s/".*//' "$_version_file")
     _remote_version=$(sed 's/.*"version"[[:space:]]*:[[:space:]]*//;s/[,}].*//' "$_version_file" | tr -d ' "')
+
+    if [ -z "$_remote_hash" ] || [ -z "$_remote_version" ]; then
+        send_heartbeat "$_local_version" "Invalid server version response"
+        exit 1
+    fi
 
     if [ "$_remote_hash" = "$_local_hash" ]; then
         rm -f "$LAST_ERROR_FILE" 2>/dev/null

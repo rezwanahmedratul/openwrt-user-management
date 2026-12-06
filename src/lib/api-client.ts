@@ -4,6 +4,7 @@ import type {
   BulkImportParsedLine,
   ConfigPreviewResponse,
   Device,
+  DraftActionListItem,
   DraftStateSummary,
   DuplicateCheckResponse,
   Group,
@@ -235,6 +236,27 @@ export const api = {
 
   getConfigPreview: () =>
     apiFetch<ConfigPreviewResponse & { draftState: DraftStateSummary }>('/api/config/preview'),
+
+  getDraftActions: () =>
+    apiFetch<{ actions: DraftActionListItem[]; draftState: DraftStateSummary }>(
+      '/api/config/draft-actions'
+    ),
+
+  getConfigVersions: () =>
+    apiFetch<{ versions: PublishedConfigMeta[] }>('/api/config/versions'),
+
+  getConfigVersion: (version: number) =>
+    apiFetch<{ version: PublishedConfig }>(`/api/config/versions/${version}`),
+
+  applyConfigVersion: (version: number) =>
+    apiFetch<{
+      published: PublishedConfig;
+      restoredFromVersion: number;
+      discardedActionCount: number;
+      draftState: DraftStateSummary;
+    }>(`/api/config/versions/${version}/apply`, {
+      method: 'POST',
+    }),
 
   undoDraft: () =>
     apiFetch<{ action: { summary: string }; draftState: DraftStateSummary }>('/api/config/undo', {

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { handleApiRequest } from '../../server/api-handler';
 import { signSessionToken } from '../../server/auth';
 import { clearPublishedConfigCache } from '../../server/db';
+import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
+import { computeConfigHash } from '../config-generator';
 import { createInMemoryTestDb } from './_memory-db';
 
 function makeAuthReq(
@@ -301,3 +303,249 @@ test('Section 3 account deletion enforces guards, preserves history labels, and 
     await db.close();
   }
 });
+
+test('POST /api/config/undo returns 409 on conflict and GET /api/config/draft-actions scopes MEMBER visibility', async () => {
+  const db = createInMemoryTestDb();
+  try {
+    // 1. MEMBER creates a device in grp_family
+    const createRes = await handleApiRequest(
+      makeAuthReq('/api/devices', 'acc_member_manager', {
+        method: 'POST',
+        body: { mac: 'AA:BB:CC:DD:EE:61', name: 'Kid_Switch', enabled: true, groupId: 'grp_family' },
+      }),
+      db
+    );
+    assert.equal(createRes.status, 201);
+    const { device } = (await createRes.json()) as { device: { id: string } };
+
+    // 2. ADMIN adds a device in grp_homelab (which MEMBER cannot view) and toggles Kid_Switch
+    const labRes = await handleApiRequest(
+      makeAuthReq('/api/devices', 'acc_admin_primary', {
+        method: 'POST',
+        body: { mac: 'AA:BB:CC:DD:EE:62', name: 'Homelab_NAS', enabled: true, groupId: 'grp_homelab' },
+      }),
+      db
+    );
+    assert.equal(labRes.status, 201);
+
+    const toggleRes = await handleApiRequest(
+      makeAuthReq(`/api/devices/${device.id}`, 'acc_admin_primary', {
+        method: 'PATCH',
+        body: { enabled: false },
+      }),
+      db
+    );
+    assert.equal(toggleRes.status, 200);
+
+    // 3. MEMBER fetches /api/config/draft-actions — only sees actions in grp_family (not Homelab_NAS)
+    const memberActionsRes = await handleApiRequest(
+      makeAuthReq('/api/config/draft-actions', 'acc_member_manager'),
+      db
+    );
+    assert.equal(memberActionsRes.status, 200);
+    const memberActionsBody = (await memberActionsRes.json()) as {
+      actions: Array<{ summary: string; blockedReason: string | null }>;
+    };
+    assert.equal(
+      memberActionsBody.actions.some((a) => a.summary.includes('Homelab_NAS')),
+      false
+    );
+    const ownAction = memberActionsBody.actions.find((a) => a.summary.includes('Kid_Switch'));
+    assert.ok(ownAction);
+    assert.ok(ownAction.blockedReason?.includes('Blocked Kid_Switch'));
+
+    // 4. MEMBER attempting out-of-order undo gets 409 Conflict
+    const conflictUndo = await handleApiRequest(
+      makeAuthReq('/api/config/undo', 'acc_member_manager', { method: 'POST' }),
+      db
+    );
+    assert.equal(conflictUndo.status, 409);
+
+    // 5. ADMIN sees all 3 actions and can undo in order
+    const adminActionsRes = await handleApiRequest(
+      makeAuthReq('/api/config/draft-actions', 'acc_admin_primary'),
+      db
+    );
+    assert.equal(adminActionsRes.status, 200);
+    const adminActionsBody = (await adminActionsRes.json()) as {
+      actions: Array<{ summary: string }>;
+    };
+    assert.equal(adminActionsBody.actions.length, 3);
+  } finally {
+    await db.close();
+  }
+});
+
+test('config versions list, inspect, and ADMIN-only apply previous version flow', async () => {
+  const db = createInMemoryTestDb();
+  try {
+    // 1. Add device A and publish v2
+    const addA = await handleApiRequest(
+      makeAuthReq('/api/devices', 'acc_admin_primary', {
+        method: 'POST',
+        body: { mac: 'AA:BB:CC:DD:EE:71', name: 'Router_V2_Dev', enabled: true, groupId: 'grp_family' },
+      }),
+      db
+    );
+    assert.equal(addA.status, 201);
+    const pub2 = await handleApiRequest(
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', { method: 'POST' }),
+      db
+    );
+    assert.equal(pub2.status, 200);
+
+    // 2. Add device B and publish v3
+    const addB = await handleApiRequest(
+      makeAuthReq('/api/devices', 'acc_admin_primary', {
+        method: 'POST',
+        body: { mac: 'AA:BB:CC:DD:EE:72', name: 'Router_V3_Dev', enabled: true, groupId: 'grp_homelab' },
+      }),
+      db
+    );
+    assert.equal(addB.status, 201);
+    const pub3 = await handleApiRequest(
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', { method: 'POST' }),
+      db
+    );
+    assert.equal(pub3.status, 200);
+
+    // 3. Make an unpublished draft change (Allow All Mode = true)
+    const draftSetting = await handleApiRequest(
+      makeAuthReq('/api/admin/settings', 'acc_admin_primary', {
+        method: 'PATCH',
+        body: { allowAllMode: true },
+      }),
+      db
+    );
+    assert.equal(draftSetting.status, 200);
+
+    // 4. List & inspect versions
+    const listRes = await handleApiRequest(
+      makeAuthReq('/api/config/versions', 'acc_member_manager'),
+      db
+    );
+    assert.equal(listRes.status, 200);
+    const { versions } = (await listRes.json()) as {
+      versions: Array<{ version: number; restorable: boolean }>;
+    };
+    assert.deepEqual(
+      versions.map((v) => ({ version: v.version, restorable: v.restorable })),
+      [
+        { version: 3, restorable: true },
+        { version: 2, restorable: true },
+        { version: 1, restorable: false },
+      ]
+    );
+
+    const inspectV2 = await handleApiRequest(
+      makeAuthReq('/api/config/versions/2', 'acc_member_manager'),
+      db
+    );
+    assert.equal(inspectV2.status, 200);
+    const v2Body = (await inspectV2.json()) as {
+      version: { version: number; ethersText: string; restorable: boolean };
+    };
+    assert.equal(v2Body.version.version, 2);
+    assert.match(v2Body.version.ethersText, /Router_V2_Dev/);
+    assert.equal(v2Body.version.restorable, true);
+
+    // 5. MEMBER cannot apply a version (403)
+    const memberApply = await handleApiRequest(
+      makeAuthReq('/api/config/versions/2/apply', 'acc_member_manager', { method: 'POST' }),
+      db
+    );
+    assert.equal(memberApply.status, 403);
+
+    // 6. Legacy v1 without snapshot returns 400
+    const legacyApply = await handleApiRequest(
+      makeAuthReq('/api/config/versions/1/apply', 'acc_admin_primary', { method: 'POST' }),
+      db
+    );
+    assert.equal(legacyApply.status, 400);
+
+    // 7. ADMIN applies v2 -> publishes v4, discards pending draft action, restores v2 devices
+    const applyV2 = await handleApiRequest(
+      makeAuthReq('/api/config/versions/2/apply', 'acc_admin_primary', { method: 'POST' }),
+      db
+    );
+    assert.equal(applyV2.status, 200);
+    const applyBody = (await applyV2.json()) as {
+      published: { version: number; restoredFromVersion: number | null; ethersText: string };
+      discardedActionCount: number;
+      draftState: { canUndo: boolean; canRedo: boolean; hasUnpublishedChanges: boolean };
+    };
+    assert.equal(applyBody.published.version, 4);
+    assert.equal(applyBody.published.restoredFromVersion, 2);
+    assert.equal(applyBody.discardedActionCount, 1);
+    assert.equal(applyBody.draftState.canUndo, false);
+    assert.equal(applyBody.draftState.canRedo, false);
+    assert.equal(applyBody.draftState.hasUnpublishedChanges, false);
+    assert.match(applyBody.published.ethersText, /Router_V2_Dev/);
+    assert.doesNotMatch(applyBody.published.ethersText, /Router_V3_Dev/);
+  } finally {
+    await db.close();
+  }
+});
+
+test('router config endpoints normalize baseline firewall newline to match published hash even with empty ethers', async () => {
+  const prevSecret = process.env.ROUTER_SECRET;
+  process.env.ROUTER_SECRET = 'test-router-secret-123456';
+  clearPublishedConfigCache();
+  const db = createInMemoryTestDb();
+
+  try {
+    const expectedHash = computeConfigHash(`${DEFAULT_BASE_FIREWALL_TEMPLATE}\n`, '');
+    // Simulate a legacy pub_initial row missing trailing newline
+    await db.execute(
+      `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, snapshot_json, restored_from_version, published_by_id, published_by_label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'pub_no_nl',
+        expectedHash,
+        DEFAULT_BASE_FIREWALL_TEMPLATE,
+        '',
+        null,
+        null,
+        'acc_admin_primary',
+        'OpenWrt Admin',
+        new Date().toISOString(),
+      ]
+    );
+
+    const routerHeaders = { Authorization: 'Bearer test-router-secret-123456' };
+    const [verRes, fwRes, ethRes] = await Promise.all([
+      handleApiRequest(
+        new Request('http://localhost:3000/api/config/version', { headers: routerHeaders }),
+        db
+      ),
+      handleApiRequest(
+        new Request('http://localhost:3000/api/config/firewall?download=true', {
+          headers: routerHeaders,
+        }),
+        db
+      ),
+      handleApiRequest(
+        new Request('http://localhost:3000/api/config/ethers?download=true', {
+          headers: routerHeaders,
+        }),
+        db
+      ),
+    ]);
+
+    assert.equal(verRes.status, 200);
+    assert.equal(fwRes.status, 200);
+    assert.equal(ethRes.status, 200);
+
+    const verJson = (await verRes.json()) as { version: number; hash: string };
+    const fwText = await fwRes.text();
+    const ethText = await ethRes.text();
+
+    assert.equal(ethText, '');
+    assert.equal(computeConfigHash(fwText, ethText), verJson.hash);
+  } finally {
+    process.env.ROUTER_SECRET = prevSecret;
+    await db.close();
+  }
+});
+
+

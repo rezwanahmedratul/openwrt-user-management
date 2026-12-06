@@ -114,4 +114,5 @@ test('Supabase SQL migration enables RLS on all tables and seeds matching baseli
   const et = generateEthers([]);
   const expectedHash = computeConfigHash(fw, et);
   assert.ok(sql.includes(expectedHash), 'Initial published_configs hash must match generator');
+  assert.match(sql, /base_firewall_template \|\| E'\\n'/);
 });

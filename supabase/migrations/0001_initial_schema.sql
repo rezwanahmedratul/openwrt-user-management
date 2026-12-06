@@ -406,7 +406,7 @@ SELECT
   1,
   'pub_initial',
   '446c3b18d1f6f0b555c6fe99a27edeea2ef79a4138ec7015526fcec37075d60d',
-  base_firewall_template,
+  base_firewall_template || E'\n',
   '',
   'acc_admin_primary',
   NOW()

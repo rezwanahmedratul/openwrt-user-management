@@ -42,11 +42,33 @@ export function canPublish(account: Pick<Account, 'role' | 'groupPermissions'>):
 }
 
 export function canUndoRedoAction(
-  account: Pick<Account, 'id' | 'role'>,
-  action: Pick<DraftAction, 'actorId'>
+  account: Pick<Account, 'id' | 'role' | 'groupPermissions'>,
+  action: Pick<DraftAction, 'actorId' | 'undone' | 'undoneByAdmin' | 'targetGroupIds'>,
+  direction: 'undo' | 'redo' = action.undone ? 'redo' : 'undo'
 ): boolean {
   if (account.role === 'ADMIN') return true;
-  return action.actorId !== null && action.actorId === account.id;
+  if (action.actorId === null || action.actorId !== account.id) return false;
+  if (direction === 'redo' && action.undoneByAdmin) return false;
+  const groups = action.targetGroupIds ?? [];
+  for (const groupId of groups) {
+    if (groupId === 'UNGROUPED') return false;
+    if (!canManageGroup(account, groupId)) return false;
+  }
+  return true;
+}
+
+export function canViewDraftAction(
+  account: Pick<Account, 'id' | 'role' | 'groupPermissions'>,
+  action: Pick<DraftAction, 'actorId' | 'targetGroupIds'>
+): boolean {
+  if (account.role === 'ADMIN') return true;
+  if (action.actorId !== account.id) return false;
+  const groups = action.targetGroupIds ?? [];
+  for (const groupId of groups) {
+    if (groupId === 'UNGROUPED') return false;
+    if (!canViewGroup(account, groupId)) return false;
+  }
+  return true;
 }
 
 export interface DuplicateMatchInput {

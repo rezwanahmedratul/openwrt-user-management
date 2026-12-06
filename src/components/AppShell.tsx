@@ -3,6 +3,7 @@ import { Link, useRouterState } from '@tanstack/react-router';
 import {
   ChevronRight,
   FileDiff,
+  History,
   LayoutGrid,
   MoreHorizontal,
   Moon,
@@ -18,8 +19,10 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { api, ApiError } from '../lib/api-client';
+import { formatRelativeTime } from '../lib/format';
 import { canPublish, isAdmin } from '../lib/rbac';
-import type { Account, DraftStateSummary } from '../lib/types';
+import type { Account, DraftActionListItem, DraftStateSummary } from '../lib/types';
 
 export type RoutePath =
   | '/'
@@ -56,7 +59,7 @@ interface AppShellProps {
   onUndo: () => Promise<void>;
   onRedo: () => Promise<void>;
   onPublish: () => Promise<void>;
-  busyAction: 'undo' | 'redo' | 'publish' | null;
+  busyAction: 'undo' | 'redo' | 'publish' | 'apply' | null;
   toast: { kind: 'info' | 'error'; message: string } | null;
   onDismissToast: () => void;
   children: React.ReactNode;
@@ -93,7 +96,41 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [draftDrawerOpen, setDraftDrawerOpen] = useState(false);
+  const [draftActions, setDraftActions] = useState<DraftActionListItem[]>([]);
+  const [loadingDraftActions, setLoadingDraftActions] = useState(false);
+  const [draftDrawerError, setDraftDrawerError] = useState<string | null>(null);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  const loadDraftActions = async () => {
+    setLoadingDraftActions(true);
+    setDraftDrawerError(null);
+    try {
+      const res = await api.getDraftActions();
+      setDraftActions(res.actions);
+    } catch (err) {
+      setDraftDrawerError(
+        err instanceof ApiError ? err.message : 'Unable to load draft history'
+      );
+    } finally {
+      setLoadingDraftActions(false);
+    }
+  };
+
+  const openDraftDrawer = () => {
+    setDraftDrawerOpen(true);
+    void loadDraftActions();
+  };
+
+  const handleDrawerUndo = async () => {
+    await onUndo();
+    await loadDraftActions();
+  };
+
+  const handleDrawerRedo = async () => {
+    await onRedo();
+    await loadDraftActions();
+  };
 
   const admin = isAdmin(account);
   const publishAllowed = canPublish(account);
@@ -123,7 +160,22 @@ export const AppShell: React.FC<AppShellProps> = ({
     draftState.routerAppliedVersion === draftState.latestPublishedVersion;
 
   const hasDraftActions =
-    draftState.canUndo || draftState.canRedo || draftState.hasUnpublishedChanges;
+    draftState.canUndo ||
+    draftState.canRedo ||
+    draftState.pendingActionCount > 0 ||
+    draftState.hasUnpublishedChanges;
+
+  const undoTitle = draftState.undoBlockedReason
+    ? draftState.undoBlockedReason
+    : draftState.undoSummary
+      ? `Undo: ${draftState.undoSummary} (Ctrl/Cmd+Z)`
+      : 'Nothing to undo';
+
+  const redoTitle = draftState.redoBlockedReason
+    ? draftState.redoBlockedReason
+    : draftState.redoSummary
+      ? `Redo: ${draftState.redoSummary} (Ctrl/Cmd+Shift+Z)`
+      : 'Nothing to redo';
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
@@ -344,46 +396,59 @@ export const AppShell: React.FC<AppShellProps> = ({
               </span>
             </span>
 
-            {draftState.hasUnpublishedChanges && (
+            {(draftState.hasUnpublishedChanges || draftState.pendingActionCount > 0) && (
               <span
                 data-testid="unpublished-indicator"
                 className="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold text-ink whitespace-nowrap"
               >
                 <span aria-hidden="true">·</span>
-                <span>{draftState.pendingActionCount} unpublished</span>
+                <span>
+                  {draftState.hasUnpublishedChanges
+                    ? `${draftState.pendingActionCount} unpublished`
+                    : `${draftState.pendingActionCount} draft`}
+                </span>
               </span>
             )}
           </div>
 
           {/* Desktop Controls */}
           <div className="hidden lg:flex items-center gap-2 shrink-0">
-            {draftState.canUndo && (
+            {hasDraftActions && (
               <button
                 type="button"
-                disabled={busyAction !== null}
-                onClick={() => void onUndo()}
-                title={draftState.undoSummary ? `Undo: ${draftState.undoSummary}` : 'Undo'}
-                aria-label="Undo draft change"
-                className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                onClick={openDraftDrawer}
+                title="View draft history"
+                aria-label="View draft action history"
+                className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0 tabular-nums"
               >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Undo</span>
+                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Draft ({draftState.pendingActionCount})</span>
               </button>
             )}
 
-            {draftState.canRedo && (
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void onRedo()}
-                title={draftState.redoSummary ? `Redo: ${draftState.redoSummary}` : 'Redo'}
-                aria-label="Redo draft change"
-                className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-              >
-                <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Redo</span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={!draftState.canUndo || busyAction !== null}
+              onClick={() => void onUndo()}
+              title={undoTitle}
+              aria-label="Undo draft change"
+              className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!draftState.canRedo || busyAction !== null}
+              onClick={() => void onRedo()}
+              title={redoTitle}
+              aria-label="Redo draft change"
+              className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+            >
+              <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Redo</span>
+            </button>
 
             {publishAllowed && (
               <button
@@ -400,31 +465,39 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           {/* Mobile/Tablet Top Right Controls */}
           <div className="flex lg:hidden items-center gap-1.5 shrink-0">
-            {draftState.canUndo && (
+            {hasDraftActions && (
               <button
                 type="button"
-                disabled={busyAction !== null}
-                onClick={() => void onUndo()}
-                title={draftState.undoSummary ? `Undo: ${draftState.undoSummary}` : 'Undo'}
-                aria-label="Undo draft change"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+                onClick={openDraftDrawer}
+                title="View draft history"
+                aria-label="View draft action history"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
               >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <History className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             )}
 
-            {draftState.canRedo && (
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void onRedo()}
-                title={draftState.redoSummary ? `Redo: ${draftState.redoSummary}` : 'Redo'}
-                aria-label="Redo draft change"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
-              >
-                <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={!draftState.canUndo || busyAction !== null}
+              onClick={() => void onUndo()}
+              title={undoTitle}
+              aria-label="Undo draft change"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={!draftState.canRedo || busyAction !== null}
+              onClick={() => void onRedo()}
+              title={redoTitle}
+              aria-label="Redo draft change"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+            >
+              <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
 
             {publishAllowed && draftState.hasUnpublishedChanges && (
               <button
@@ -453,14 +526,124 @@ export const AppShell: React.FC<AppShellProps> = ({
                 )}
               </button>
             )}
-
-            {!hasDraftActions && (
-              <span className="sm:hidden text-xs font-mono text-ink-subtle tabular-nums px-1">
-                v{draftState.latestPublishedVersion}
-              </span>
-            )}
           </div>
         </header>
+
+        {/* Draft Actions Drawer / Modal */}
+        {draftDrawerOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+              onClick={() => setDraftDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Draft action history"
+              className="relative z-10 w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-surface border border-hairline-strong shadow-xl overflow-hidden flex flex-col max-h-[82vh]"
+            >
+              <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">Draft History</h2>
+                  <p className="text-xs text-ink-subtle tabular-nums mt-0.5">
+                    {draftState.pendingActionCount} pending · Cleared on Publish
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDraftDrawerOpen(false)}
+                  aria-label="Close draft history"
+                  className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-hairline">
+                {loadingDraftActions ? (
+                  <div className="p-6 text-xs text-ink-muted">Loading draft history…</div>
+                ) : draftDrawerError ? (
+                  <div className="p-6 text-xs text-status-err">{draftDrawerError}</div>
+                ) : draftActions.length === 0 ? (
+                  <div className="p-6 text-xs text-ink-muted">
+                    No visible unpublished draft actions.
+                  </div>
+                ) : (
+                  draftActions.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`px-5 py-3.5 space-y-1 ${
+                        item.undone ? 'opacity-60 bg-surface-2/40' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span
+                          className={`text-xs font-medium text-ink truncate ${
+                            item.undone ? 'line-through' : ''
+                          }`}
+                        >
+                          {item.summary}
+                        </span>
+                        <span className="text-[11px] font-medium text-ink-subtle shrink-0">
+                          {item.undone ? 'Undone' : 'Pending'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-ink-subtle flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                        <span>{item.actorName ?? item.actorLabel ?? 'Deleted account'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatRelativeTime(item.createdAt)}</span>
+                      </div>
+                      {item.blockedReason && (
+                        <div className="text-[11px] text-status-warn pt-0.5">
+                          {item.blockedReason}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-hairline bg-surface-2/40 flex items-center justify-between gap-2 pb-safe-sheet sm:pb-3.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!draftState.canUndo || busyAction !== null}
+                    onClick={() => void handleDrawerUndo()}
+                    className="h-10 sm:h-9 px-3.5 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Undo</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!draftState.canRedo || busyAction !== null}
+                    onClick={() => void handleDrawerRedo()}
+                    className="h-10 sm:h-9 px-3.5 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Redo</span>
+                  </button>
+                </div>
+
+                {publishAllowed && (
+                  <button
+                    type="button"
+                    disabled={!draftState.hasUnpublishedChanges || busyAction !== null}
+                    onClick={() => {
+                      setDraftDrawerOpen(false);
+                      void onPublish();
+                    }}
+                    className="h-10 sm:h-9 px-4 inline-flex items-center gap-1.5 rounded-xl bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover disabled:bg-surface-2 disabled:text-ink-subtle disabled:border disabled:border-hairline disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Publish</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Allow All Mode Notice */}
         {draftState.allowAllMode && (

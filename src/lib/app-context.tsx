@@ -169,13 +169,14 @@ export interface AppContextValue {
   toast: { kind: 'info' | 'error'; message: string } | null;
   notify: (message: string, kind?: 'info' | 'error') => void;
   dismissToast: () => void;
-  busyAction: 'undo' | 'redo' | 'publish' | null;
+  busyAction: 'undo' | 'redo' | 'publish' | 'apply' | null;
   setDraftState: (next: DraftStateSummary) => void;
   onAuthenticated: (account: Account, draftState: DraftStateSummary) => Promise<void>;
   onSignOut: () => Promise<void>;
   onUndo: () => Promise<void>;
   onRedo: () => Promise<void>;
   onPublish: () => Promise<void>;
+  onApplyConfigVersion: (version: number) => Promise<void>;
   invalidateRoutes: () => Promise<void>;
 }
 
@@ -191,7 +192,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme);
   const [toast, setToast] = useState<{ kind: 'info' | 'error'; message: string } | null>(null);
-  const [busyAction, setBusyAction] = useState<'undo' | 'redo' | 'publish' | null>(null);
+  const [busyAction, setBusyAction] = useState<'undo' | 'redo' | 'publish' | 'apply' | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastFocusRevalidateRef = useRef<number>(0);
 
@@ -325,6 +326,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [notify, router]);
 
+  const onApplyConfigVersion = useCallback(
+    async (version: number) => {
+      setBusyAction('apply');
+      try {
+        const res = await api.applyConfigVersion(version);
+        updateDraftStateSnapshot(res.draftState);
+        notify(`Applied v${res.restoredFromVersion} as v${res.published.version}`);
+        await router.invalidate();
+      } catch (err) {
+        notify(
+          err instanceof ApiError ? err.message : `Unable to apply v${version}`,
+          'error'
+        );
+        throw err;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [notify, router]
+  );
+
+  // Global keyboard shortcuts for Undo (Ctrl/Cmd+Z) and Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (!session.account) return;
+      if (busyAction !== null) return;
+
+      const isMod = event.metaKey || event.ctrlKey;
+      if (!isMod || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      const draft = session.draftState ?? DEFAULT_DRAFT_STATE;
+
+      if (key === 'z' && !event.shiftKey) {
+        if (!draft.canUndo) return;
+        event.preventDefault();
+        void onUndo();
+      } else if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey && !event.metaKey)) {
+        if (!draft.canRedo) return;
+        event.preventDefault();
+        void onRedo();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [busyAction, onRedo, onUndo, session.account, session.draftState]);
+
   const value: AppContextValue = {
     account: session.account,
     draftState: session.draftState ?? DEFAULT_DRAFT_STATE,
@@ -343,6 +408,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     onUndo,
     onRedo,
     onPublish,
+    onApplyConfigVersion,
     invalidateRoutes,
   };
 

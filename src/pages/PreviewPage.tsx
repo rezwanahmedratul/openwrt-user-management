@@ -1,14 +1,34 @@
 import React, { useMemo, useState } from 'react';
 import { diffLines } from 'diff';
-import { Check, Copy, Download, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  Eye,
+  RotateCcw,
+  Upload,
+  X,
+} from 'lucide-react';
+import { api, ApiError } from '../lib/api-client';
 import { downloadTextFile, formatRelativeTime } from '../lib/format';
-import { canPublish } from '../lib/rbac';
-import type { Account, ConfigPreviewResponse } from '../lib/types';
+import { canPublish, isAdmin } from '../lib/rbac';
+import type {
+  Account,
+  ConfigPreviewResponse,
+  DraftStateSummary,
+  PublishedConfig,
+  PublishedConfigMeta,
+} from '../lib/types';
 
 interface PreviewPageProps {
   account: Account;
   data: ConfigPreviewResponse;
+  versions: PublishedConfigMeta[];
+  draftState: DraftStateSummary;
+  busyAction: 'undo' | 'redo' | 'publish' | 'apply' | null;
   onPublish: () => Promise<void>;
+  onApplyVersion: (version: number) => Promise<void>;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
 
@@ -96,7 +116,11 @@ function foldUnchangedRows(rows: UnifiedDiffRow[], contextLines = 3): UnifiedDif
 export const PreviewPage: React.FC<PreviewPageProps> = ({
   account,
   data,
+  versions,
+  draftState,
+  busyAction,
   onPublish,
+  onApplyVersion,
   onNotify,
 }) => {
   const [fileTab, setFileTab] = useState<FileTab>('firewall');
@@ -104,21 +128,36 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   const [changesOnly, setChangesOnly] = useState(true);
   const [copied, setCopied] = useState(false);
 
+  const [inspectedVersion, setInspectedVersion] = useState<PublishedConfig | null>(null);
+  const [loadingVersionNum, setLoadingVersionNum] = useState<number | null>(null);
+  const [confirmApplyMeta, setConfirmApplyMeta] = useState<PublishedConfigMeta | null>(null);
+
+  const admin = isAdmin(account);
   const publishAllowed = canPublish(account);
+  const liveVersionNumber = data.published?.version ?? 0;
+
+  const baselineVersionNumber = inspectedVersion?.version ?? data.published?.version ?? 0;
+  const isComparingHistorical =
+    inspectedVersion !== null && inspectedVersion.version !== liveVersionNumber;
 
   const draftText = useMemo(
     () => (fileTab === 'firewall' ? data.draft.firewallText : data.draft.ethersText),
     [data, fileTab]
   );
 
-  const publishedText = useMemo(() => {
+  const baselineText = useMemo(() => {
+    if (inspectedVersion) {
+      return fileTab === 'firewall'
+        ? inspectedVersion.firewallText
+        : inspectedVersion.ethersText;
+    }
     if (!data.published) return '';
     return fileTab === 'firewall' ? data.published.firewallText : data.published.ethersText;
-  }, [data, fileTab]);
+  }, [data, fileTab, inspectedVersion]);
 
   const diffRows = useMemo(
-    () => buildUnifiedRows(publishedText, draftText),
-    [publishedText, draftText]
+    () => buildUnifiedRows(baselineText, draftText),
+    [baselineText, draftText]
   );
 
   const stats = useMemo(() => {
@@ -139,7 +178,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   }, [diffRows, changesOnly, stats.added, stats.removed]);
 
   const handleCopy = async () => {
-    const content = viewMode === 'published' ? publishedText : draftText;
+    const content = viewMode === 'published' ? baselineText : draftText;
     try {
       await navigator.clipboard.writeText(content);
       setCopied(true);
@@ -150,9 +189,49 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   };
 
   const handleDownload = () => {
-    const content = viewMode === 'published' ? publishedText : draftText;
+    const content = viewMode === 'published' ? baselineText : draftText;
     downloadTextFile(fileTab === 'firewall' ? 'firewall' : 'ethers', content);
   };
+
+  const handleInspectVersion = async (version: number) => {
+    if (version === liveVersionNumber) {
+      setInspectedVersion(null);
+      return;
+    }
+    setLoadingVersionNum(version);
+    try {
+      const res = await api.getConfigVersion(version);
+      setInspectedVersion(res.version);
+      if (viewMode === 'draft') {
+        setViewMode('unified');
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof ApiError ? err.message : `Unable to load v${version}`,
+        'error'
+      );
+    } finally {
+      setLoadingVersionNum(null);
+    }
+  };
+
+  const handleConfirmApply = async () => {
+    if (!confirmApplyMeta) return;
+    const targetVersion = confirmApplyMeta.version;
+    try {
+      await onApplyVersion(targetVersion);
+      setInspectedVersion(null);
+      setConfirmApplyMeta(null);
+    } catch {
+      // Notification handled by AppContext
+    }
+  };
+
+  const hasPendingDraft =
+    draftState.hasUnpublishedChanges ||
+    draftState.pendingActionCount > 0 ||
+    draftState.canUndo ||
+    draftState.canRedo;
 
   return (
     <div className="space-y-5 lg:space-y-6">
@@ -169,14 +248,24 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                 } · ${formatRelativeTime(data.published.createdAt)}`
               : 'Not published yet'}
           </span>
+          {isComparingHistorical && (
+            <button
+              type="button"
+              onClick={() => setInspectedVersion(null)}
+              className="text-xs font-medium text-ink underline underline-offset-4 hover:text-ink-muted whitespace-nowrap"
+            >
+              Comparing v{baselineVersionNumber} vs Draft · Reset to Live
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
           {publishAllowed && data.hasChanges && (
             <button
               type="button"
+              disabled={busyAction !== null}
               onClick={() => void onPublish()}
-              className="col-span-2 sm:col-span-1 sm:order-3 h-12 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-sm sm:text-xs font-semibold hover:bg-accent-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="col-span-2 sm:col-span-1 sm:order-3 h-12 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-sm sm:text-xs font-semibold hover:bg-accent-hover disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Upload className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
               <span>Publish v{(data.published?.version ?? 0) + 1}</span>
@@ -250,7 +339,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                 ['unified', 'Diff'],
                 ['split', 'Split'],
                 ['draft', 'Draft'],
-                ['published', 'Live'],
+                ['published', isComparingHistorical ? `v${baselineVersionNumber}` : 'Live'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -274,7 +363,13 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
       <section className="rounded-2xl card-surface overflow-hidden">
         <div className="px-4 py-2.5 border-b border-hairline bg-surface-2/50 flex items-center justify-between text-xs font-mono text-ink-muted">
           <span>{fileTab === 'firewall' ? '/etc/config/firewall' : '/etc/ethers'}</span>
-          <span>{data.hasChanges ? 'Modified' : 'Synced'}</span>
+          <span>
+            {isComparingHistorical
+              ? `v${baselineVersionNumber} → Draft`
+              : data.hasChanges
+                ? 'Modified'
+                : 'Synced'}
+          </span>
         </div>
 
         {viewMode === 'unified' && (
@@ -336,10 +431,10 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
             <div className="overflow-x-auto">
               <div className="px-4 py-2 border-b border-hairline bg-surface-2/50 text-xs font-medium text-ink-muted">
-                Live (v{data.published?.version ?? 0})
+                {isComparingHistorical ? `Version v${baselineVersionNumber}` : `Live (v${liveVersionNumber})`}
               </div>
               <pre className="p-4 font-mono text-xs leading-6 text-ink-muted whitespace-pre">
-                {publishedText || '(empty)'}
+                {baselineText || '(empty)'}
               </pre>
             </div>
             <div className="overflow-x-auto">
@@ -357,7 +452,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
           <div className="overflow-x-auto font-mono text-xs leading-6">
             <table className="w-full border-collapse">
               <tbody>
-                {(viewMode === 'draft' ? draftText : publishedText)
+                {(viewMode === 'draft' ? draftText : baselineText)
                   .split('\n')
                   .map((line, i) => (
                     <tr key={i} className="hover:bg-surface-2/40">
@@ -372,6 +467,201 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
           </div>
         )}
       </section>
+
+      {/* Published Config Version History */}
+      <section className="rounded-2xl card-surface overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Published Versions</h2>
+            <p className="text-xs text-ink-subtle mt-0.5">
+              Inspect past configurations or restore a previous version as a new release.
+            </p>
+          </div>
+          <span className="text-xs text-ink-subtle tabular-nums whitespace-nowrap">
+            {versions.length} version{versions.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {versions.length === 0 ? (
+          <div className="p-6 text-xs text-ink-muted">No published versions yet.</div>
+        ) : (
+          <div className="divide-y divide-hairline">
+            {versions.map((v) => {
+              const isLive = v.version === liveVersionNumber;
+              const isInspected = baselineVersionNumber === v.version;
+              const canApplyThisVersion =
+                admin &&
+                Boolean(v.restorable) &&
+                (!isLive || hasPendingDraft);
+
+              return (
+                <div
+                  key={v.id}
+                  className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-surface-2/40 transition-colors"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      <span className="font-mono font-semibold text-ink tabular-nums">
+                        v{v.version}
+                      </span>
+                      {isLive && (
+                        <span className="font-medium text-status-ok">Live</span>
+                      )}
+                      {v.restoredFromVersion && (
+                        <>
+                          <span aria-hidden="true" className="text-ink-subtle">
+                            ·
+                          </span>
+                          <span className="text-ink-muted tabular-nums">
+                            Restored from v{v.restoredFromVersion}
+                          </span>
+                        </>
+                      )}
+                      {!v.restorable && (
+                        <>
+                          <span aria-hidden="true" className="text-ink-subtle">
+                            ·
+                          </span>
+                          <span className="text-ink-subtle">View only (pre-snapshot)</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-xs text-ink-subtle flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                      <span className="font-mono" title={v.hash}>
+                        {v.hash.slice(0, 10)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{v.publishedByName ?? v.publishedByLabel ?? 'Deleted account'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span title={v.createdAt}>{formatRelativeTime(v.createdAt)}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={loadingVersionNum === v.version}
+                      onClick={() => void handleInspectVersion(v.version)}
+                      className={`h-10 sm:h-8 px-3 rounded-xl border text-xs inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                        isInspected
+                          ? 'border-accent bg-accent text-on-accent font-semibold hover:bg-accent-hover'
+                          : 'border-hairline-strong bg-surface text-ink font-medium hover:bg-surface-hover'
+                      }`}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {loadingVersionNum === v.version
+                          ? 'Loading…'
+                          : isInspected
+                            ? 'Comparing'
+                            : 'Inspect'}
+                      </span>
+                    </button>
+
+                    {admin && (
+                      <button
+                        type="button"
+                        disabled={!canApplyThisVersion || busyAction !== null}
+                        title={
+                          !v.restorable
+                            ? 'This legacy version has no restorable state snapshot'
+                            : isLive && !hasPendingDraft
+                              ? 'Already the active live configuration'
+                              : `Restore v${v.version} as v${liveVersionNumber + 1}`
+                        }
+                        onClick={() => setConfirmApplyMeta(v)}
+                        className="h-10 sm:h-8 px-3 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Apply</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Confirm Apply Previous Version Modal */}
+      {confirmApplyMeta && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            onClick={() => busyAction !== 'apply' && setConfirmApplyMeta(null)}
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Apply config v${confirmApplyMeta.version}`}
+            className="relative z-10 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border border-hairline-strong shadow-xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-ink tabular-nums">
+                Apply Config v{confirmApplyMeta.version}?
+              </h2>
+              <button
+                type="button"
+                disabled={busyAction === 'apply'}
+                onClick={() => setConfirmApplyMeta(null)}
+                aria-label="Close confirmation"
+                className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover disabled:opacity-40"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-ink-muted leading-relaxed">
+              <p>
+                This will restore all <strong className="text-ink">DEVICE</strong>s,{' '}
+                <strong className="text-ink">Group</strong>s, schedules,{' '}
+                <strong className="text-ink">Base Firewall Template</strong>, and{' '}
+                <strong className="text-ink">Allow All Mode</strong> to the exact state of{' '}
+                <span className="font-mono text-ink">v{confirmApplyMeta.version}</span>, and
+                immediately publish <span className="font-mono text-ink">v{liveVersionNumber + 1}</span>{' '}
+                for your OpenWrt router to apply.
+              </p>
+
+              {hasPendingDraft && (
+                <div className="p-3 rounded-xl border border-hairline-strong bg-surface-2 flex items-start gap-2.5 text-status-warn">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    You have {draftState.pendingActionCount} pending unpublished draft change
+                    {draftState.pendingActionCount === 1 ? '' : 's'} (and undo/redo history).
+                    Applying v{confirmApplyMeta.version} will discard them.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-hairline bg-surface-2/40 flex items-center justify-end gap-2 pb-safe-sheet sm:pb-3.5">
+              <button
+                type="button"
+                disabled={busyAction === 'apply'}
+                onClick={() => setConfirmApplyMeta(null)}
+                className="h-10 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-40 whitespace-nowrap"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === 'apply'}
+                onClick={() => void handleConfirmApply()}
+                className="h-10 sm:h-9 px-4 rounded-xl bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {busyAction === 'apply'
+                    ? 'Applying…'
+                    : `Apply as v${liveVersionNumber + 1}`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

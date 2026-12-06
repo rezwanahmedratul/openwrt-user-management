@@ -41,11 +41,11 @@ A global switch that appends `config forwarding` (`lan` to `wan`) to the generat
 _Avoid_: Bypass mode, open mode
 
 **Draft Action**:
-A reversible, unpublished mutation recorded in the draft history stack so **ADMIN** and **MEMBER** (`MANAGE`) operators can undo or redo edits before publishing.
+A reversible, unpublished field-level or entity mutation recorded in the draft history stack during an active draft session, cleared when a **Published Config** is published or applied.
 _Avoid_: Pending commit, change log, staged edit
 
 **Published Config**:
-An immutable, versioned snapshot of the generated `firewall` and `ethers` files exposed to the OpenWrt router for polling and download.
+An immutable, versioned snapshot of the generated `firewall` and `ethers` files—and the underlying **DEVICE**, **Group**, **Base Firewall Template**, and **Allow All Mode** state—exposed to the OpenWrt router for polling and available for **ADMIN** rollback by publishing a restored version.
 _Avoid_: Live state, active draft
 
 **Router Sync Log**:

@@ -11,9 +11,15 @@ export const Route = createFileRoute('/_authed/preview')({
   staleTime: 15_000,
   loader: async () => {
     try {
-      const res = await api.getConfigPreview();
-      updateDraftStateSnapshot(res.draftState);
-      return res;
+      const [preview, versionsRes] = await Promise.all([
+        api.getConfigPreview(),
+        api.getConfigVersions(),
+      ]);
+      updateDraftStateSnapshot(preview.draftState);
+      return {
+        preview,
+        versions: versionsRes.versions,
+      };
     } catch (err) {
       handleLoaderError(err);
     }
@@ -23,16 +29,21 @@ export const Route = createFileRoute('/_authed/preview')({
 });
 
 function PreviewRouteComponent() {
-  const data = Route.useLoaderData();
-  const { account, onPublish, notify } = useAppContext();
+  const { preview, versions } = Route.useLoaderData();
+  const { account, draftState, busyAction, onPublish, onApplyConfigVersion, notify } =
+    useAppContext();
 
   if (!account) return null;
 
   return (
     <PreviewPage
       account={account}
-      data={data}
+      data={preview}
+      versions={versions}
+      draftState={draftState}
+      busyAction={busyAction}
       onPublish={onPublish}
+      onApplyVersion={onApplyConfigVersion}
       onNotify={notify}
     />
   );

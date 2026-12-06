@@ -71,8 +71,34 @@ export interface DraftAction {
   summary: string;
   inversePayload: Record<string, unknown>;
   forwardPayload: Record<string, unknown>;
+  entityKeys: string[];
+  targetGroupIds: string[];
   undone: boolean;
+  undoneByAdmin: boolean;
   createdAt: string;
+}
+
+export interface DraftActionListItem {
+  id: string;
+  seq: number;
+  actorId: string | null;
+  actorName?: string;
+  actorLabel?: string | null;
+  actionType: string;
+  summary: string;
+  undone: boolean;
+  undoneByAdmin: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  blockedReason: string | null;
+  createdAt: string;
+}
+
+export interface PublishedConfigSnapshot {
+  groups: Group[];
+  devices: Device[];
+  baseFirewallTemplate: string;
+  allowAllMode: boolean;
 }
 
 export interface PublishedConfigMeta {
@@ -82,12 +108,15 @@ export interface PublishedConfigMeta {
   publishedById: string | null;
   publishedByName?: string;
   publishedByLabel?: string | null;
+  restorable?: boolean;
+  restoredFromVersion?: number | null;
   createdAt: string;
 }
 
 export interface PublishedConfig extends PublishedConfigMeta {
   firewallText: string;
   ethersText: string;
+  snapshot?: PublishedConfigSnapshot | null;
 }
 
 export interface RouterSyncLog {
@@ -131,6 +160,8 @@ export interface DraftStateSummary {
   canRedo: boolean;
   undoSummary: string | null;
   redoSummary: string | null;
+  undoBlockedReason?: string | null;
+  redoBlockedReason?: string | null;
   pendingActionCount: number;
   latestPublishedVersion: number;
   latestPublishedHash: string | null;
@@ -175,6 +206,8 @@ export interface ConfigPreviewResponse {
     ethersText: string;
     createdAt: string;
     publishedByName?: string;
+    restorable?: boolean;
+    restoredFromVersion?: number | null;
   } | null;
   hasChanges: boolean;
   allowAllMode: boolean;

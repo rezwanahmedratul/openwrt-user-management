@@ -13,12 +13,14 @@ import type {
   PermissionLevel,
   PublishedConfig,
   PublishedConfigMeta,
+  PublishedConfigSnapshot,
   RouterHeartbeat,
   RouterSettings,
   RouterSyncLog,
   SyncStatus,
   Weekday,
 } from '../lib/types.js';
+import { computeConfigHash } from '../lib/config-generator.js';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template.js';
 
 export function formatActorLabel(actor: { name?: string | null; email?: string | null }): string {
@@ -91,6 +93,45 @@ export function parseJsonRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
   }
   return JSON.parse(String(value || '{}')) as Record<string, unknown>;
+}
+
+export function parseJsonStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item));
+  }
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(String(value));
+    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseSnapshotJson(value: unknown): PublishedConfigSnapshot | null {
+  if (!value) return null;
+  try {
+    const parsed =
+      typeof value === 'object' && !Array.isArray(value)
+        ? (value as PublishedConfigSnapshot)
+        : (JSON.parse(String(value)) as PublishedConfigSnapshot);
+    if (
+      !parsed ||
+      !Array.isArray(parsed.groups) ||
+      !Array.isArray(parsed.devices) ||
+      typeof parsed.baseFirewallTemplate !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      groups: parsed.groups,
+      devices: parsed.devices,
+      baseFirewallTemplate: parsed.baseFirewallTemplate,
+      allowAllMode: Boolean(parsed.allowAllMode),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -266,8 +307,10 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
     }
 
     await ensureHistoryPreserveSchema(client);
+    await ensureDraftAndSnapshotSchema(client);
     await ensureBootstrapAdmin(client);
     await ensureRouterSettingsRow(client);
+    await ensureBaselineConfigIntegrity(client);
     console.log('Connected to PostgreSQL database');
     return client;
   } catch (err) {
@@ -355,6 +398,40 @@ async function ensureHistoryPreserveSchema(db: DbQueryClient): Promise<void> {
   }
 }
 
+async function ensureDraftAndSnapshotSchema(db: DbQueryClient): Promise<void> {
+  try {
+    const col = await db.queryOne<{ exists: string | null }>(
+      `SELECT column_name AS exists
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'published_configs'
+         AND column_name = 'snapshot_json'`
+    );
+    if (col?.exists) return;
+
+    await db.execute(
+      "ALTER TABLE public.draft_actions ADD COLUMN IF NOT EXISTS entity_keys JSONB NOT NULL DEFAULT '[]'::jsonb"
+    );
+    await db.execute(
+      "ALTER TABLE public.draft_actions ADD COLUMN IF NOT EXISTS target_group_ids JSONB NOT NULL DEFAULT '[]'::jsonb"
+    );
+    await db.execute(
+      'ALTER TABLE public.draft_actions ADD COLUMN IF NOT EXISTS undone_by_admin BOOLEAN NOT NULL DEFAULT FALSE'
+    );
+    await db.execute(
+      'ALTER TABLE public.published_configs ADD COLUMN IF NOT EXISTS snapshot_json JSONB NULL'
+    );
+    await db.execute(
+      'ALTER TABLE public.published_configs ADD COLUMN IF NOT EXISTS restored_from_version INTEGER NULL'
+    );
+  } catch (err) {
+    console.warn(
+      'Schema migration 0003 notice (run supabase/migrations/0003_draft_safety_and_config_snapshots.sql in Supabase SQL Editor):',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
+
 async function ensureRouterSettingsRow(db: DbQueryClient): Promise<void> {
   const existing = await db.queryOne<{ id: number }>('SELECT id FROM router_settings WHERE id = 1');
   if (!existing) {
@@ -362,6 +439,52 @@ async function ensureRouterSettingsRow(db: DbQueryClient): Promise<void> {
       `INSERT INTO router_settings (id, base_firewall_template, allow_all_mode, has_unpublished_changes, updated_at)
        VALUES (1, ?, ?, ?, ?)`,
       [DEFAULT_BASE_FIREWALL_TEMPLATE, false, false, new Date().toISOString()]
+    );
+  }
+}
+
+function normalizeFirewallForHash(
+  firewallText: string,
+  ethersText: string,
+  expectedHash: string
+): string {
+  if (
+    !firewallText.endsWith('\n') &&
+    computeConfigHash(firewallText, ethersText) !== expectedHash &&
+    computeConfigHash(`${firewallText}\n`, ethersText) === expectedHash
+  ) {
+    return `${firewallText}\n`;
+  }
+  return firewallText;
+}
+
+async function ensureBaselineConfigIntegrity(db: DbQueryClient): Promise<void> {
+  try {
+    const baseline = await db.queryOne<{
+      id: string;
+      hash: string;
+      firewall_text: string;
+      ethers_text: string;
+    }>(
+      "SELECT id, hash, firewall_text, ethers_text FROM published_configs WHERE id = 'pub_initial'"
+    );
+    if (!baseline) return;
+
+    const fw = String(baseline.firewall_text);
+    const eth = String(baseline.ethers_text);
+    const expectedHash = String(baseline.hash);
+    const normalizedFw = normalizeFirewallForHash(fw, eth, expectedHash);
+    if (normalizedFw !== fw) {
+      await db.execute('UPDATE published_configs SET firewall_text = ? WHERE id = ?', [
+        normalizedFw,
+        baseline.id,
+      ]);
+      clearPublishedConfigCache();
+    }
+  } catch (err) {
+    console.warn(
+      'Baseline config integrity notice:',
+      err instanceof Error ? err.message : String(err)
     );
   }
 }
@@ -561,19 +684,7 @@ export async function getRouterSettings(db: DbQueryClient): Promise<RouterSettin
   };
 }
 
-export async function getLatestPublishedMeta(
-  db: DbQueryClient
-): Promise<PublishedConfigMeta | null> {
-  const row = await db.queryOne<Record<string, unknown>>(`
-    SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label, p.created_at,
-           a.name as published_by_name
-    FROM published_configs p
-    LEFT JOIN accounts a ON a.id = p.published_by_id
-    ORDER BY p.version DESC
-    LIMIT 1
-  `);
-
-  if (!row) return null;
+function mapPublishedMetaRow(row: Record<string, unknown>): PublishedConfigMeta {
   const label = row.published_by_label ? String(row.published_by_label) : null;
   return {
     id: String(row.id),
@@ -584,7 +695,73 @@ export async function getLatestPublishedMeta(
       ? String(row.published_by_name)
       : label ?? undefined,
     publishedByLabel: label,
+    restorable: Boolean(row.restorable),
+    restoredFromVersion:
+      row.restored_from_version !== undefined && row.restored_from_version !== null
+        ? Number(row.restored_from_version)
+        : null,
     createdAt: toIsoString(row.created_at),
+  };
+}
+
+export async function getLatestPublishedMeta(
+  db: DbQueryClient
+): Promise<PublishedConfigMeta | null> {
+  const row = await db.queryOne<Record<string, unknown>>(`
+    SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+           p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+           p.created_at, a.name as published_by_name
+    FROM published_configs p
+    LEFT JOIN accounts a ON a.id = p.published_by_id
+    ORDER BY p.version DESC
+    LIMIT 1
+  `);
+
+  return row ? mapPublishedMetaRow(row) : null;
+}
+
+export async function listPublishedConfigVersions(
+  db: DbQueryClient
+): Promise<PublishedConfigMeta[]> {
+  const rows = await db.queryAll<Record<string, unknown>>(`
+    SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+           p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+           p.created_at, a.name as published_by_name
+    FROM published_configs p
+    LEFT JOIN accounts a ON a.id = p.published_by_id
+    ORDER BY p.version DESC
+  `);
+  return rows.map(mapPublishedMetaRow);
+}
+
+export async function getPublishedConfigByVersion(
+  db: DbQueryClient,
+  version: number
+): Promise<PublishedConfig | null> {
+  const row = await db.queryOne<Record<string, unknown>>(
+    `SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+            p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+            p.firewall_text, p.ethers_text, p.snapshot_json, p.created_at,
+            a.name as published_by_name
+     FROM published_configs p
+     LEFT JOIN accounts a ON a.id = p.published_by_id
+     WHERE p.version = ?`,
+    [version]
+  );
+  if (!row) return null;
+  const meta = mapPublishedMetaRow(row);
+  const ethersText = String(row.ethers_text);
+  const firewallText = normalizeFirewallForHash(
+    String(row.firewall_text),
+    ethersText,
+    meta.hash
+  );
+  setPublishedBodyCache(meta.version, meta.hash, firewallText, ethersText);
+  return {
+    ...meta,
+    firewallText,
+    ethersText,
+    snapshot: parseSnapshotJson(row.snapshot_json),
   };
 }
 
@@ -611,8 +788,12 @@ export async function getLatestPublishedConfig(
   );
 
   if (!bodyRow) return null;
-  const firewallText = String(bodyRow.firewall_text);
   const ethersText = String(bodyRow.ethers_text);
+  const firewallText = normalizeFirewallForHash(
+    String(bodyRow.firewall_text),
+    ethersText,
+    meta.hash
+  );
   setPublishedBodyCache(meta.version, meta.hash, firewallText, ethersText);
 
   return {
@@ -642,7 +823,10 @@ export async function listDraftActions(db: DbQueryClient): Promise<DraftAction[]
       summary: String(r.summary),
       inversePayload: parseJsonRecord(r.inverse_payload),
       forwardPayload: parseJsonRecord(r.forward_payload),
+      entityKeys: parseJsonStringArray(r.entity_keys),
+      targetGroupIds: parseJsonStringArray(r.target_group_ids),
       undone: Boolean(r.undone),
+      undoneByAdmin: Boolean(r.undone_by_admin),
       createdAt: toIsoString(r.created_at),
     };
   });

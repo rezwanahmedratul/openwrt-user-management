@@ -119,6 +119,8 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         hash: computeConfigHash(initialFirewall, ''),
         firewall_text: initialFirewall,
         ethers_text: '',
+        snapshot_json: null,
+        restored_from_version: null,
         published_by_id: 'acc_admin_primary',
         published_by_label: 'OpenWrt Admin (internetopenwrt@gmail.com)',
         created_at: now,
@@ -149,7 +151,7 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         const cnt = s.accounts.filter((a) => a.role === 'ADMIN' && a.status === 'ACTIVE').length;
         return [{ cnt }] as T[];
       }
-      if (norm === 'SELECT * FROM accounts WHERE id = ?') {
+      if (norm === 'SELECT * FROM accounts WHERE id = ?' || norm === 'SELECT id FROM accounts WHERE id = ?') {
         return s.accounts.filter((a) => a.id === params[0]) as T[];
       }
       if (norm.includes('FROM accounts WHERE LOWER(email) = ?')) {
@@ -163,6 +165,9 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           if (rA !== rB) return rA - rB;
           return String(a.created_at).localeCompare(String(b.created_at));
         }) as T[];
+      }
+      if (norm === 'SELECT id, account_id, permission FROM group_permissions WHERE group_id = ?') {
+        return s.group_permissions.filter((gp) => gp.group_id === params[0]) as T[];
       }
       if (norm.includes('FROM group_permissions gp') && norm.includes('WHERE gp.account_id = ?')) {
         const accountId = String(params[0] ?? '');
@@ -204,6 +209,10 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           };
         }) as T[];
       }
+      if (norm === 'SELECT id FROM devices WHERE group_id = ?' || norm === 'SELECT id FROM devices WHERE group_id = ? LIMIT 1') {
+        const matched = s.devices.filter((d) => d.group_id === params[0]).map((d) => ({ id: d.id }));
+        return (norm.includes('LIMIT 1') ? matched.slice(0, 1) : matched) as T[];
+      }
       if (norm.includes('FROM devices d') && norm.includes('WHERE d.id = ?')) {
         return s.devices
           .filter((d) => d.id === params[0])
@@ -235,6 +244,31 @@ export function createInMemoryTestDb(): InMemoryTestDb {
             group_name: s.groups.find((g) => g.id === d.group_id)?.name ?? null,
           })) as T[];
       }
+      if (norm === 'SELECT id FROM groups WHERE LOWER(name) = ?') {
+        const name = String(params[0] ?? '').toLowerCase();
+        return s.groups.filter((g) => String(g.name).toLowerCase() === name).map((g) => ({ id: g.id })) as T[];
+      }
+      if (norm === 'SELECT id FROM groups WHERE LOWER(name) = ? AND id != ?') {
+        const name = String(params[0] ?? '').toLowerCase();
+        const excludeId = String(params[1] ?? '');
+        return s.groups
+          .filter((g) => String(g.name).toLowerCase() === name && g.id !== excludeId)
+          .map((g) => ({ id: g.id })) as T[];
+      }
+      if (norm === 'SELECT id FROM devices WHERE mac = ? AND id != ?') {
+        const mac = String(params[0] ?? '');
+        const excludeId = String(params[1] ?? '');
+        return s.devices
+          .filter((d) => d.mac === mac && d.id !== excludeId)
+          .map((d) => ({ id: d.id })) as T[];
+      }
+      if (norm === 'SELECT id FROM devices WHERE LOWER(name) = LOWER(?) AND id != ?') {
+        const name = String(params[0] ?? '').toLowerCase();
+        const excludeId = String(params[1] ?? '');
+        return s.devices
+          .filter((d) => String(d.name).toLowerCase() === name && d.id !== excludeId)
+          .map((d) => ({ id: d.id })) as T[];
+      }
       if (norm.includes('FROM devices d')) {
         return s.devices.map((d) => ({
           ...d,
@@ -247,24 +281,39 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           ? [{ firewall_text: found.firewall_text, ethers_text: found.ethers_text } as T]
           : [];
       }
+      if (norm.includes('FROM published_configs p') && norm.includes('WHERE p.version = ?')) {
+        const ver = Number(params[0]);
+        const found = s.published_configs.find((p) => Number(p.version) === ver);
+        if (!found) return [];
+        const pubBy = s.accounts.find((a) => a.id === found.published_by_id);
+        return [
+          {
+            ...found,
+            restorable: found.snapshot_json !== null && found.snapshot_json !== undefined,
+            restored_from_version: found.restored_from_version ?? null,
+            published_by_name: pubBy?.name ?? null,
+          },
+        ] as T[];
+      }
       if (norm.includes('FROM published_configs p')) {
         const sorted = [...s.published_configs].sort(
           (a, b) => Number(b.version) - Number(a.version)
         );
-        const top = sorted[0];
-        if (!top) return [];
-        const pubBy = s.accounts.find((a) => a.id === top.published_by_id);
-        return [
-          {
-            id: top.id,
-            version: top.version,
-            hash: top.hash,
-            published_by_id: top.published_by_id,
-            published_by_label: top.published_by_label ?? null,
-            created_at: top.created_at,
+        const rows = norm.includes('LIMIT 1') ? sorted.slice(0, 1) : sorted;
+        return rows.map((item) => {
+          const pubBy = s.accounts.find((a) => a.id === item.published_by_id);
+          return {
+            id: item.id,
+            version: item.version,
+            hash: item.hash,
+            published_by_id: item.published_by_id,
+            published_by_label: item.published_by_label ?? null,
+            restorable: item.snapshot_json !== null && item.snapshot_json !== undefined,
+            restored_from_version: item.restored_from_version ?? null,
+            created_at: item.created_at,
             published_by_name: pubBy?.name ?? null,
-          },
-        ] as T[];
+          };
+        }) as T[];
       }
       if (norm.includes('FROM draft_actions da')) {
         return [...s.draft_actions]
@@ -342,12 +391,17 @@ export function createInMemoryTestDb(): InMemoryTestDb {
       }
       if (norm.startsWith('INSERT INTO group_permissions')) {
         const [id, accountId, groupId, permission] = params;
-        s.group_permissions.push({
-          id,
-          account_id: accountId,
-          group_id: groupId,
-          permission,
-        });
+        const exists = s.group_permissions.some(
+          (gp) => gp.account_id === accountId && gp.group_id === groupId
+        );
+        if (!exists) {
+          s.group_permissions.push({
+            id,
+            account_id: accountId,
+            group_id: groupId,
+            permission,
+          });
+        }
         return;
       }
       if (norm === 'DELETE FROM group_permissions WHERE account_id = ?') {
@@ -386,6 +440,28 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         else s.groups.push(row);
         return;
       }
+      if (norm.startsWith('UPDATE groups SET ')) {
+        const whereIdx = norm.indexOf(' WHERE id = ?');
+        const setClause = norm.slice('UPDATE groups SET '.length, whereIdx);
+        const cols = setClause.split(',').map((part) => part.trim().split(' = ')[0]);
+        const id = params[params.length - 1];
+        const grp = s.groups.find((g) => g.id === id);
+        if (grp) {
+          cols.forEach((col, i) => {
+            grp[col] = params[i];
+          });
+        }
+        return;
+      }
+      if (norm === 'DELETE FROM groups WHERE id = ?') {
+        const gid = params[0];
+        s.groups = s.groups.filter((g) => g.id !== gid);
+        s.group_permissions = s.group_permissions.filter((gp) => gp.group_id !== gid);
+        for (const dev of s.devices) {
+          if (dev.group_id === gid) dev.group_id = null;
+        }
+        return;
+      }
       if (norm.startsWith('INSERT INTO devices')) {
         const [id, mac, name, enabled, groupId, createdAt, updatedAt] = params;
         const idx = s.devices.findIndex((d) => d.id === id);
@@ -402,8 +478,38 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         else s.devices.push(row);
         return;
       }
+      if (norm === 'UPDATE devices SET group_id = ?, updated_at = ? WHERE id = ? AND group_id IS NULL') {
+        const [groupId, updatedAt, id] = params;
+        const dev = s.devices.find((d) => d.id === id && (d.group_id === null || d.group_id === undefined));
+        if (dev) {
+          dev.group_id = groupId;
+          dev.updated_at = updatedAt;
+        }
+        return;
+      }
+      if (norm.startsWith('UPDATE devices SET ')) {
+        const whereIdx = norm.indexOf(' WHERE id = ?');
+        const setClause = norm.slice('UPDATE devices SET '.length, whereIdx);
+        const cols = setClause.split(',').map((part) => part.trim().split(' = ')[0]);
+        const id = params[params.length - 1];
+        const dev = s.devices.find((d) => d.id === id);
+        if (dev) {
+          cols.forEach((col, i) => {
+            dev[col] = params[i];
+          });
+        }
+        return;
+      }
+      if (norm === 'DELETE FROM devices') {
+        s.devices = [];
+        return;
+      }
       if (norm.startsWith('DELETE FROM devices WHERE id = ?')) {
         s.devices = s.devices.filter((d) => d.id !== params[0]);
+        return;
+      }
+      if (norm === 'DELETE FROM draft_actions WHERE id = ?') {
+        s.draft_actions = s.draft_actions.filter((d) => d.id !== params[0]);
         return;
       }
       if (norm === 'DELETE FROM draft_actions WHERE undone = TRUE') {
@@ -429,7 +535,10 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           summary,
           inversePayload,
           forwardPayload,
+          entityKeys,
+          targetGroupIds,
           undone,
+          undoneByAdmin,
           createdAt,
         ] = params;
         s.seqCounter += 1;
@@ -442,9 +551,28 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           summary,
           inverse_payload: JSON.parse(String(inversePayload)),
           forward_payload: JSON.parse(String(forwardPayload)),
+          entity_keys: JSON.parse(String(entityKeys ?? '[]')),
+          target_group_ids: JSON.parse(String(targetGroupIds ?? '[]')),
           undone: Boolean(undone),
+          undone_by_admin: Boolean(undoneByAdmin),
           created_at: createdAt,
         });
+        return;
+      }
+      if (norm === 'UPDATE draft_actions SET undone = TRUE, undone_by_admin = ? WHERE id = ?') {
+        const item = s.draft_actions.find((d) => d.id === params[1]);
+        if (item) {
+          item.undone = true;
+          item.undone_by_admin = Boolean(params[0]);
+        }
+        return;
+      }
+      if (norm === 'UPDATE draft_actions SET undone = FALSE, undone_by_admin = FALSE WHERE id = ?') {
+        const item = s.draft_actions.find((d) => d.id === params[0]);
+        if (item) {
+          item.undone = false;
+          item.undone_by_admin = false;
+        }
         return;
       }
       if (norm === 'UPDATE draft_actions SET undone = TRUE WHERE id = ?') {
@@ -501,13 +629,84 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         s.router_settings[0].allow_all_mode = Boolean(params[0]);
         return;
       }
-      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?')) {
+      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?, allow_all_mode = ?, has_unpublished_changes = FALSE')) {
+        s.router_settings[0].base_firewall_template = String(params[0]);
+        s.router_settings[0].allow_all_mode = Boolean(params[1]);
+        s.router_settings[0].has_unpublished_changes = false;
+        s.router_settings[0].updated_at = params[2];
+        return;
+      }
+      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?, allow_all_mode = ?')) {
         s.router_settings[0].base_firewall_template = String(params[0]);
         s.router_settings[0].allow_all_mode = Boolean(params[1]);
         s.router_settings[0].updated_at = params[2];
         return;
       }
+      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?, updated_at = ?')) {
+        s.router_settings[0].base_firewall_template = String(params[0]);
+        s.router_settings[0].updated_at = params[1];
+        return;
+      }
+      if (norm.startsWith('UPDATE router_settings SET allow_all_mode = ?, updated_at = ?')) {
+        s.router_settings[0].allow_all_mode = Boolean(params[0]);
+        s.router_settings[0].updated_at = params[1];
+        return;
+      }
       if (norm.startsWith('INSERT INTO published_configs')) {
+        if (norm.includes('restored_from_version')) {
+          // Distinguishes publishDraftConfig (NULL literal in SQL) vs applyPublishedConfigVersion (? param)
+          if (norm.includes('VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)')) {
+            const [
+              id,
+              hash,
+              firewallText,
+              ethersText,
+              snapshotJson,
+              publishedById,
+              publishedByLabel,
+              createdAt,
+            ] = params;
+            s.versionCounter += 1;
+            s.published_configs.push({
+              version: s.versionCounter,
+              id,
+              hash,
+              firewall_text: firewallText,
+              ethers_text: ethersText,
+              snapshot_json: snapshotJson ? JSON.parse(String(snapshotJson)) : null,
+              restored_from_version: null,
+              published_by_id: publishedById,
+              published_by_label: publishedByLabel,
+              created_at: createdAt,
+            });
+            return;
+          }
+          const [
+            id,
+            hash,
+            firewallText,
+            ethersText,
+            snapshotJson,
+            restoredFromVersion,
+            publishedById,
+            publishedByLabel,
+            createdAt,
+          ] = params;
+          s.versionCounter += 1;
+          s.published_configs.push({
+            version: s.versionCounter,
+            id,
+            hash,
+            firewall_text: firewallText,
+            ethers_text: ethersText,
+            snapshot_json: snapshotJson ? JSON.parse(String(snapshotJson)) : null,
+            restored_from_version: restoredFromVersion,
+            published_by_id: publishedById,
+            published_by_label: publishedByLabel,
+            created_at: createdAt,
+          });
+          return;
+        }
         const [
           id,
           hash,
@@ -524,6 +723,8 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           hash,
           firewall_text: firewallText,
           ethers_text: ethersText,
+          snapshot_json: null,
+          restored_from_version: null,
           published_by_id: publishedById,
           published_by_label: publishedByLabel,
           created_at: createdAt,

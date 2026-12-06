@@ -47,12 +47,12 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 - **Generated `/etc/ethers`**:
   - `<MAC> <Sanitized_Name>` lines sorted deterministically (case-insensitive by name, then MAC).
 
-## 5. Draft, Undo/Redo, Publish & Audit Log
-- All edits mutate the DB draft state and record a reversible `Draft Action` in the DB-backed Undo/Redo stack (`draft_actions`).
-- Clicking **Publish** creates an immutable `Published Config` snapshot, increments the config version, and resets the draft Undo/Redo stack.
-- **Bulk Import**: UI supports dry-run validation and importing multiple `<MAC> <Name>` lines into a `Group` (or `Ungrouped` for `ADMIN`).
-- **Config Preview & Diff**: Compare current draft `firewall` / `ethers` output against the latest `Published Config` (unified, split, raw draft, or published view) + download.
-- **Audit Log**: Records who performed each mutation, undo/redo, account change, simulated sync, and publish.
+## 5. Draft, Undo/Redo, Publish, Version Revert & Audit Log
+- All edits mutate the DB draft state and record a reversible field-level `Draft Action` in the DB-backed Undo/Redo stack (`draft_actions`), tagged with `entity_keys`, `target_group_ids`, and `undone_by_admin`.
+- Out-of-order Undo/Redo is rejected (`409 Conflict`) if a newer active `Draft Action` touches the same entity or if a uniqueness/referential conflict exists; `group.delete` undo restores `Group Permission`s and only re-attaches `Ungrouped` `DEVICE`s.
+- Clicking **Publish** creates an immutable `Published Config` snapshot (including a structured `snapshot_json` of `DEVICE`s, `Group`s, `Base Firewall Template`, and `Allow All Mode`), increments the config version, and resets `draft_actions`.
+- **Config Preview, Diff & Version History**: Compare current draft `firewall` / `ethers` output against the latest (or any historical) `Published Config`, download files, or (for `ADMIN`) **Apply** a previous snapshotted `Published Config` version to restore DB state and immediately publish a new monotonic version.
+- **Audit Log**: Records who performed each mutation, undo/redo, account change, simulated sync, version revert, and publish.
 
 ## 6. Router Sync API (`scripts/sync-config.sh` contract)
 Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-config.sh](../scripts/sync-config.sh) (reference static fixtures remain in `example/`):

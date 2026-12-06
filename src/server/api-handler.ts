@@ -30,23 +30,31 @@ import {
   getLatestHeartbeat,
   getLatestPublishedConfig,
   getLatestPublishedMeta,
+  getPublishedConfigByVersion,
   getRouterSettings,
   getSharedDatabase,
   listAllAccounts,
   listAllDevices,
   listAllGroups,
   listAuditLogs,
+  listPublishedConfigVersions,
   listSyncLogs,
   newId,
   writeAuditLog,
 } from './db.js';
 import {
   applyMutationOp,
+  applyPublishedConfigVersion,
+  DraftConflictError,
+  DraftPermissionError,
+  DraftValidationError,
   getConfigPreview,
   getDraftStateSummary,
+  listVisibleDraftActions,
   publishDraftConfig,
   recordDraftAction,
   redoDraftAction,
+  type RestorableGroupPermission,
   undoDraftAction,
 } from './draft-engine.js';
 import {
@@ -189,6 +197,15 @@ export async function handleApiRequest(
   } catch (err) {
     if (err instanceof PayloadTooLargeError) {
       return jsonResponse({ error: err.message }, { status: 413 });
+    }
+    if (err instanceof DraftConflictError) {
+      return jsonResponse({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof DraftPermissionError) {
+      return jsonResponse({ error: err.message }, { status: 403 });
+    }
+    if (err instanceof DraftValidationError) {
+      return jsonResponse({ error: err.message }, { status: err.status });
     }
     console.error('API route error:', err instanceof Error ? err.message : String(err));
     return jsonResponse({ error: 'Internal server error' }, { status: 500 });
@@ -643,49 +660,71 @@ async function dispatchApiRoute(
       return jsonResponse({ error: scheduleCheck.error }, { status: 400 });
     }
 
-    const nextGroup = {
-      id: existing.id,
-      name: nextName,
-      description:
-        typeof body.description === 'string' ? body.description.trim() : existing.description,
-      enabled: typeof body.enabled === 'boolean' ? body.enabled : existing.enabled,
-      ...scheduleCheck.value,
-      createdAt: existing.createdAt,
-      updatedAt: new Date().toISOString(),
-    };
+    const nextDescription =
+      typeof body.description === 'string' ? body.description.trim() : existing.description;
+    const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : existing.enabled;
 
-    const prevSnapshot = {
-      id: existing.id,
-      name: existing.name,
-      description: existing.description,
-      enabled: existing.enabled,
-      startDate: existing.startDate,
-      stopDate: existing.stopDate,
-      startTime: existing.startTime,
-      stopTime: existing.stopTime,
-      weekdays: existing.weekdays,
-      createdAt: existing.createdAt,
-      updatedAt: existing.updatedAt,
-    };
+    const inversePatch: Record<string, unknown> = {};
+    const forwardPatch: Record<string, unknown> = {};
+
+    if (nextName !== existing.name) {
+      inversePatch.name = existing.name;
+      forwardPatch.name = nextName;
+    }
+    if (nextDescription !== existing.description) {
+      inversePatch.description = existing.description;
+      forwardPatch.description = nextDescription;
+    }
+    if (nextEnabled !== existing.enabled) {
+      inversePatch.enabled = existing.enabled;
+      forwardPatch.enabled = nextEnabled;
+    }
+    if (scheduleCheck.value.startDate !== existing.startDate) {
+      inversePatch.startDate = existing.startDate;
+      forwardPatch.startDate = scheduleCheck.value.startDate;
+    }
+    if (scheduleCheck.value.stopDate !== existing.stopDate) {
+      inversePatch.stopDate = existing.stopDate;
+      forwardPatch.stopDate = scheduleCheck.value.stopDate;
+    }
+    if (scheduleCheck.value.startTime !== existing.startTime) {
+      inversePatch.startTime = existing.startTime;
+      forwardPatch.startTime = scheduleCheck.value.startTime;
+    }
+    if (scheduleCheck.value.stopTime !== existing.stopTime) {
+      inversePatch.stopTime = existing.stopTime;
+      forwardPatch.stopTime = scheduleCheck.value.stopTime;
+    }
+    if (scheduleCheck.value.weekdays.join(',') !== existing.weekdays.join(',')) {
+      inversePatch.weekdays = existing.weekdays;
+      forwardPatch.weekdays = scheduleCheck.value.weekdays;
+    }
+
+    if (Object.keys(forwardPatch).length === 0) {
+      return jsonResponse({
+        group: existing,
+        draftState: await getDraftStateSummary(db, account),
+      });
+    }
 
     const summary =
-      nextGroup.enabled !== existing.enabled
-        ? `${nextGroup.enabled ? 'Enabled' : 'Disabled'} group ${nextGroup.name}`
-        : `Updated group ${nextGroup.name}`;
+      nextEnabled !== existing.enabled && Object.keys(forwardPatch).length === 1
+        ? `${nextEnabled ? 'Enabled' : 'Disabled'} group ${nextName}`
+        : `Updated group ${nextName}`;
 
     await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'group.upsert', group: nextGroup });
+      await applyMutationOp(tx, { kind: 'group.patch', id: existing.id, patch: forwardPatch });
       await recordDraftAction(
         tx,
         account,
         'group.update',
         summary,
-        { kind: 'group.upsert', group: prevSnapshot },
-        { kind: 'group.upsert', group: nextGroup }
+        { kind: 'group.patch', id: existing.id, patch: inversePatch },
+        { kind: 'group.patch', id: existing.id, patch: forwardPatch }
       );
       await writeAuditLog(tx, account, 'group.update', 'Group', existing.id, {
-        name: nextGroup.name,
-        enabled: nextGroup.enabled,
+        name: nextName,
+        enabled: nextEnabled,
       });
     });
 
@@ -703,11 +742,19 @@ async function dispatchApiRoute(
       return jsonResponse({ error: 'Group not found' }, { status: 404 });
     }
 
-    const memberDevices = await db.queryAll<{ id: string }>(
-      'SELECT id FROM devices WHERE group_id = ?',
-      [groupIdParam]
-    );
+    const [memberDevices, permRows] = await Promise.all([
+      db.queryAll<{ id: string }>('SELECT id FROM devices WHERE group_id = ?', [groupIdParam]),
+      db.queryAll<{ id: string; account_id: string; permission: PermissionLevel }>(
+        'SELECT id, account_id, permission FROM group_permissions WHERE group_id = ?',
+        [groupIdParam]
+      ),
+    ]);
     const restoreDeviceIds = memberDevices.map((d) => d.id);
+    const restorePermissions: RestorableGroupPermission[] = permRows.map((p) => ({
+      id: String(p.id),
+      accountId: String(p.account_id),
+      permission: String(p.permission) as PermissionLevel,
+    }));
 
     const prevSnapshot = {
       id: existing.id,
@@ -730,12 +777,25 @@ async function dispatchApiRoute(
         account,
         'group.delete',
         `Deleted group ${existing.name}`,
-        { kind: 'group.upsert', group: prevSnapshot, restoreDeviceIds },
-        { kind: 'group.delete', id: groupIdParam }
+        {
+          kind: 'group.upsert',
+          group: prevSnapshot,
+          restoreDeviceIds,
+          restorePermissions,
+        },
+        { kind: 'group.delete', id: groupIdParam },
+        {
+          entityKeys: [
+            `group:${groupIdParam}`,
+            ...restoreDeviceIds.map((dId) => `device:${dId}`),
+          ],
+          targetGroupIds: [groupIdParam],
+        }
       );
       await writeAuditLog(tx, account, 'group.delete', 'Group', groupIdParam, {
         name: existing.name,
         unassignedDevices: restoreDeviceIds.length,
+        restorablePermissions: restorePermissions.length,
       });
     });
 
@@ -1175,42 +1235,52 @@ async function dispatchApiRoute(
 
     const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : existing.enabled;
 
-    const nextDevice = {
-      id: existing.id,
-      mac: nextMac,
-      name: nextName,
-      enabled: nextEnabled,
-      groupId: nextGroupId,
-      createdAt: existing.createdAt,
-      updatedAt: new Date().toISOString(),
-    };
-    const prevDevice = {
-      id: existing.id,
-      mac: existing.mac,
-      name: existing.name,
-      enabled: existing.enabled,
-      groupId: existing.groupId,
-      createdAt: existing.createdAt,
-      updatedAt: existing.updatedAt,
-    };
+    const inversePatch: Record<string, unknown> = {};
+    const forwardPatch: Record<string, unknown> = {};
+
+    if (nextMac !== existing.mac) {
+      inversePatch.mac = existing.mac;
+      forwardPatch.mac = nextMac;
+    }
+    if (nextName !== existing.name) {
+      inversePatch.name = existing.name;
+      forwardPatch.name = nextName;
+    }
+    if (nextEnabled !== existing.enabled) {
+      inversePatch.enabled = existing.enabled;
+      forwardPatch.enabled = nextEnabled;
+    }
+    if (nextGroupId !== existing.groupId) {
+      inversePatch.groupId = existing.groupId;
+      forwardPatch.groupId = nextGroupId;
+    }
+
+    if (Object.keys(forwardPatch).length === 0) {
+      return jsonResponse({
+        device: existing,
+        draftState: await getDraftStateSummary(db, account),
+      });
+    }
 
     const summary =
-      nextEnabled !== existing.enabled &&
-      nextMac === existing.mac &&
-      nextName === existing.name &&
-      nextGroupId === existing.groupId
+      nextEnabled !== existing.enabled && Object.keys(forwardPatch).length === 1
         ? `${nextEnabled ? 'Allowed' : 'Blocked'} ${nextName}`
         : `Updated device ${nextName}`;
 
+    const targetGroupIds = [...new Set([existing.groupId ?? 'UNGROUPED', nextGroupId ?? 'UNGROUPED'])];
+
     await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'device.upsert', device: nextDevice });
+      await applyMutationOp(tx, { kind: 'device.patch', id: existing.id, patch: forwardPatch });
       await recordDraftAction(
         tx,
         account,
-        nextEnabled !== existing.enabled ? 'device.toggle' : 'device.update',
+        nextEnabled !== existing.enabled && Object.keys(forwardPatch).length === 1
+          ? 'device.toggle'
+          : 'device.update',
         summary,
-        { kind: 'device.upsert', device: prevDevice },
-        { kind: 'device.upsert', device: nextDevice }
+        { kind: 'device.patch', id: existing.id, patch: inversePatch },
+        { kind: 'device.patch', id: existing.id, patch: forwardPatch },
+        { entityKeys: [`device:${existing.id}`], targetGroupIds }
       );
       await writeAuditLog(tx, account, 'device.update', 'Device', existing.id, {
         name: nextName,
@@ -1270,13 +1340,67 @@ async function dispatchApiRoute(
     });
   }
 
-  // --- DRAFT, UNDO/REDO, PREVIEW & PUBLISH ---
+  // --- DRAFT, UNDO/REDO, PREVIEW, VERSIONS & PUBLISH ---
   if (method === 'GET' && path === '/config/preview') {
     const [preview, draftState] = await Promise.all([
       getConfigPreview(db),
       getDraftStateSummary(db, account),
     ]);
     return jsonWithEtag(req, { ...preview, draftState });
+  }
+
+  if (method === 'GET' && path === '/config/draft-actions') {
+    const [actions, draftState] = await Promise.all([
+      listVisibleDraftActions(db, account),
+      getDraftStateSummary(db, account),
+    ]);
+    return jsonWithEtag(req, { actions, draftState });
+  }
+
+  if (method === 'GET' && path === '/config/versions') {
+    const versions = await listPublishedConfigVersions(db);
+    return jsonWithEtag(req, { versions });
+  }
+
+  if (method === 'GET' && path.startsWith('/config/versions/')) {
+    const versionParam = matchSingleParam(path, '/config/versions/');
+    if (versionParam) {
+      const verNum = Number(versionParam);
+      if (!Number.isInteger(verNum) || verNum <= 0) {
+        return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
+      }
+      const found = await getPublishedConfigByVersion(db, verNum);
+      if (!found) {
+        return jsonResponse({ error: `Config v${verNum} not found` }, { status: 404 });
+      }
+      return jsonWithEtag(req, {
+        version: {
+          id: found.id,
+          version: found.version,
+          hash: found.hash,
+          firewallText: found.firewallText,
+          ethersText: found.ethersText,
+          publishedById: found.publishedById,
+          publishedByName: found.publishedByName,
+          publishedByLabel: found.publishedByLabel,
+          restorable: found.restorable,
+          restoredFromVersion: found.restoredFromVersion,
+          createdAt: found.createdAt,
+        },
+      });
+    }
+  }
+
+  if (method === 'POST' && path.startsWith('/config/versions/') && path.endsWith('/apply')) {
+    const adminDenied = requireAdmin(account);
+    if (adminDenied) return adminDenied;
+    const rawVersion = path.slice('/config/versions/'.length, -'/apply'.length);
+    const verNum = Number(rawVersion);
+    if (!Number.isInteger(verNum) || verNum <= 0) {
+      return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
+    }
+    const result = await applyPublishedConfigVersion(db, account, verNum);
+    return jsonResponse(result);
   }
 
   if (method === 'POST' && path === '/config/undo') {
@@ -1494,16 +1618,36 @@ async function dispatchApiRoute(
       );
     }
 
+    const inversePatch: { baseFirewallTemplate?: string; allowAllMode?: boolean } = {};
+    const forwardPatch: { baseFirewallTemplate?: string; allowAllMode?: boolean } = {};
+
+    if (nextTemplate !== prev.baseFirewallTemplate) {
+      inversePatch.baseFirewallTemplate = prev.baseFirewallTemplate;
+      forwardPatch.baseFirewallTemplate = nextTemplate;
+    }
+    if (nextAllowAll !== prev.allowAllMode) {
+      inversePatch.allowAllMode = prev.allowAllMode;
+      forwardPatch.allowAllMode = nextAllowAll;
+    }
+
+    if (Object.keys(forwardPatch).length === 0) {
+      return jsonResponse({
+        settings: prev,
+        draftState: await getDraftStateSummary(db, account),
+      });
+    }
+
     const summary =
-      nextAllowAll !== prev.allowAllMode
+      forwardPatch.allowAllMode !== undefined && forwardPatch.baseFirewallTemplate === undefined
         ? `${nextAllowAll ? 'Enabled' : 'Disabled'} Allow All Mode`
-        : 'Updated Base Firewall Template';
+        : forwardPatch.baseFirewallTemplate !== undefined && forwardPatch.allowAllMode === undefined
+          ? 'Updated Base Firewall Template'
+          : 'Updated Router Settings';
 
     await db.transaction(async (tx) => {
       await applyMutationOp(tx, {
-        kind: 'settings.update',
-        baseFirewallTemplate: nextTemplate,
-        allowAllMode: nextAllowAll,
+        kind: 'settings.patch',
+        patch: forwardPatch,
       });
       await recordDraftAction(
         tx,
@@ -1511,14 +1655,12 @@ async function dispatchApiRoute(
         'settings.update',
         summary,
         {
-          kind: 'settings.update',
-          baseFirewallTemplate: prev.baseFirewallTemplate,
-          allowAllMode: prev.allowAllMode,
+          kind: 'settings.patch',
+          patch: inversePatch,
         },
         {
-          kind: 'settings.update',
-          baseFirewallTemplate: nextTemplate,
-          allowAllMode: nextAllowAll,
+          kind: 'settings.patch',
+          patch: forwardPatch,
         }
       );
       await writeAuditLog(tx, account, 'settings.update', 'RouterSettings', '1', {
