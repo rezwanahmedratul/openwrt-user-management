@@ -8,6 +8,7 @@ import {
   buildPgPoolConfig,
   createDatabase,
   listAuditLogs,
+  syncMemberGroupPermissions,
   translatePlaceholders,
   writeAuditLog,
 } from '../../server/db';
@@ -115,4 +116,20 @@ test('Supabase SQL migration enables RLS on all tables and seeds matching baseli
   const expectedHash = computeConfigHash(fw, et);
   assert.ok(sql.includes(expectedHash), 'Initial published_configs hash must match generator');
   assert.match(sql, /base_firewall_template \|\| E'\\n'/);
+});
+
+test('syncMemberGroupPermissions batches group validation and multi-row insert', async () => {
+  const db = createInMemoryTestDb();
+  const inserted = await db.transaction((tx) =>
+    syncMemberGroupPermissions(tx, 'acc_member_manager', [
+      { groupId: 'grp_family', permission: 'VIEW' },
+      { groupId: 'grp_homelab', permission: 'MANAGE' },
+      { groupId: 'grp_nonexistent', permission: 'VIEW' },
+    ])
+  );
+
+  assert.equal(inserted, 2);
+  // _memory-db records SELECTs in queryLog: 1 batched IN query instead of N per-group SELECTs
+  assert.equal(db.queryLog.length, 1);
+  assert.match(db.queryLog[0], /^SELECT id FROM groups WHERE id IN \(/);
 });

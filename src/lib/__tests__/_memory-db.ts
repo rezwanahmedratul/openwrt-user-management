@@ -195,6 +195,14 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           group_name: s.groups.find((g) => g.id === gp.group_id)?.name ?? null,
         })) as T[];
       }
+      if (norm.startsWith('SELECT id FROM groups WHERE id IN (')) {
+        const ids = new Set(params.map(String));
+        return s.groups.filter((g) => ids.has(String(g.id))).map((g) => ({ id: g.id })) as T[];
+      }
+      if (norm.startsWith('SELECT id FROM accounts WHERE id IN (')) {
+        const ids = new Set(params.map(String));
+        return s.accounts.filter((a) => ids.has(String(a.id))).map((a) => ({ id: a.id })) as T[];
+      }
       if (norm.includes('FROM router_settings WHERE id = 1')) {
         return s.router_settings as T[];
       }
@@ -401,17 +409,19 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         return;
       }
       if (norm.startsWith('INSERT INTO group_permissions')) {
-        const [id, accountId, groupId, permission] = params;
-        const exists = s.group_permissions.some(
-          (gp) => gp.account_id === accountId && gp.group_id === groupId
-        );
-        if (!exists) {
-          s.group_permissions.push({
-            id,
-            account_id: accountId,
-            group_id: groupId,
-            permission,
-          });
+        for (let i = 0; i < params.length; i += 4) {
+          const [id, accountId, groupId, permission] = params.slice(i, i + 4);
+          const exists = s.group_permissions.some(
+            (gp) => gp.account_id === accountId && gp.group_id === groupId
+          );
+          if (!exists) {
+            s.group_permissions.push({
+              id,
+              account_id: accountId,
+              group_id: groupId,
+              permission,
+            });
+          }
         }
         return;
       }
@@ -420,35 +430,37 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         return;
       }
       if (norm.startsWith('INSERT INTO groups')) {
-        const [
-          id,
-          name,
-          description,
-          enabled,
-          startDate,
-          stopDate,
-          startTime,
-          stopTime,
-          weekdays,
-          createdAt,
-          updatedAt,
-        ] = params;
-        const idx = s.groups.findIndex((g) => g.id === id);
-        const row = {
-          id,
-          name,
-          description,
-          enabled,
-          start_date: startDate,
-          stop_date: stopDate,
-          start_time: startTime,
-          stop_time: stopTime,
-          weekdays,
-          created_at: createdAt,
-          updated_at: updatedAt,
-        };
-        if (idx >= 0) s.groups[idx] = row;
-        else s.groups.push(row);
+        for (let i = 0; i < params.length; i += 11) {
+          const [
+            id,
+            name,
+            description,
+            enabled,
+            startDate,
+            stopDate,
+            startTime,
+            stopTime,
+            weekdays,
+            createdAt,
+            updatedAt,
+          ] = params.slice(i, i + 11);
+          const idx = s.groups.findIndex((g) => g.id === id);
+          const row = {
+            id,
+            name,
+            description,
+            enabled,
+            start_date: startDate,
+            stop_date: stopDate,
+            start_time: startTime,
+            stop_time: stopTime,
+            weekdays,
+            created_at: createdAt,
+            updated_at: updatedAt,
+          };
+          if (idx >= 0) s.groups[idx] = row;
+          else s.groups.push(row);
+        }
         return;
       }
       if (norm.startsWith('UPDATE groups SET ')) {
@@ -464,37 +476,44 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         }
         return;
       }
-      if (norm === 'DELETE FROM groups WHERE id = ?') {
-        const gid = params[0];
-        s.groups = s.groups.filter((g) => g.id !== gid);
-        s.group_permissions = s.group_permissions.filter((gp) => gp.group_id !== gid);
+      if (norm === 'DELETE FROM groups WHERE id = ?' || norm.startsWith('DELETE FROM groups WHERE id IN (')) {
+        const gids = new Set(params.map(String));
+        s.groups = s.groups.filter((g) => !gids.has(String(g.id)));
+        s.group_permissions = s.group_permissions.filter((gp) => !gids.has(String(gp.group_id)));
         for (const dev of s.devices) {
-          if (dev.group_id === gid) dev.group_id = null;
+          if (gids.has(String(dev.group_id))) dev.group_id = null;
         }
         return;
       }
       if (norm.startsWith('INSERT INTO devices')) {
-        const [id, mac, name, enabled, groupId, createdAt, updatedAt] = params;
-        const idx = s.devices.findIndex((d) => d.id === id);
-        const row = {
-          id,
-          mac,
-          name,
-          enabled,
-          group_id: groupId,
-          created_at: createdAt,
-          updated_at: updatedAt,
-        };
-        if (idx >= 0) s.devices[idx] = row;
-        else s.devices.push(row);
+        for (let i = 0; i < params.length; i += 7) {
+          const [id, mac, name, enabled, groupId, createdAt, updatedAt] = params.slice(i, i + 7);
+          const idx = s.devices.findIndex((d) => d.id === id);
+          const row = {
+            id,
+            mac,
+            name,
+            enabled,
+            group_id: groupId,
+            created_at: createdAt,
+            updated_at: updatedAt,
+          };
+          if (idx >= 0) s.devices[idx] = row;
+          else s.devices.push(row);
+        }
         return;
       }
-      if (norm === 'UPDATE devices SET group_id = ?, updated_at = ? WHERE id = ? AND group_id IS NULL') {
-        const [groupId, updatedAt, id] = params;
-        const dev = s.devices.find((d) => d.id === id && (d.group_id === null || d.group_id === undefined));
-        if (dev) {
-          dev.group_id = groupId;
-          dev.updated_at = updatedAt;
+      if (
+        norm === 'UPDATE devices SET group_id = ?, updated_at = ? WHERE id = ? AND group_id IS NULL' ||
+        norm.startsWith('UPDATE devices SET group_id = ?, updated_at = ? WHERE group_id IS NULL AND id IN (')
+      ) {
+        const [groupId, updatedAt, ...restIds] = params;
+        const targetIds = new Set(restIds.map(String));
+        for (const dev of s.devices) {
+          if (targetIds.has(String(dev.id)) && (dev.group_id === null || dev.group_id === undefined)) {
+            dev.group_id = groupId;
+            dev.updated_at = updatedAt;
+          }
         }
         return;
       }
@@ -515,8 +534,9 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         s.devices = [];
         return;
       }
-      if (norm.startsWith('DELETE FROM devices WHERE id = ?')) {
-        s.devices = s.devices.filter((d) => d.id !== params[0]);
+      if (norm.startsWith('DELETE FROM devices WHERE id = ?') || norm.startsWith('DELETE FROM devices WHERE id IN (')) {
+        const ids = new Set(params.map(String));
+        s.devices = s.devices.filter((d) => !ids.has(String(d.id)));
         return;
       }
       if (norm === 'DELETE FROM draft_actions WHERE id = ?') {

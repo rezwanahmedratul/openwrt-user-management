@@ -41,6 +41,7 @@ import {
   listSyncLogs,
   listSyncLogsPage,
   newId,
+  syncMemberGroupPermissions,
   writeAuditLog,
 } from './db.js';
 import {
@@ -1510,18 +1511,7 @@ async function dispatchApiRoute(
       );
 
       if (role === 'MEMBER') {
-        for (const p of permissions) {
-          if (
-            (p.permission === 'VIEW' || p.permission === 'MANAGE') &&
-            (await getGroupById(tx, p.groupId))
-          ) {
-            await tx.execute(
-              `INSERT INTO group_permissions (id, account_id, group_id, permission)
-               VALUES (?, ?, ?, ?)`,
-              [newId('gp'), id, p.groupId, p.permission]
-            );
-          }
-        }
+        await syncMemberGroupPermissions(tx, id, permissions);
       }
 
       await writeAuditLog(tx, account, 'account.invite', 'Account', id, {
@@ -1566,21 +1556,11 @@ async function dispatchApiRoute(
       if (Array.isArray(body.permissions)) {
         await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [accountIdParam]);
         if (nextRole === 'MEMBER') {
-          for (const p of body.permissions as Array<{
-            groupId: string;
-            permission: PermissionLevel;
-          }>) {
-            if (
-              (p.permission === 'VIEW' || p.permission === 'MANAGE') &&
-              (await getGroupById(tx, p.groupId))
-            ) {
-              await tx.execute(
-                `INSERT INTO group_permissions (id, account_id, group_id, permission)
-                 VALUES (?, ?, ?, ?)`,
-                [newId('gp'), accountIdParam, p.groupId, p.permission]
-              );
-            }
-          }
+          await syncMemberGroupPermissions(
+            tx,
+            accountIdParam,
+            body.permissions as Array<{ groupId: string; permission: PermissionLevel }>
+          );
         }
       }
 

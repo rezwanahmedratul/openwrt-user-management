@@ -95,6 +95,56 @@ export function newId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
 }
 
+export function buildInPlaceholders(count: number): string {
+  return Array.from({ length: count }, () => '?').join(', ');
+}
+
+export function buildMultiRowValues(rowCount: number, colCount: number): string {
+  const row = `(${buildInPlaceholders(colCount)})`;
+  return Array.from({ length: rowCount }, () => row).join(', ');
+}
+
+/**
+ * Validates target group IDs in one query and inserts all valid MEMBER
+ * permissions in a single multi-row INSERT instead of N+1 round-trips.
+ */
+export async function syncMemberGroupPermissions(
+  tx: DbQueryClient,
+  accountId: string,
+  permissions: Array<{ groupId: string; permission: PermissionLevel }>
+): Promise<number> {
+  const deduped = new Map<string, PermissionLevel>();
+  for (const p of permissions) {
+    if ((p.permission === 'VIEW' || p.permission === 'MANAGE') && p.groupId) {
+      deduped.set(p.groupId, p.permission);
+    }
+  }
+  if (deduped.size === 0) return 0;
+
+  const candidateIds = [...deduped.keys()];
+  const existingGroups = await tx.queryAll<{ id: string }>(
+    `SELECT id FROM groups WHERE id IN (${buildInPlaceholders(candidateIds.length)})`,
+    candidateIds
+  );
+  const validGroupIds = new Set(existingGroups.map((g) => g.id));
+  const entries = [...deduped.entries()].filter(([groupId]) => validGroupIds.has(groupId));
+  if (entries.length === 0) return 0;
+
+  const params: SqlParam[] = [];
+  for (const [groupId, permission] of entries) {
+    params.push(newId('gp'), accountId, groupId, permission);
+  }
+
+  await tx.execute(
+    `INSERT INTO group_permissions (id, account_id, group_id, permission)
+     VALUES ${buildMultiRowValues(entries.length, 4)}
+     ON CONFLICT(account_id, group_id) DO NOTHING`,
+    params
+  );
+
+  return entries.length;
+}
+
 export function toIsoString(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
   return String(value ?? '');

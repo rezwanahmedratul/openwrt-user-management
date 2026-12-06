@@ -20,9 +20,12 @@ import {
   SERVER_CACHE_TTL,
 } from './cache.js';
 import {
+  buildInPlaceholders,
+  buildMultiRowValues,
   type DbClient,
   type DbQueryClient,
   type DraftActionMeta,
+  type SqlParam,
   formatActorLabel,
   getGroupById,
   getLatestHeartbeat,
@@ -272,34 +275,39 @@ export async function applyMutationOp(db: DbQueryClient, op: MutationOp): Promis
     }
 
     case 'devices.bulk_upsert': {
-      const sql = `
-        INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          mac = excluded.mac,
-          name = excluded.name,
-          enabled = excluded.enabled,
-          group_id = excluded.group_id,
-          updated_at = excluded.updated_at
-      `;
+      if (op.devices.length === 0) return;
+      const params: SqlParam[] = [];
       for (const d of op.devices) {
-        await db.execute(sql, [
+        params.push(
           d.id,
           d.mac,
           d.name,
           db.bool(d.enabled),
           d.groupId,
           d.createdAt,
-          now,
-        ]);
+          now
+        );
       }
+      await db.execute(
+        `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
+         VALUES ${buildMultiRowValues(op.devices.length, 7)}
+         ON CONFLICT(id) DO UPDATE SET
+           mac = excluded.mac,
+           name = excluded.name,
+           enabled = excluded.enabled,
+           group_id = excluded.group_id,
+           updated_at = excluded.updated_at`,
+        params
+      );
       return;
     }
 
     case 'devices.bulk_delete': {
-      for (const id of op.ids) {
-        await db.execute('DELETE FROM devices WHERE id = ?', [id]);
-      }
+      if (op.ids.length === 0) return;
+      await db.execute(
+        `DELETE FROM devices WHERE id IN (${buildInPlaceholders(op.ids.length)})`,
+        op.ids
+      );
       return;
     }
 
@@ -334,27 +342,32 @@ export async function applyMutationOp(db: DbQueryClient, op: MutationOp): Promis
       );
 
       if (op.restoreDeviceIds && op.restoreDeviceIds.length > 0) {
-        for (const devId of op.restoreDeviceIds) {
-          // Only re-attach devices that are still Ungrouped
-          await db.execute(
-            'UPDATE devices SET group_id = ?, updated_at = ? WHERE id = ? AND group_id IS NULL',
-            [g.id, now, devId]
-          );
-        }
+        // Only re-attach devices that are still Ungrouped
+        await db.execute(
+          `UPDATE devices SET group_id = ?, updated_at = ?
+           WHERE group_id IS NULL AND id IN (${buildInPlaceholders(op.restoreDeviceIds.length)})`,
+          [g.id, now, ...op.restoreDeviceIds]
+        );
       }
 
       if (op.restorePermissions && op.restorePermissions.length > 0) {
-        for (const perm of op.restorePermissions) {
-          const acc = await db.queryOne<{ id: string }>(
-            'SELECT id FROM accounts WHERE id = ?',
-            [perm.accountId]
-          );
-          if (!acc) continue;
+        const candidateAccountIds = [...new Set(op.restorePermissions.map((p) => p.accountId))];
+        const existingAccounts = await db.queryAll<{ id: string }>(
+          `SELECT id FROM accounts WHERE id IN (${buildInPlaceholders(candidateAccountIds.length)})`,
+          candidateAccountIds
+        );
+        const validAccountIds = new Set(existingAccounts.map((a) => a.id));
+        const validPerms = op.restorePermissions.filter((p) => validAccountIds.has(p.accountId));
+        if (validPerms.length > 0) {
+          const permParams: SqlParam[] = [];
+          for (const perm of validPerms) {
+            permParams.push(perm.id, perm.accountId, g.id, perm.permission);
+          }
           await db.execute(
             `INSERT INTO group_permissions (id, account_id, group_id, permission)
-             VALUES (?, ?, ?, ?)
+             VALUES ${buildMultiRowValues(validPerms.length, 4)}
              ON CONFLICT(account_id, group_id) DO NOTHING`,
-            [perm.id, perm.accountId, g.id, perm.permission]
+            permParams
           );
         }
       }
@@ -1011,21 +1024,10 @@ export async function applyPublishedConfigVersion(
     const currentGroups = await listAllGroups(tx);
     const snapshotGroupIds = new Set(snapshot.groups.map((g) => g.id));
 
-    for (const g of snapshot.groups) {
-      await tx.execute(
-        `INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           description = excluded.description,
-           enabled = excluded.enabled,
-           start_date = excluded.start_date,
-           stop_date = excluded.stop_date,
-           start_time = excluded.start_time,
-           stop_time = excluded.stop_time,
-           weekdays = excluded.weekdays,
-           updated_at = excluded.updated_at`,
-        [
+    if (snapshot.groups.length > 0) {
+      const groupParams: SqlParam[] = [];
+      for (const g of snapshot.groups) {
+        groupParams.push(
           g.id,
           g.name,
           g.description ?? '',
@@ -1036,37 +1038,60 @@ export async function applyPublishedConfigVersion(
           g.stopTime ?? null,
           Array.isArray(g.weekdays) ? (g.weekdays as Weekday[]).join(',') : '',
           g.createdAt || now,
-          now,
-        ]
+          now
+        );
+      }
+      await tx.execute(
+        `INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
+         VALUES ${buildMultiRowValues(snapshot.groups.length, 11)}
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           description = excluded.description,
+           enabled = excluded.enabled,
+           start_date = excluded.start_date,
+           stop_date = excluded.stop_date,
+           start_time = excluded.start_time,
+           stop_time = excluded.stop_time,
+           weekdays = excluded.weekdays,
+           updated_at = excluded.updated_at`,
+        groupParams
       );
     }
 
-    for (const existingGroup of currentGroups) {
-      if (!snapshotGroupIds.has(existingGroup.id)) {
-        await tx.execute('DELETE FROM groups WHERE id = ?', [existingGroup.id]);
-      }
+    const removedGroupIds = currentGroups
+      .filter((existingGroup) => !snapshotGroupIds.has(existingGroup.id))
+      .map((existingGroup) => existingGroup.id);
+    if (removedGroupIds.length > 0) {
+      await tx.execute(
+        `DELETE FROM groups WHERE id IN (${buildInPlaceholders(removedGroupIds.length)})`,
+        removedGroupIds
+      );
     }
 
     // 4. Restore devices from snapshot
-    for (const d of snapshot.devices) {
-      await tx.execute(
-        `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           mac = excluded.mac,
-           name = excluded.name,
-           enabled = excluded.enabled,
-           group_id = excluded.group_id,
-           updated_at = excluded.updated_at`,
-        [
+    if (snapshot.devices.length > 0) {
+      const deviceParams: SqlParam[] = [];
+      for (const d of snapshot.devices) {
+        deviceParams.push(
           d.id,
           d.mac,
           d.name,
           tx.bool(d.enabled),
           d.groupId ?? null,
           d.createdAt || now,
-          now,
-        ]
+          now
+        );
+      }
+      await tx.execute(
+        `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
+         VALUES ${buildMultiRowValues(snapshot.devices.length, 7)}
+         ON CONFLICT(id) DO UPDATE SET
+           mac = excluded.mac,
+           name = excluded.name,
+           enabled = excluded.enabled,
+           group_id = excluded.group_id,
+           updated_at = excluded.updated_at`,
+        deviceParams
       );
     }
 
