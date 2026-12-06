@@ -13,7 +13,7 @@ A minimal monochrome access control panel and router configuration sync system f
 - **Invite-Only Google Sign-In & RBAC**:
   - **ADMIN**: Full access to all groups, ungrouped devices, account invites, group permissions (`VIEW` / `MANAGE`), Base Firewall Template, Allow All Mode, audit logs, and router telemetry.
   - **MEMBER**: Scoped strictly to assigned groups with `VIEW` (read-only) or `MANAGE` permissions.
-- **Automated Router Sync & Rollback**: OpenWrt polls `/api/config/*` via [`scripts/sync-config.sh`](scripts/sync-config.sh), validates `uci` syntax and SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails.
+- **Automated Router Sync & Rollback**: OpenWrt polls `/api/config/*` via [`scripts/sync-config.sh`](scripts/sync-config.sh), validates `uci` syntax and SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails. Includes an `ADMIN`-only `POST /api/admin/router/simulate-sync` helper on the Router page for verifying sync logs and heartbeats without a physical router.
 
 ---
 
@@ -90,7 +90,7 @@ All environment variables are declared in [`.env.example`](.env.example).
 | `DIRECT_URL` | Server / CLI | Recommended | Supabase Direct or Session Pooler URI (port `5432`) for manual `psql`/migration tasks. Found in **Supabase → Connect**. |
 | `SESSION_SECRET` | Server | **Yes (Prod)** | Secret string (min 16 chars) used to sign HMAC-SHA256 `owrt_session` cookies. Generate with `openssl rand -hex 32`. Required on Vercel so sessions persist across serverless instances. |
 | `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints. Must match `ROUTER_SECRET` on your OpenWrt router. Generate with `openssl rand -hex 32`. |
-| `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot. |
+| `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot (alongside the pre-seeded bootstrap admins in `0001_initial_schema.sql` and `ensureBootstrapAdmin`). |
 | `FIREBASE_PROJECT_ID` | Server | **Yes** | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Found in **Firebase Console → Project Settings → General**. |
 | `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes*** | Firebase Web App `apiKey` (**Firebase Console → Project Settings → General → Your apps**). |
 | `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes*** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
