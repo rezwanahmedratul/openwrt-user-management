@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Clock,
   FileUp,
   FolderPlus,
@@ -59,15 +60,25 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
+  const [groupsExpanded, setGroupsExpanded] = useState(false);
+  const [groupQuery, setGroupQuery] = useState('');
   const [busyDeviceIds, setBusyDeviceIds] = useState<Set<string>>(() => new Set());
-  const [busyGroupIds, setBusyGroupIds] = useState<Set<string>>(() => new Set());
+  const pendingToggleOpsRef = useRef(0);
+  const deviceQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const deviceSeqRef = useRef<Map<string, number>>(new Map());
+  const groupQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const groupSeqRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
-    setGroups(initialGroups);
+    if (pendingToggleOpsRef.current === 0) {
+      setGroups(initialGroups);
+    }
   }, [initialGroups]);
 
   useEffect(() => {
-    setDevices(initialDevices);
+    if (pendingToggleOpsRef.current === 0) {
+      setDevices(initialDevices);
+    }
   }, [initialDevices]);
 
   useEffect(() => {
@@ -100,13 +111,29 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
     [devices]
   );
 
-  const handleToggleDevice = async (device: Device, nextEnabled: boolean) => {
-    const prevDevices = devices;
-    const prevGroups = groups;
-    const delta = nextEnabled ? 1 : -1;
+  const enabledGroupCount = useMemo(
+    () => groups.filter((g) => g.enabled).length,
+    [groups]
+  );
 
-    // Optimistically flip the switch and update group allowedCount immediately
-    setBusyDeviceIds((prev) => new Set(prev).add(device.id));
+  const activeSelectedGroup = useMemo(
+    () => groups.find((g) => g.id === selectedGroup) ?? null,
+    [groups, selectedGroup]
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = groupQuery.trim().toLowerCase();
+    if (!q) return groups;
+    return groups.filter((g) => g.name.toLowerCase().includes(q));
+  }, [groups, groupQuery]);
+
+  const handleToggleDevice = (device: Device, nextEnabled: boolean) => {
+    const delta = nextEnabled ? 1 : -1;
+    const nextSeq = (deviceSeqRef.current.get(device.id) ?? 0) + 1;
+    deviceSeqRef.current.set(device.id, nextSeq);
+    pendingToggleOpsRef.current += 1;
+
+    // Instant optimistic flip without disabling the switch
     setDevices((curr) =>
       curr.map((d) => (d.id === device.id ? { ...d, enabled: nextEnabled } : d))
     );
@@ -120,26 +147,51 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
       );
     }
 
-    try {
-      const res = await api.updateDevice(device.id, { enabled: nextEnabled });
-      onDraftStateChange(res.draftState);
-      if (res.device) {
-        setDevices((curr) => curr.map((d) => (d.id === device.id ? res.device : d)));
-      }
-      onNotify(`${device.name} ${nextEnabled ? 'allowed' : 'blocked'}`);
-      void onInvalidate();
-    } catch (err) {
-      // Roll back optimistic state on error
-      setDevices(prevDevices);
-      setGroups(prevGroups);
-      onNotify(err instanceof ApiError ? err.message : 'Unable to update device', 'error');
-    } finally {
-      setBusyDeviceIds((prev) => {
-        const next = new Set(prev);
-        next.delete(device.id);
-        return next;
+    const prevChain = deviceQueueRef.current.get(device.id) ?? Promise.resolve();
+    const task = prevChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const res = await api.updateDevice(device.id, { enabled: nextEnabled });
+          if (deviceSeqRef.current.get(device.id) === nextSeq) {
+            onDraftStateChange(res.draftState);
+            if (res.device) {
+              setDevices((curr) =>
+                curr.map((d) => (d.id === device.id ? res.device : d))
+              );
+            }
+            onNotify(`${device.name} ${nextEnabled ? 'allowed' : 'blocked'}`);
+          }
+        } catch (err) {
+          if (deviceSeqRef.current.get(device.id) === nextSeq) {
+            setDevices((curr) =>
+              curr.map((d) =>
+                d.id === device.id ? { ...d, enabled: !nextEnabled } : d
+              )
+            );
+            if (device.groupId) {
+              setGroups((curr) =>
+                curr.map((g) =>
+                  g.id === device.groupId
+                    ? { ...g, allowedCount: Math.max(0, (g.allowedCount ?? 0) - delta) }
+                    : g
+                )
+              );
+            }
+            onNotify(
+              err instanceof ApiError ? err.message : 'Unable to update device',
+              'error'
+            );
+          }
+        } finally {
+          pendingToggleOpsRef.current = Math.max(0, pendingToggleOpsRef.current - 1);
+          if (pendingToggleOpsRef.current === 0) {
+            void onInvalidate();
+          }
+        }
       });
-    }
+
+    deviceQueueRef.current.set(device.id, task);
   };
 
   const handleDeleteDevice = async (device: Device) => {
@@ -160,33 +212,52 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
     }
   };
 
-  const handleToggleGroup = async (group: Group, nextEnabled: boolean) => {
-    const prevGroups = groups;
+  const handleToggleGroup = (group: Group, nextEnabled: boolean) => {
+    const nextSeq = (groupSeqRef.current.get(group.id) ?? 0) + 1;
+    groupSeqRef.current.set(group.id, nextSeq);
+    pendingToggleOpsRef.current += 1;
 
-    // Optimistically flip group toggle immediately
-    setBusyGroupIds((prev) => new Set(prev).add(group.id));
+    // Instant optimistic flip without disabling the switch
     setGroups((curr) =>
       curr.map((g) => (g.id === group.id ? { ...g, enabled: nextEnabled } : g))
     );
 
-    try {
-      const res = await api.updateGroup(group.id, { enabled: nextEnabled });
-      onDraftStateChange(res.draftState);
-      if (res.group) {
-        setGroups((curr) => curr.map((g) => (g.id === group.id ? res.group : g)));
-      }
-      onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
-      void onInvalidate();
-    } catch (err) {
-      setGroups(prevGroups);
-      onNotify(err instanceof ApiError ? err.message : 'Unable to update group', 'error');
-    } finally {
-      setBusyGroupIds((prev) => {
-        const next = new Set(prev);
-        next.delete(group.id);
-        return next;
+    const prevChain = groupQueueRef.current.get(group.id) ?? Promise.resolve();
+    const task = prevChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const res = await api.updateGroup(group.id, { enabled: nextEnabled });
+          if (groupSeqRef.current.get(group.id) === nextSeq) {
+            onDraftStateChange(res.draftState);
+            if (res.group) {
+              setGroups((curr) =>
+                curr.map((g) => (g.id === group.id ? res.group : g))
+              );
+            }
+            onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
+          }
+        } catch (err) {
+          if (groupSeqRef.current.get(group.id) === nextSeq) {
+            setGroups((curr) =>
+              curr.map((g) =>
+                g.id === group.id ? { ...g, enabled: !nextEnabled } : g
+              )
+            );
+            onNotify(
+              err instanceof ApiError ? err.message : 'Unable to update group',
+              'error'
+            );
+          }
+        } finally {
+          pendingToggleOpsRef.current = Math.max(0, pendingToggleOpsRef.current - 1);
+          if (pendingToggleOpsRef.current === 0) {
+            void onInvalidate();
+          }
+        }
       });
-    }
+
+    groupQueueRef.current.set(group.id, task);
   };
 
   return (
@@ -237,74 +308,163 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         )}
       </div>
 
-      {/* Groups */}
+      {/* Compact Collapsible Groups Panel */}
       {groups.length > 0 && (
-        <section
-          aria-label="Device groups"
-          className="flex sm:grid sm:grid-cols-2 xl:grid-cols-4 gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory -mx-4 px-4 sm:mx-0 sm:px-0 pb-0.5"
-        >
-          {groups.map((group) => {
-            const isSelected = selectedGroup === group.id;
-            const schedule = formatScheduleSummary(group);
-            const manageable = canManageGroup(account, group.id);
-            return (
-              <div
-                key={group.id}
-                className={`snap-start shrink-0 w-[240px] sm:w-auto rounded-2xl p-4 bg-surface transition-all flex flex-col justify-between gap-3 border ${
-                  isSelected
-                    ? 'border-ink ring-1 ring-ink'
-                    : 'border-hairline hover:border-hairline-strong'
+        <section aria-label="Device groups" className="rounded-2xl card-surface overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setGroupsExpanded((prev) => !prev)}
+            aria-expanded={groupsExpanded}
+            className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-surface-2/40 transition-colors"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-sm font-semibold text-ink">Groups</span>
+              <span className="text-xs text-ink-subtle tabular-nums">
+                {groups.length} · {enabledGroupCount} active
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 text-xs text-ink-muted">
+              <span className="hidden sm:inline">
+                {groupsExpanded ? 'Hide' : 'Manage'}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-150 ${
+                  groupsExpanded ? 'rotate-180' : ''
                 }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedGroup(isSelected ? 'ALL' : group.id)}
-                    className="text-left min-w-0 flex-1 space-y-1"
-                  >
-                    <div className="text-sm font-semibold text-ink truncate">{group.name}</div>
-                    <div className="text-xs text-ink-muted tabular-nums">
-                      {group.allowedCount ?? 0} / {group.deviceCount ?? 0} allowed
-                    </div>
-                  </button>
-                  <ToggleSwitch
-                    checked={group.enabled}
-                    disabled={!manageable || busyGroupIds.has(group.id)}
-                    onChange={(next) => void handleToggleGroup(group, next)}
-                    label={`Enable group ${group.name}`}
-                    size="sm"
-                  />
-                </div>
+                aria-hidden="true"
+              />
+            </div>
+          </button>
 
-                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-hairline text-xs">
-                  {schedule ? (
-                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted truncate">
-                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{schedule}</span>
-                    </span>
-                  ) : (
-                    <span className="text-ink-subtle">Always on</span>
-                  )}
-
-                  {manageable && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingGroup(group);
-                        setGroupModalOpen(true);
-                      }}
-                      aria-label={`Configure group ${group.name}`}
-                      className="h-8 px-2 -mr-2 inline-flex items-center gap-1 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover shrink-0"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Edit</span>
-                    </button>
-                  )}
+          {groupsExpanded && (
+            <div className="border-t border-hairline">
+              {groups.length > 5 && (
+                <div className="px-4 py-2.5 border-b border-hairline bg-surface-2/30">
+                  <div className="relative sm:max-w-xs">
+                    <Search
+                      className="h-3.5 w-3.5 text-ink-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={groupQuery}
+                      onChange={(e) => setGroupQuery(e.target.value)}
+                      placeholder="Search groups…"
+                      aria-label="Search groups"
+                      className="w-full h-9 sm:h-8 pl-8 pr-3 rounded-xl border border-hairline-strong bg-canvas text-xs text-ink placeholder:text-ink-subtle"
+                    />
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              )}
+
+              {filteredGroups.length === 0 ? (
+                <div className="p-4 text-center text-xs text-ink-subtle">
+                  No matching groups.
+                </div>
+              ) : (
+                <div className="max-h-72 overflow-y-auto divide-y divide-hairline">
+                  {filteredGroups.map((group) => {
+                    const isSelected = selectedGroup === group.id;
+                    const schedule = formatScheduleSummary(group);
+                    const manageable = canManageGroup(account, group.id);
+                    return (
+                      <div
+                        key={group.id}
+                        className={`px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                          isSelected ? 'bg-surface-2/70' : 'hover:bg-surface-2/40'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedGroup(isSelected ? 'ALL' : group.id)}
+                          className="min-w-0 flex-1 text-left flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3"
+                        >
+                          <span className="text-xs font-semibold text-ink truncate">
+                            {group.name}
+                          </span>
+                          <span className="text-[11px] text-ink-muted tabular-nums whitespace-nowrap">
+                            {group.allowedCount ?? 0} / {group.deviceCount ?? 0} allowed
+                          </span>
+                          {schedule ? (
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-subtle truncate">
+                              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{schedule}</span>
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-ink-subtle whitespace-nowrap">
+                              Always on
+                            </span>
+                          )}
+                        </button>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <ToggleSwitch
+                            checked={group.enabled}
+                            disabled={!manageable}
+                            onChange={(next) => handleToggleGroup(group, next)}
+                            label={`Enable group ${group.name}`}
+                            size="sm"
+                          />
+                          {manageable && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingGroup(group);
+                                setGroupModalOpen(true);
+                              }}
+                              aria-label={`Configure group ${group.name}`}
+                              className="h-8 px-2 inline-flex items-center gap-1 rounded-lg text-xs text-ink-muted hover:text-ink hover:bg-surface-hover shrink-0"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span className="hidden sm:inline">Edit</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
+      )}
+
+      {/* Selected Group Quick Bar (when filtering by a specific group) */}
+      {activeSelectedGroup && (
+        <div className="rounded-2xl card-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+            <span className="font-semibold text-ink truncate">{activeSelectedGroup.name}</span>
+            <span className="text-ink-muted tabular-nums">
+              {activeSelectedGroup.allowedCount ?? 0} / {activeSelectedGroup.deviceCount ?? 0} allowed
+            </span>
+            <span className="text-ink-subtle">
+              {formatScheduleSummary(activeSelectedGroup) ?? 'Always on'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ToggleSwitch
+              checked={activeSelectedGroup.enabled}
+              disabled={!canManageGroup(account, activeSelectedGroup.id)}
+              onChange={(next) => handleToggleGroup(activeSelectedGroup, next)}
+              label={`Enable group ${activeSelectedGroup.name}`}
+              size="sm"
+            />
+            {canManageGroup(account, activeSelectedGroup.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingGroup(activeSelectedGroup);
+                  setGroupModalOpen(true);
+                }}
+                className="h-8 px-2.5 rounded-lg border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center gap-1"
+              >
+                <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                <span>Edit</span>
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Search & Filters */}
@@ -324,12 +484,12 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <select
             aria-label="Filter by group"
             value={selectedGroup}
             onChange={(e) => setSelectedGroup(e.target.value)}
-            className="hidden sm:block h-9 rounded-xl border border-hairline-strong bg-surface px-3 text-xs font-medium text-ink"
+            className="h-10 sm:h-9 rounded-xl border border-hairline-strong bg-surface px-3 text-xs font-medium text-ink"
           >
             <option value="ALL">All Groups ({devices.length})</option>
             {groups.map((g) => (
@@ -411,8 +571,8 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                           <div className="inline-flex items-center gap-2.5">
                             <ToggleSwitch
                               checked={device.enabled}
-                              disabled={!manageable || busy}
-                              onChange={(next) => void handleToggleDevice(device, next)}
+                              disabled={!manageable}
+                              onChange={(next) => handleToggleDevice(device, next)}
                               label={`Toggle internet access for ${device.name}`}
                               size="sm"
                             />
@@ -492,8 +652,8 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
 
                       <ToggleSwitch
                         checked={device.enabled}
-                        disabled={!manageable || busy}
-                        onChange={(next) => void handleToggleDevice(device, next)}
+                        disabled={!manageable}
+                        onChange={(next) => handleToggleDevice(device, next)}
                         label={`Toggle internet access for ${device.name}`}
                       />
                     </div>

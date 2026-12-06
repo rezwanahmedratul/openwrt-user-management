@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { formatTimestamp } from '../lib/format';
 import type { AuditLog } from '../lib/types';
 
@@ -7,9 +7,18 @@ interface LogsPageProps {
   data: { items: AuditLog[]; total: number };
   targetType: string;
   search: string;
-  onFilterChange: (next: { targetType?: string; search?: string }) => void;
+  limit: number;
+  page: number;
+  onFilterChange: (next: {
+    targetType?: string;
+    search?: string;
+    limit?: number;
+    page?: number;
+  }) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
+
+const PAGE_LIMIT_OPTIONS = [10, 25, 50, 100] as const;
 
 const TARGET_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'ALL', label: 'All' },
@@ -47,6 +56,8 @@ export const LogsPage: React.FC<LogsPageProps> = ({
   data,
   targetType,
   search,
+  limit,
+  page,
   onFilterChange,
 }) => {
   const [searchInput, setSearchInput] = useState(search);
@@ -58,12 +69,15 @@ export const LogsPage: React.FC<LogsPageProps> = ({
   useEffect(() => {
     if (searchInput === search) return;
     const timer = window.setTimeout(() => {
-      onFilterChange({ targetType, search: searchInput });
+      onFilterChange({ targetType, search: searchInput, limit, page: 1 });
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [searchInput, search, targetType, onFilterChange]);
+  }, [searchInput, search, targetType, limit, onFilterChange]);
 
   const { items, total } = data;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const startIndex = total === 0 ? 0 : (page - 1) * limit + 1;
+  const endIndex = Math.min((page - 1) * limit + items.length, total);
 
   return (
     <div className="space-y-5 lg:space-y-6">
@@ -96,7 +110,9 @@ export const LogsPage: React.FC<LogsPageProps> = ({
               <button
                 key={filter.value}
                 type="button"
-                onClick={() => onFilterChange({ targetType: filter.value, search: searchInput })}
+                onClick={() =>
+                  onFilterChange({ targetType: filter.value, search: searchInput, limit, page: 1 })
+                }
                 className={`h-10 md:h-8 px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-accent bg-accent text-on-accent'
@@ -193,6 +209,79 @@ export const LogsPage: React.FC<LogsPageProps> = ({
               })}
             </div>
           </>
+        )}
+
+        {/* Pagination Footer */}
+        {(total > 0 || page > 1) && (
+          <div className="px-4 sm:px-5 py-3 border-t border-hairline bg-surface-2/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-3">
+              <span className="text-ink-subtle tabular-nums">
+                {total === 0 ? '0 events' : `Showing ${startIndex}–${endIndex} of ${total}`}
+              </span>
+              <label className="inline-flex items-center gap-2 text-ink-muted">
+                <span>Show</span>
+                <select
+                  aria-label="Logs per page"
+                  value={limit}
+                  onChange={(e) =>
+                    onFilterChange({
+                      targetType,
+                      search: searchInput,
+                      limit: Number(e.target.value),
+                      page: 1,
+                    })
+                  }
+                  className="h-8 rounded-lg border border-hairline-strong bg-canvas px-2 text-xs text-ink tabular-nums"
+                >
+                  {PAGE_LIMIT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() =>
+                  onFilterChange({
+                    targetType,
+                    search: searchInput,
+                    limit,
+                    page: Math.max(1, page - 1),
+                  })
+                }
+                className="h-9 sm:h-8 px-3 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Previous</span>
+              </button>
+
+              <span className="px-2 text-ink-muted tabular-nums whitespace-nowrap">
+                Page {page} of {totalPages}
+              </span>
+
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() =>
+                  onFilterChange({
+                    targetType,
+                    search: searchInput,
+                    limit,
+                    page: Math.min(totalPages, page + 1),
+                  })
+                }
+                className="h-9 sm:h-8 px-3 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <span>Next</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         )}
       </section>
     </div>

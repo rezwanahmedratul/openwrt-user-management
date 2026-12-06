@@ -320,26 +320,37 @@ export const api = {
 
   getAdminLogs: (params?: { limit?: number; offset?: number; targetType?: string; search?: string }) => {
     const qs = new URLSearchParams();
-    if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.offset) qs.set('offset', String(params.offset));
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
     if (params?.targetType && params.targetType !== 'ALL') qs.set('targetType', params.targetType);
     if (params?.search) qs.set('search', params.search);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiFetch<{ items: AuditLog[]; total: number }>(`/api/admin/logs${suffix}`);
   },
 
-  getAdminRouter: () =>
-    apiFetch<{
+  getAdminRouter: (params?: { limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{
       heartbeat: RouterHeartbeat | null;
       syncLogs: RouterSyncLog[];
+      syncTotal: number;
       latestPublished: PublishedConfigMeta | null;
-    }>('/api/admin/router'),
+    }>(`/api/admin/router${suffix}`);
+  },
 
-  simulateRouterSync: () =>
-    apiFetch<{
+  simulateRouterSync: (limit?: number) => {
+    const qs = new URLSearchParams();
+    if (limit !== undefined) qs.set('limit', String(limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{
       heartbeat: RouterHeartbeat | null;
       syncLogs: RouterSyncLog[];
+      syncTotal: number;
       latestPublished: PublishedConfigMeta | null;
       draftState: DraftStateSummary;
-    }>('/api/admin/router/simulate-sync', { method: 'POST' }),
+    }>(`/api/admin/router/simulate-sync${suffix}`, { method: 'POST' });
+  },
 };

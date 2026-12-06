@@ -39,6 +39,7 @@ import {
   listAuditLogs,
   listPublishedConfigVersions,
   listSyncLogs,
+  listSyncLogsPage,
   newId,
   writeAuditLog,
 } from './db.js';
@@ -1676,23 +1677,36 @@ async function dispatchApiRoute(
   }
 
   if (method === 'GET' && path === '/admin/logs') {
-    const limit = Number(url.searchParams.get('limit') ?? 50);
-    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const rawLimit = Number(url.searchParams.get('limit') ?? 10);
+    const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
+    const offset = Number.isFinite(rawOffset) ? rawOffset : 0;
     const targetType = url.searchParams.get('targetType') ?? 'ALL';
     const search = url.searchParams.get('search') ?? '';
     return jsonWithEtag(req, await listAuditLogs(db, { limit, offset, targetType, search }));
   }
 
   if (method === 'GET' && path === '/admin/router') {
-    const [heartbeat, syncLogs, latestPublished] = await Promise.all([
+    const rawLimit = Number(url.searchParams.get('limit') ?? 10);
+    const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
+    const offset = Number.isFinite(rawOffset) ? rawOffset : 0;
+    const [heartbeat, syncPage, latestPublished] = await Promise.all([
       getLatestHeartbeat(db),
-      listSyncLogs(db, 30),
+      listSyncLogsPage(db, { limit, offset }),
       getLatestPublishedMeta(db),
     ]);
-    return jsonWithEtag(req, { heartbeat, syncLogs, latestPublished });
+    return jsonWithEtag(req, {
+      heartbeat,
+      syncLogs: syncPage.items,
+      syncTotal: syncPage.total,
+      latestPublished,
+    });
   }
 
   if (method === 'POST' && path === '/admin/router/simulate-sync') {
+    const rawLimit = Number(url.searchParams.get('limit') ?? 10);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
     const latest = await getLatestPublishedMeta(db);
     if (!latest) {
       return jsonResponse({ error: 'No Published Config available yet' }, { status: 400 });
@@ -1731,11 +1745,18 @@ async function dispatchApiRoute(
       status: 'applied',
     });
 
+    const [heartbeat, syncPage, draftState] = await Promise.all([
+      getLatestHeartbeat(db),
+      listSyncLogsPage(db, { limit, offset: 0 }),
+      getDraftStateSummary(db, account),
+    ]);
+
     return jsonResponse({
-      heartbeat: await getLatestHeartbeat(db),
-      syncLogs: await listSyncLogs(db, 30),
+      heartbeat,
+      syncLogs: syncPage.items,
+      syncTotal: syncPage.total,
       latestPublished: latest,
-      draftState: await getDraftStateSummary(db, account),
+      draftState,
     });
   }
 

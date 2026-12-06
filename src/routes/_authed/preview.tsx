@@ -16,9 +16,22 @@ export const Route = createFileRoute('/_authed/preview')({
         api.getConfigVersions(),
       ]);
       updateDraftStateSnapshot(preview.draftState);
+
+      let previousPublished = null;
+      if (!preview.hasChanges && preview.published) {
+        const prevMeta = versionsRes.versions.find(
+          (v) => v.version < preview.published!.version
+        );
+        if (prevMeta) {
+          const prevRes = await api.getConfigVersion(prevMeta.version);
+          previousPublished = prevRes.version;
+        }
+      }
+
       return {
         preview,
         versions: versionsRes.versions,
+        previousPublished,
       };
     } catch (err) {
       handleLoaderError(err);
@@ -29,7 +42,7 @@ export const Route = createFileRoute('/_authed/preview')({
 });
 
 function PreviewRouteComponent() {
-  const { preview, versions } = Route.useLoaderData();
+  const { preview, versions, previousPublished } = Route.useLoaderData();
   const { account, draftState, busyAction, onPublish, onApplyConfigVersion, notify } =
     useAppContext();
 
@@ -40,6 +53,7 @@ function PreviewRouteComponent() {
       account={account}
       data={preview}
       versions={versions}
+      previousPublished={previousPublished}
       draftState={draftState}
       busyAction={busyAction}
       onPublish={onPublish}

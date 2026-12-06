@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardPaste, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import { canManageGroup, isAdmin } from '../lib/rbac';
 import type { Account, Device, DuplicateCheckResponse, Group } from '../lib/types';
 import { macToOctets, normalizeMac, parseSmartPaste, sanitizeEthersName } from '../lib/validators';
-import { MacSegmentInput } from './MacSegmentInput';
+import { MacSegmentInput, type MacSegmentInputHandle } from './MacSegmentInput';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface DeviceModalProps {
@@ -33,9 +33,8 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
   const [rawName, setRawName] = useState('');
   const [groupId, setGroupId] = useState<string>('');
   const [enabled, setEnabled] = useState(true);
-  const [pasteDrawerOpen, setPasteDrawerOpen] = useState(false);
-  const [pasteInput, setPasteInput] = useState('');
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  const macInputRef = useRef<MacSegmentInputHandle | null>(null);
 
   const [dupStatus, setDupStatus] = useState<DuplicateCheckResponse | null>(null);
   const [checkingDup, setCheckingDup] = useState(false);
@@ -59,11 +58,16 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
       setGroupId(initialGroup);
       setEnabled(true);
     }
-    setPasteDrawerOpen(false);
-    setPasteInput('');
     setPasteFeedback(null);
     setDupStatus(null);
     setError(null);
+
+    if (!device) {
+      const timer = window.setTimeout(() => {
+        macInputRef.current?.focusFirst();
+      }, 30);
+      return () => window.clearTimeout(timer);
+    }
   }, [open, device, defaultGroupId]);
 
   const combinedMac = octets.every((o) => /^[0-9A-Fa-f]{2}$/.test(o))
@@ -103,12 +107,33 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     };
   }, [open, combinedMac, sanitizedName, device?.id]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleWindowPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented) return;
+      const text = e.clipboardData?.getData('text');
+      if (!text) return;
+      const parsed = parseSmartPaste(text);
+      if (!parsed.mac) return;
+      e.preventDefault();
+      setOctets(parsed.octets);
+      if (parsed.name) {
+        setRawName(parsed.name);
+        setPasteFeedback(`Filled ${parsed.name}`);
+      } else {
+        setPasteFeedback(`Filled ${parsed.mac}`);
+      }
+    };
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [open]);
+
   if (!open) return null;
 
   const applyPasteText = (text: string) => {
     const parsed = parseSmartPaste(text);
     if (!parsed.mac) {
-      setPasteFeedback('No valid MAC found');
+      setPasteFeedback('No valid MAC found in clipboard');
       return;
     }
     setOctets(parsed.octets);
@@ -118,13 +143,21 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     } else {
       setPasteFeedback(`Filled ${parsed.mac}`);
     }
-    setPasteInput('');
-    setPasteDrawerOpen(false);
   };
 
   const handlePasteButton = async () => {
     setPasteFeedback(null);
-    if (navigator.clipboard && navigator.clipboard.readText) {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const isApple =
+      typeof navigator !== 'undefined' &&
+      /Mac|iPhone|iPad/i.test(navigator.platform || ua);
+    const isSafari =
+      /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua);
+    const isInIframe =
+      typeof window !== 'undefined' && window.self !== window.top;
+
+    // Safari inside an iframe displays a native "Paste" callout and resolves readText() to ""
+    if (!(isSafari && isInIframe) && navigator.clipboard && navigator.clipboard.readText) {
       try {
         const clip = await navigator.clipboard.readText();
         if (clip && clip.trim()) {
@@ -132,10 +165,17 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
           return;
         }
       } catch {
-        // Fall through to inline input
+        // Clipboard read permission denied or blocked by browser/iframe policy
       }
     }
-    setPasteDrawerOpen((prev) => !prev);
+
+    macInputRef.current?.focusFirst();
+    const isTouchDevice = /iPhone|iPad|iPod|Android/i.test(ua);
+    setPasteFeedback(
+      isTouchDevice
+        ? 'Tap box & choose Paste'
+        : `Press ${isApple ? '⌘V' : 'Ctrl+V'} to paste`
+    );
   };
 
   const macDuplicate = Boolean(combinedMac && dupStatus?.mac.exists);
@@ -233,33 +273,17 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
               </button>
             </div>
 
-            {pasteDrawerOpen && (
-              <div className="p-2.5 rounded-xl border border-hairline bg-surface-2 flex items-center gap-2">
-                <input
-                  id="smart-paste-line"
-                  type="text"
-                  aria-label="Paste MAC or ethers line"
-                  value={pasteInput}
-                  onChange={(e) => setPasteInput(e.target.value)}
-                  placeholder="AA:BB:CC:DD:EE:FF Name"
-                  className="flex-1 min-w-0 h-10 rounded-lg border border-hairline-strong bg-canvas px-3 font-mono text-xs text-ink placeholder:text-ink-subtle"
-                />
-                <button
-                  type="button"
-                  onClick={() => applyPasteText(pasteInput)}
-                  className="h-10 px-3.5 rounded-lg bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover whitespace-nowrap shrink-0"
-                >
-                  Apply
-                </button>
-              </div>
-            )}
-
             <MacSegmentInput
+              ref={macInputRef}
               octets={octets}
               onChange={setOctets}
-              onSmartPasteName={(parsedName) => {
-                if (!rawName.trim()) setRawName(parsedName);
-                setPasteFeedback(`Filled ${parsedName}`);
+              onSmartPaste={(parsed) => {
+                if (parsed.name) {
+                  setRawName(parsed.name);
+                  setPasteFeedback(`Filled ${parsed.name}`);
+                } else if (parsed.mac) {
+                  setPasteFeedback(`Filled ${parsed.mac}`);
+                }
               }}
             />
 

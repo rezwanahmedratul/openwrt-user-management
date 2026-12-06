@@ -690,7 +690,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-8 pb-24 lg:pb-12">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 lg:py-8 pb-24 lg:pb-12">
           {children}
         </main>
       </div>

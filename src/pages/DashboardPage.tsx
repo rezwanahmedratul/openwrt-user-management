@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ChevronRight, Clock, FileDiff, Wifi } from 'lucide-react';
 import { ToggleSwitch } from '../components/ToggleSwitch';
@@ -23,20 +23,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onInvalidate,
 }) => {
   const [data, setData] = useState<DashboardResponse>(initialData);
-  const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
+  const pendingOpsRef = useRef(0);
+  const groupQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const groupSeqRef = useRef<Map<string, number>>(new Map());
 
   const admin = isAdmin(account);
 
   useEffect(() => {
-    setData(initialData);
+    if (pendingOpsRef.current === 0) {
+      setData(initialData);
+    }
   }, [initialData]);
 
-  const handleToggleGroup = async (group: Group, nextEnabled: boolean) => {
-    const previous = data;
+  const handleToggleGroup = (group: Group, nextEnabled: boolean) => {
     const delta = nextEnabled ? 1 : -1;
+    const nextSeq = (groupSeqRef.current.get(group.id) ?? 0) + 1;
+    groupSeqRef.current.set(group.id, nextSeq);
+    pendingOpsRef.current += 1;
 
-    // Optimistic update: flip group switch and active count immediately
-    setTogglingIds((prev) => new Set(prev).add(group.id));
+    // Instant optimistic update: flip switch and active count without locking UI
     setData((curr) => ({
       ...curr,
       groups: curr.groups.map((g) =>
@@ -48,29 +53,49 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       },
     }));
 
-    try {
-      const res = await api.updateGroup(group.id, { enabled: nextEnabled });
-      onDraftStateChange(res.draftState);
-      setData((curr) => ({
-        ...curr,
-        draftState: res.draftState,
-        groups: curr.groups.map((g) =>
-          g.id === group.id && res.group ? res.group : g
-        ),
-      }));
-      onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
-      void onInvalidate();
-    } catch (err) {
-      // Roll back optimistic state on error
-      setData(previous);
-      onNotify(err instanceof ApiError ? err.message : 'Unable to update group', 'error');
-    } finally {
-      setTogglingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(group.id);
-        return next;
+    const prevChain = groupQueueRef.current.get(group.id) ?? Promise.resolve();
+    const task = prevChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const res = await api.updateGroup(group.id, { enabled: nextEnabled });
+          if (groupSeqRef.current.get(group.id) === nextSeq) {
+            onDraftStateChange(res.draftState);
+            setData((curr) => ({
+              ...curr,
+              draftState: res.draftState,
+              groups: curr.groups.map((g) =>
+                g.id === group.id && res.group ? res.group : g
+              ),
+            }));
+            onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
+          }
+        } catch (err) {
+          if (groupSeqRef.current.get(group.id) === nextSeq) {
+            setData((curr) => ({
+              ...curr,
+              groups: curr.groups.map((g) =>
+                g.id === group.id ? { ...g, enabled: !nextEnabled } : g
+              ),
+              stats: {
+                ...curr.stats,
+                activeGroups: Math.max(0, curr.stats.activeGroups - delta),
+              },
+            }));
+            onNotify(
+              err instanceof ApiError ? err.message : 'Unable to update group',
+              'error'
+            );
+          }
+        } finally {
+          pendingOpsRef.current = Math.max(0, pendingOpsRef.current - 1);
+          if (pendingOpsRef.current === 0) {
+            void onInvalidate();
+          }
+        }
       });
-    }
+
+    groupQueueRef.current.set(group.id, task);
   };
 
   const { stats, groups, heartbeat, recentActivity, draftState } = data;
@@ -263,8 +288,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       </span>
                       <ToggleSwitch
                         checked={group.enabled}
-                        disabled={!manageable || togglingIds.has(group.id)}
-                        onChange={(next) => void handleToggleGroup(group, next)}
+                        disabled={!manageable}
+                        onChange={(next) => handleToggleGroup(group, next)}
                         label={`Toggle group ${group.name}`}
                       />
                     </div>

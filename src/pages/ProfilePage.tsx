@@ -19,7 +19,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const admin = isAdmin(account);
 
   return (
-    <div className="space-y-6 max-w-2xl">
+    <div className="space-y-6">
       <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
         Account
       </h1>

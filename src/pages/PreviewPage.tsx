@@ -25,6 +25,7 @@ interface PreviewPageProps {
   account: Account;
   data: ConfigPreviewResponse;
   versions: PublishedConfigMeta[];
+  previousPublished?: PublishedConfig | null;
   draftState: DraftStateSummary;
   busyAction: 'undo' | 'redo' | 'publish' | 'apply' | null;
   onPublish: () => Promise<void>;
@@ -33,6 +34,7 @@ interface PreviewPageProps {
 }
 
 type FileTab = 'firewall' | 'ethers';
+type CardTab = FileTab | 'versions';
 type ViewMode = 'unified' | 'split' | 'draft' | 'published';
 
 interface UnifiedDiffRow {
@@ -117,13 +119,15 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   account,
   data,
   versions,
+  previousPublished = null,
   draftState,
   busyAction,
   onPublish,
   onApplyVersion,
   onNotify,
 }) => {
-  const [fileTab, setFileTab] = useState<FileTab>('firewall');
+  const [activeTab, setActiveTab] = useState<CardTab>('firewall');
+  const [lastConfigTab, setLastConfigTab] = useState<FileTab>('firewall');
   const [viewMode, setViewMode] = useState<ViewMode>('unified');
   const [changesOnly, setChangesOnly] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -140,24 +144,97 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   const isComparingHistorical =
     inspectedVersion !== null && inspectedVersion.version !== liveVersionNumber;
 
+  const activeFile: FileTab = activeTab === 'ethers' ? 'ethers' : lastConfigTab;
+
+  const selectTab = (tab: CardTab) => {
+    setActiveTab(tab);
+    if (tab === 'firewall' || tab === 'ethers') {
+      setLastConfigTab(tab);
+    }
+  };
+
   const draftText = useMemo(
-    () => (fileTab === 'firewall' ? data.draft.firewallText : data.draft.ethersText),
-    [data, fileTab]
+    () => (activeFile === 'firewall' ? data.draft.firewallText : data.draft.ethersText),
+    [data, activeFile]
   );
+
+  const currentPublishedText = useMemo(() => {
+    if (!data.published) return '';
+    return activeFile === 'firewall' ? data.published.firewallText : data.published.ethersText;
+  }, [data, activeFile]);
 
   const baselineText = useMemo(() => {
     if (inspectedVersion) {
-      return fileTab === 'firewall'
+      return activeFile === 'firewall'
         ? inspectedVersion.firewallText
         : inspectedVersion.ethersText;
     }
-    if (!data.published) return '';
-    return fileTab === 'firewall' ? data.published.firewallText : data.published.ethersText;
-  }, [data, fileTab, inspectedVersion]);
+    return currentPublishedText;
+  }, [activeFile, inspectedVersion, currentPublishedText]);
+
+  const compareOldText = useMemo(() => {
+    if (inspectedVersion) {
+      return activeFile === 'firewall'
+        ? inspectedVersion.firewallText
+        : inspectedVersion.ethersText;
+    }
+    if (data.hasChanges) {
+      return currentPublishedText;
+    }
+    if (previousPublished) {
+      return activeFile === 'firewall'
+        ? previousPublished.firewallText
+        : previousPublished.ethersText;
+    }
+    return currentPublishedText;
+  }, [activeFile, inspectedVersion, data.hasChanges, currentPublishedText, previousPublished]);
+
+  const compareNewText = useMemo(() => {
+    if (data.hasChanges || !data.published) {
+      return draftText;
+    }
+    return currentPublishedText;
+  }, [data.hasChanges, data.published, draftText, currentPublishedText]);
+
+  const comparisonMeta = useMemo(() => {
+    if (isComparingHistorical) {
+      return {
+        oldLabel: `Version v${baselineVersionNumber}`,
+        newLabel: data.hasChanges ? 'Draft' : `Current (v${liveVersionNumber})`,
+        summary: `v${baselineVersionNumber} → ${data.hasChanges ? 'Draft' : `v${liveVersionNumber}`}`,
+      };
+    }
+    if (data.hasChanges) {
+      return {
+        oldLabel: `Current (v${liveVersionNumber})`,
+        newLabel: 'Draft · Unsaved changes',
+        summary: `v${liveVersionNumber} → Draft`,
+      };
+    }
+    if (previousPublished && data.published) {
+      return {
+        oldLabel: `Previous (v${previousPublished.version})`,
+        newLabel: `Current (v${data.published.version})`,
+        summary: `v${previousPublished.version} → v${data.published.version}`,
+      };
+    }
+    return {
+      oldLabel: `Current (v${liveVersionNumber})`,
+      newLabel: 'Draft',
+      summary: null,
+    };
+  }, [
+    isComparingHistorical,
+    baselineVersionNumber,
+    data.hasChanges,
+    data.published,
+    liveVersionNumber,
+    previousPublished,
+  ]);
 
   const diffRows = useMemo(
-    () => buildUnifiedRows(baselineText, draftText),
-    [baselineText, draftText]
+    () => buildUnifiedRows(compareOldText, compareNewText),
+    [compareOldText, compareNewText]
   );
 
   const stats = useMemo(() => {
@@ -171,8 +248,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   }, [diffRows]);
 
   const visibleUnifiedRows = useMemo(() => {
-    if (changesOnly && (stats.added > 0 || stats.removed > 0)) {
-      return foldUnchangedRows(diffRows, 3);
+    if (changesOnly) {
+      if (stats.added === 0 && stats.removed === 0) {
+        return [];
+      }
+      return foldUnchangedRows(diffRows, 2);
     }
     return diffRows;
   }, [diffRows, changesOnly, stats.added, stats.removed]);
@@ -190,11 +270,17 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
 
   const handleDownload = () => {
     const content = viewMode === 'published' ? baselineText : draftText;
-    downloadTextFile(fileTab === 'firewall' ? 'firewall' : 'ethers', content);
+    downloadTextFile(activeFile === 'firewall' ? 'firewall' : 'ethers', content);
   };
 
-  const handleInspectVersion = async (version: number) => {
+  const handleCompareVersion = async (version: number) => {
     if (version === liveVersionNumber) {
+      setInspectedVersion(null);
+      setViewMode('published');
+      setActiveTab(lastConfigTab);
+      return;
+    }
+    if (inspectedVersion?.version === version) {
       setInspectedVersion(null);
       return;
     }
@@ -205,6 +291,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
       if (viewMode === 'draft') {
         setViewMode('unified');
       }
+      setActiveTab(lastConfigTab);
     } catch (err) {
       onNotify(
         err instanceof ApiError ? err.message : `Unable to load v${version}`,
@@ -234,265 +321,281 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
     draftState.canRedo;
 
   return (
-    <div className="space-y-5 lg:space-y-6">
+    <div className="space-y-4 lg:space-y-5">
       {/* Header & Actions */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
             Config
           </h1>
-          <span className="text-xs text-ink-subtle tabular-nums">
-            {data.published
-              ? `Published v${data.published.version}${
-                  data.published.publishedByName ? ` by ${data.published.publishedByName}` : ''
-                } · ${formatRelativeTime(data.published.createdAt)}`
-              : 'Not published yet'}
-          </span>
           {isComparingHistorical && (
             <button
               type="button"
               onClick={() => setInspectedVersion(null)}
               className="text-xs font-medium text-ink underline underline-offset-4 hover:text-ink-muted whitespace-nowrap"
             >
-              Comparing v{baselineVersionNumber} vs Draft · Reset to Live
+              Comparing v{baselineVersionNumber} · Back to current
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {activeTab !== 'versions' && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                className="h-10 sm:h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="h-10 sm:h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Download</span>
+              </button>
+            </>
+          )}
           {publishAllowed && data.hasChanges && (
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={() => void onPublish()}
-              className="col-span-2 sm:col-span-1 sm:order-3 h-12 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-sm sm:text-xs font-semibold hover:bg-accent-hover disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="h-10 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
-              <Upload className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Publish v{(data.published?.version ?? 0) + 1}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="sm:order-1 h-11 sm:h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="sm:order-2 h-11 sm:h-9 px-3.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Download</span>
-          </button>
         </div>
       </div>
 
-      {/* File Selector + Diff Mode Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="grid grid-cols-2 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
-          {(['firewall', 'ethers'] as const).map((tab) => {
-            const active = fileTab === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setFileTab(tab)}
-                className={`h-10 lg:h-8 px-3.5 rounded-lg text-xs font-mono font-medium transition-colors whitespace-nowrap ${
-                  active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                {tab === 'firewall' ? 'firewall' : 'ethers'}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5">
-          <div className="text-xs font-mono tabular-nums text-ink-muted">
-            <span className="text-status-ok">+{stats.added}</span>
-            {' / '}
-            <span className="text-status-err">-{stats.removed}</span>
-            {' · '}
-            <span title={data.draft.hash}>{data.draft.hash.slice(0, 10)}</span>
-          </div>
-
-          {viewMode === 'unified' && (stats.added > 0 || stats.removed > 0) && (
-            <button
-              type="button"
-              onClick={() => setChangesOnly((prev) => !prev)}
-              className="h-9 lg:h-8 px-3 rounded-xl border border-hairline bg-surface text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap"
-            >
-              {changesOnly ? 'Full file' : 'Changes only'}
-            </button>
-          )}
-
-          <div className="w-full sm:w-auto grid grid-cols-3 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
+      {/* Unified Single Card: Firewall, Ethers, Versions */}
+      <section className="rounded-2xl card-surface overflow-hidden">
+        <div className="px-3 sm:px-4 py-2.5 border-b border-hairline bg-surface-2/50 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Config sections"
+            className="grid grid-cols-3 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2"
+          >
             {(
               [
-                ['unified', 'Diff'],
-                ['split', 'Split'],
-                ['draft', 'Draft'],
-                ['published', isComparingHistorical ? `v${baselineVersionNumber}` : 'Live'],
+                { id: 'firewall', label: 'Firewall' },
+                { id: 'ethers', label: 'Ethers' },
+                { id: 'versions', label: `Versions (${versions.length})` },
               ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setViewMode(key)}
-                className={`${key === 'split' ? 'hidden lg:inline-flex' : 'inline-flex'} items-center justify-center h-9 lg:h-7 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                  viewMode === key
-                    ? 'bg-accent text-on-accent'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={active}
+                  type="button"
+                  onClick={() => selectTab(tab.id)}
+                  className={`h-9 lg:h-8 px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-surface text-ink shadow-xs font-semibold'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
-        </div>
-      </div>
 
-      {/* Code / Diff Surface */}
-      <section className="rounded-2xl card-surface overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-hairline bg-surface-2/50 flex items-center justify-between text-xs font-mono text-ink-muted">
-          <span>{fileTab === 'firewall' ? '/etc/config/firewall' : '/etc/ethers'}</span>
-          <span>
-            {isComparingHistorical
-              ? `v${baselineVersionNumber} → Draft`
-              : data.hasChanges
-                ? 'Modified'
-                : 'Synced'}
-          </span>
-        </div>
-
-        {viewMode === 'unified' && (
-          <div className="overflow-x-auto font-mono text-xs leading-6">
-            {visibleUnifiedRows.length === 0 ? (
-              <div className="p-6 text-ink-muted">Empty file.</div>
-            ) : (
-              <table className="w-full border-collapse">
-                <tbody>
-                  {visibleUnifiedRows.map((row, idx) =>
-                    row.type === 'hunk' ? (
-                      <tr key={idx} className="bg-surface-2/80 border-y border-hairline">
-                        <td
-                          colSpan={4}
-                          className="px-4 py-1 text-[11px] text-ink-subtle text-center select-none"
-                        >
-                          {row.text}
-                        </td>
-                      </tr>
-                    ) : (
-                      <tr
-                        key={idx}
-                        className={
-                          row.type === 'added'
-                            ? 'diff-add'
-                            : row.type === 'removed'
-                              ? 'diff-del'
-                              : ''
-                        }
-                      >
-                        <td className="w-9 px-2 text-right select-none text-ink-subtle border-r border-hairline tabular-nums">
-                          {row.oldLine ?? ''}
-                        </td>
-                        <td className="w-9 px-2 text-right select-none text-ink-subtle border-r border-hairline tabular-nums">
-                          {row.newLine ?? ''}
-                        </td>
-                        <td
-                          className={`w-6 text-center select-none font-semibold ${
-                            row.type === 'added'
-                              ? 'text-status-ok'
-                              : row.type === 'removed'
-                                ? 'text-status-err'
-                                : 'text-ink-subtle'
-                          }`}
-                        >
-                          {row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' '}
-                        </td>
-                        <td className="px-3 whitespace-pre text-ink">{row.text}</td>
-                      </tr>
-                    )
+          {activeTab !== 'versions' && (
+            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
+              {stats.added > 0 || stats.removed > 0 ? (
+                <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
+                  {comparisonMeta.summary && (
+                    <span className="text-ink-subtle">{comparisonMeta.summary}</span>
                   )}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
+                  <span className="font-mono">
+                    <span className="text-status-ok">+{stats.added}</span>
+                    {' / '}
+                    <span className="text-status-err">-{stats.removed}</span>
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-ink-subtle">
+                  {comparisonMeta.summary ? `${comparisonMeta.summary} · No changes` : 'No changes'}
+                </span>
+              )}
 
-        {viewMode === 'split' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
-            <div className="overflow-x-auto">
-              <div className="px-4 py-2 border-b border-hairline bg-surface-2/50 text-xs font-medium text-ink-muted">
-                {isComparingHistorical ? `Version v${baselineVersionNumber}` : `Live (v${liveVersionNumber})`}
+              {viewMode === 'unified' && (
+                <button
+                  type="button"
+                  onClick={() => setChangesOnly((prev) => !prev)}
+                  className="h-9 lg:h-8 px-3 rounded-xl border border-hairline bg-surface text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap"
+                >
+                  {changesOnly ? 'Full file' : 'Changes only'}
+                </button>
+              )}
+
+              <div className="w-full sm:w-auto grid grid-cols-3 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
+                {(
+                  [
+                    ['unified', 'Changes'],
+                    ['split', 'Split'],
+                    ['draft', 'Draft'],
+                    [
+                      'published',
+                      isComparingHistorical ? `v${baselineVersionNumber}` : 'Current',
+                    ],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setViewMode(key)}
+                    className={`${
+                      key === 'split' ? 'hidden lg:inline-flex' : 'inline-flex'
+                    } items-center justify-center h-8 lg:h-7 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      viewMode === key
+                        ? 'bg-accent text-on-accent'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
-              <pre className="p-4 font-mono text-xs leading-6 text-ink-muted whitespace-pre">
-                {baselineText || '(empty)'}
-              </pre>
             </div>
-            <div className="overflow-x-auto">
-              <div className="px-4 py-2 border-b border-hairline bg-surface-2/50 text-xs font-medium text-ink">
-                Draft {data.hasChanges ? '· Modified' : ''}
-              </div>
-              <pre className="p-4 font-mono text-xs leading-6 text-ink whitespace-pre">
-                {draftText || '(empty)'}
-              </pre>
-            </div>
-          </div>
-        )}
-
-        {(viewMode === 'draft' || viewMode === 'published') && (
-          <div className="overflow-x-auto font-mono text-xs leading-6">
-            <table className="w-full border-collapse">
-              <tbody>
-                {(viewMode === 'draft' ? draftText : baselineText)
-                  .split('\n')
-                  .map((line, i) => (
-                    <tr key={i} className="hover:bg-surface-2/40">
-                      <td className="w-11 px-3 text-right select-none text-ink-subtle border-r border-hairline tabular-nums">
-                        {i + 1}
-                      </td>
-                      <td className="px-4 whitespace-pre text-ink">{line}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* Published Config Version History */}
-      <section className="rounded-2xl card-surface overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-ink">Published Versions</h2>
-            <p className="text-xs text-ink-subtle mt-0.5">
-              Inspect past configurations or restore a previous version as a new release.
-            </p>
-          </div>
-          <span className="text-xs text-ink-subtle tabular-nums whitespace-nowrap">
-            {versions.length} version{versions.length === 1 ? '' : 's'}
-          </span>
+          )}
         </div>
 
-        {versions.length === 0 ? (
+        {activeTab !== 'versions' ? (
+          <>
+            {viewMode === 'unified' && (
+              <div className="max-h-[68vh] overflow-auto font-mono text-xs leading-6">
+                {visibleUnifiedRows.length === 0 ? (
+                  <div className="p-8 text-center space-y-2.5 font-sans">
+                    <p className="text-xs text-ink-muted">
+                      {comparisonMeta.summary
+                        ? `No differences in ${activeFile} (${comparisonMeta.summary}).`
+                        : 'No changes to show.'}
+                    </p>
+                    {diffRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setChangesOnly(false)}
+                        className="h-8 px-3 rounded-lg border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover"
+                      >
+                        Show full file
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <table className="w-full border-collapse">
+                    <tbody>
+                      {visibleUnifiedRows.map((row, idx) =>
+                        row.type === 'hunk' ? (
+                          <tr key={idx} className="bg-surface-2/80 border-y border-hairline">
+                            <td
+                              colSpan={4}
+                              className="px-4 py-1 text-[11px] font-sans text-ink-subtle text-center select-none"
+                            >
+                              {row.text}
+                            </td>
+                          </tr>
+                        ) : (
+                          <tr
+                            key={idx}
+                            className={
+                              row.type === 'added'
+                                ? 'diff-add'
+                                : row.type === 'removed'
+                                  ? 'diff-del'
+                                  : ''
+                            }
+                          >
+                            <td className="w-9 px-2 text-right select-none text-ink-subtle border-r border-hairline tabular-nums">
+                              {row.oldLine ?? ''}
+                            </td>
+                            <td className="w-9 px-2 text-right select-none text-ink-subtle border-r border-hairline tabular-nums">
+                              {row.newLine ?? ''}
+                            </td>
+                            <td
+                              className={`w-6 text-center select-none font-semibold ${
+                                row.type === 'added'
+                                  ? 'text-status-ok'
+                                  : row.type === 'removed'
+                                    ? 'text-status-err'
+                                    : 'text-ink-subtle'
+                              }`}
+                            >
+                              {row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' '}
+                            </td>
+                            <td className="px-3 whitespace-pre text-ink">{row.text}</td>
+                          </tr>
+                        )
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+
+            {viewMode === 'split' && (
+              <div className="max-h-[68vh] overflow-y-auto grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
+                <div className="overflow-x-auto">
+                  <div className="sticky top-0 z-10 px-4 py-2 border-b border-hairline bg-surface-2/90 backdrop-blur-xs text-xs font-medium text-ink-muted">
+                    {comparisonMeta.oldLabel}
+                  </div>
+                  <pre className="p-4 font-mono text-xs leading-6 text-ink-muted whitespace-pre">
+                    {compareOldText || '(empty)'}
+                  </pre>
+                </div>
+                <div className="overflow-x-auto">
+                  <div className="sticky top-0 z-10 px-4 py-2 border-b border-hairline bg-surface-2/90 backdrop-blur-xs text-xs font-medium text-ink">
+                    {comparisonMeta.newLabel}
+                  </div>
+                  <pre className="p-4 font-mono text-xs leading-6 text-ink whitespace-pre">
+                    {compareNewText || '(empty)'}
+                  </pre>
+                </div>
+              </div>
+            )}
+
+            {(viewMode === 'draft' || viewMode === 'published') && (
+              <div className="max-h-[68vh] overflow-auto font-mono text-xs leading-6">
+                <table className="w-full border-collapse">
+                  <tbody>
+                    {(viewMode === 'draft' ? draftText : baselineText)
+                      .split('\n')
+                      .map((line, i) => (
+                        <tr key={i} className="hover:bg-surface-2/40">
+                          <td className="w-11 px-3 text-right select-none text-ink-subtle border-r border-hairline tabular-nums">
+                            {i + 1}
+                          </td>
+                          <td className="px-4 whitespace-pre text-ink">{line}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        ) : versions.length === 0 ? (
           <div className="p-6 text-xs text-ink-muted">No published versions yet.</div>
         ) : (
-          <div className="divide-y divide-hairline">
+          <div className="max-h-[68vh] overflow-y-auto divide-y divide-hairline">
             {versions.map((v) => {
               const isLive = v.version === liveVersionNumber;
-              const isInspected = baselineVersionNumber === v.version;
+              const isComparingThis =
+                isComparingHistorical && baselineVersionNumber === v.version;
               const canApplyThisVersion =
-                admin &&
-                Boolean(v.restorable) &&
-                (!isLive || hasPendingDraft);
+                admin && Boolean(v.restorable) && (!isLive || hasPendingDraft);
 
               return (
                 <div
@@ -501,11 +604,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <span className="font-mono font-semibold text-ink tabular-nums">
+                      <span className="font-semibold text-ink tabular-nums">
                         v{v.version}
                       </span>
                       {isLive && (
-                        <span className="font-medium text-status-ok">Live</span>
+                        <span className="font-medium text-status-ok">Current</span>
                       )}
                       {v.restoredFromVersion && (
                         <>
@@ -517,21 +620,9 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                           </span>
                         </>
                       )}
-                      {!v.restorable && (
-                        <>
-                          <span aria-hidden="true" className="text-ink-subtle">
-                            ·
-                          </span>
-                          <span className="text-ink-subtle">View only (pre-snapshot)</span>
-                        </>
-                      )}
                     </div>
                     <div className="text-xs text-ink-subtle flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                      <span className="font-mono" title={v.hash}>
-                        {v.hash.slice(0, 10)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{v.publishedByName ?? v.publishedByLabel ?? 'Deleted account'}</span>
+                      <span>{v.publishedByName ?? v.publishedByLabel ?? 'Unknown user'}</span>
                       <span aria-hidden="true">·</span>
                       <span title={v.createdAt}>{formatRelativeTime(v.createdAt)}</span>
                     </div>
@@ -541,9 +632,9 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                     <button
                       type="button"
                       disabled={loadingVersionNum === v.version}
-                      onClick={() => void handleInspectVersion(v.version)}
+                      onClick={() => void handleCompareVersion(v.version)}
                       className={`h-10 sm:h-8 px-3 rounded-xl border text-xs inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                        isInspected
+                        isComparingThis
                           ? 'border-accent bg-accent text-on-accent font-semibold hover:bg-accent-hover'
                           : 'border-hairline-strong bg-surface text-ink font-medium hover:bg-surface-hover'
                       }`}
@@ -552,9 +643,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                       <span>
                         {loadingVersionNum === v.version
                           ? 'Loading…'
-                          : isInspected
+                          : isComparingThis
                             ? 'Comparing'
-                            : 'Inspect'}
+                            : isLive
+                              ? 'View'
+                              : 'Compare'}
                       </span>
                     </button>
 
@@ -564,9 +657,9 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                         disabled={!canApplyThisVersion || busyAction !== null}
                         title={
                           !v.restorable
-                            ? 'This legacy version has no restorable state snapshot'
+                            ? 'This older version cannot be restored'
                             : isLive && !hasPendingDraft
-                              ? 'Already the active live configuration'
+                              ? 'This is already the current version'
                               : `Restore v${v.version} as v${liveVersionNumber + 1}`
                         }
                         onClick={() => setConfirmApplyMeta(v)}
@@ -600,7 +693,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
           >
             <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">
               <h2 className="text-sm font-semibold text-ink tabular-nums">
-                Apply Config v{confirmApplyMeta.version}?
+                Apply v{confirmApplyMeta.version}?
               </h2>
               <button
                 type="button"
@@ -615,22 +708,19 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
 
             <div className="p-5 space-y-3 text-xs text-ink-muted leading-relaxed">
               <p>
-                This will restore all <strong className="text-ink">DEVICE</strong>s,{' '}
-                <strong className="text-ink">Group</strong>s, schedules,{' '}
-                <strong className="text-ink">Base Firewall Template</strong>, and{' '}
-                <strong className="text-ink">Allow All Mode</strong> to the exact state of{' '}
-                <span className="font-mono text-ink">v{confirmApplyMeta.version}</span>, and
-                immediately publish <span className="font-mono text-ink">v{liveVersionNumber + 1}</span>{' '}
-                for your OpenWrt router to apply.
+                This will restore all devices, groups, schedules, and settings back to{' '}
+                <span className="font-semibold text-ink">v{confirmApplyMeta.version}</span>, and
+                publish it as{' '}
+                <span className="font-semibold text-ink">v{liveVersionNumber + 1}</span>.
               </p>
 
               {hasPendingDraft && (
                 <div className="p-3 rounded-xl border border-hairline-strong bg-surface-2 flex items-start gap-2.5 text-status-warn">
                   <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
-                    You have {draftState.pendingActionCount} pending unpublished draft change
-                    {draftState.pendingActionCount === 1 ? '' : 's'} (and undo/redo history).
-                    Applying v{confirmApplyMeta.version} will discard them.
+                    You have {draftState.pendingActionCount} unsaved change
+                    {draftState.pendingActionCount === 1 ? '' : 's'}. Applying v
+                    {confirmApplyMeta.version} will discard them.
                   </span>
                 </div>
               )}

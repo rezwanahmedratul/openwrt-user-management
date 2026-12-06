@@ -34,7 +34,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
         e.stopPropagation();
         if (!disabled) onChange(!checked);
       }}
-      className={`relative inline-flex shrink-0 items-center justify-start rounded-full border transition-colors duration-150 ${trackSize} ${
+      className={`relative inline-flex shrink-0 items-center justify-start rounded-full border transition-colors duration-75 ease-out touch-manipulation select-none ${trackSize} ${
         checked
           ? 'border-accent bg-accent'
           : 'border-hairline-strong bg-surface-2'
@@ -44,7 +44,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       <span aria-hidden="true" className="absolute -inset-2 sm:-inset-1" />
       <span
         aria-hidden="true"
-        className={`pointer-events-none inline-block rounded-full transition-transform duration-150 ${thumbSize} ${translate} ${
+        className={`pointer-events-none inline-block rounded-full transition-transform duration-75 ease-out will-change-transform ${thumbSize} ${translate} ${
           checked ? 'bg-on-accent' : 'bg-ink-muted'
         }`}
       />

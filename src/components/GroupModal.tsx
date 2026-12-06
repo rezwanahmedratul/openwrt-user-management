@@ -182,7 +182,7 @@ export const GroupModal: React.FC<GroupModalProps> = ({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Optional"
-                className="w-full h-12 sm:h-10 rounded-xl border border-hairline-strong bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-subtle focus:border-brand transition-colors"
+                className="w-full h-12 sm:h-10 rounded-xl border border-hairline-strong bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none! focus-visible:outline-none! transition-colors"
               />
             </div>
           </div>

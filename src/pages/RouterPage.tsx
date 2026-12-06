@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronDown, Copy, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import {
   formatDiskFreeKB,
@@ -18,21 +18,31 @@ interface RouterPageProps {
   initialData: {
     heartbeat: RouterHeartbeat | null;
     syncLogs: RouterSyncLog[];
+    syncTotal: number;
     latestPublished: PublishedConfigMeta | null;
   };
+  limit: number;
+  page: number;
+  onPaginationChange: (next: { limit?: number; page?: number }) => void;
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
   onInvalidate: () => Promise<void>;
 }
 
+const SYNC_LIMIT_OPTIONS = [5, 10, 25, 50] as const;
+
 export const RouterPage: React.FC<RouterPageProps> = ({
   initialData,
+  limit,
+  page,
+  onPaginationChange,
   onDraftStateChange,
   onNotify,
   onInvalidate,
 }) => {
   const [heartbeat, setHeartbeat] = useState<RouterHeartbeat | null>(initialData.heartbeat);
   const [syncLogs, setSyncLogs] = useState<RouterSyncLog[]>(initialData.syncLogs);
+  const [syncTotal, setSyncTotal] = useState<number>(initialData.syncTotal);
   const [latestPublished, setLatestPublished] = useState<PublishedConfigMeta | null>(
     initialData.latestPublished
   );
@@ -43,16 +53,21 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   useEffect(() => {
     setHeartbeat(initialData.heartbeat);
     setSyncLogs(initialData.syncLogs);
+    setSyncTotal(initialData.syncTotal);
     setLatestPublished(initialData.latestPublished);
   }, [initialData]);
 
   const handleSimulateSync = async () => {
     setSimulating(true);
     try {
-      const res = await api.simulateRouterSync();
+      const res = await api.simulateRouterSync(limit);
       setHeartbeat(res.heartbeat);
       setSyncLogs(res.syncLogs);
+      setSyncTotal(res.syncTotal);
       setLatestPublished(res.latestPublished);
+      if (page !== 1) {
+        onPaginationChange({ limit, page: 1 });
+      }
       onDraftStateChange(res.draftState);
       onNotify(`Synced v${res.latestPublished?.version ?? 0}`);
       void onInvalidate();
@@ -63,15 +78,13 @@ export const RouterPage: React.FC<RouterPageProps> = ({
     }
   };
 
-  const panelUrl =
-    typeof window !== 'undefined' ? window.location.origin : 'https://your-panel.example.com';
   const setupSnippet = `chmod +x /root/sync-config.sh
 
 # /etc/crontabs/root
-*/5 * * * * ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh >> /tmp/sync-config.log 2>&1
+*/5 * * * * /root/sync-config.sh >> /tmp/sync-config.log 2>&1
 
 # Test heartbeat
-ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh heartbeat`;
+/root/sync-config.sh heartbeat`;
 
   const handleCopySnippet = async () => {
     try {
@@ -87,6 +100,10 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
     heartbeat !== null &&
     latestPublished !== null &&
     heartbeat.configVersion === latestPublished.version;
+
+  const totalPages = Math.max(1, Math.ceil(syncTotal / limit));
+  const startIndex = syncTotal === 0 ? 0 : (page - 1) * limit + 1;
+  const endIndex = Math.min((page - 1) * limit + syncLogs.length, syncTotal);
 
   return (
     <div className="space-y-6">
@@ -171,7 +188,7 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
       <section className="rounded-2xl card-surface overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">Sync History</h2>
-          <span className="text-xs text-ink-subtle tabular-nums">{syncLogs.length}</span>
+          <span className="text-xs text-ink-subtle tabular-nums">{syncTotal}</span>
         </div>
 
         {syncLogs.length === 0 ? (
@@ -246,6 +263,66 @@ ACCESS_MANAGER_URL="${panelUrl}" ROUTER_SECRET="<SECRET>" /root/sync-config.sh h
               ))}
             </div>
           </>
+        )}
+
+        {/* Pagination Footer */}
+        {(syncTotal > 0 || page > 1) && (
+          <div className="px-4 sm:px-5 py-3 border-t border-hairline bg-surface-2/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-3">
+              <span className="text-ink-subtle tabular-nums">
+                {syncTotal === 0
+                  ? '0 sync events'
+                  : `Showing ${startIndex}–${endIndex} of ${syncTotal}`}
+              </span>
+              <label className="inline-flex items-center gap-2 text-ink-muted">
+                <span>Show</span>
+                <select
+                  aria-label="Sync history rows per page"
+                  value={limit}
+                  onChange={(e) =>
+                    onPaginationChange({ limit: Number(e.target.value), page: 1 })
+                  }
+                  className="h-8 rounded-lg border border-hairline-strong bg-canvas px-2 text-xs text-ink tabular-nums"
+                >
+                  {SYNC_LIMIT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() =>
+                  onPaginationChange({ limit, page: Math.max(1, page - 1) })
+                }
+                className="h-9 sm:h-8 px-3 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Previous</span>
+              </button>
+
+              <span className="px-2 text-ink-muted tabular-nums whitespace-nowrap">
+                Page {page} of {totalPages}
+              </span>
+
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() =>
+                  onPaginationChange({ limit, page: Math.min(totalPages, page + 1) })
+                }
+                className="h-9 sm:h-8 px-3 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <span>Next</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         )}
       </section>
 

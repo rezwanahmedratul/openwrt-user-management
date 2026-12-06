@@ -853,9 +853,10 @@ export async function getLatestHeartbeat(db: DbQueryClient): Promise<RouterHeart
 }
 
 export async function listSyncLogs(db: DbQueryClient, limit = 50): Promise<RouterSyncLog[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 100) : 50;
   const rows = await db.queryAll<Record<string, unknown>>(
     'SELECT * FROM router_sync_logs ORDER BY created_at DESC LIMIT ?',
-    [limit]
+    [safeLimit]
   );
   return rows.map((r) => ({
     id: String(r.id),
@@ -864,6 +865,35 @@ export async function listSyncLogs(db: DbQueryClient, limit = 50): Promise<Route
     error: r.error ? String(r.error) : null,
     createdAt: toIsoString(r.created_at),
   }));
+}
+
+export async function listSyncLogsPage(
+  db: DbQueryClient,
+  options: { limit?: number; offset?: number } = {}
+): Promise<{ items: RouterSyncLog[]; total: number }> {
+  const rawLimit = options.limit ?? 10;
+  const rawOffset = options.offset ?? 0;
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100) : 10;
+  const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0;
+
+  const totalRow = await db.queryOne<{ cnt: number | string }>(
+    'SELECT COUNT(*) as cnt FROM router_sync_logs'
+  );
+  const rows = await db.queryAll<Record<string, unknown>>(
+    'SELECT * FROM router_sync_logs ORDER BY created_at DESC LIMIT ? OFFSET ?',
+    [limit, offset]
+  );
+
+  return {
+    total: Number(totalRow?.cnt ?? 0),
+    items: rows.map((r) => ({
+      id: String(r.id),
+      version: Number(r.version),
+      status: String(r.status) as SyncStatus,
+      error: r.error ? String(r.error) : null,
+      createdAt: toIsoString(r.created_at),
+    })),
+  };
 }
 
 export async function writeAuditLog(
@@ -897,8 +927,10 @@ export async function listAuditLogs(
   db: DbQueryClient,
   options: { limit?: number; offset?: number; targetType?: string; search?: string } = {}
 ): Promise<{ items: AuditLog[]; total: number }> {
-  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
-  const offset = Math.max(options.offset ?? 0, 0);
+  const rawLimit = options.limit ?? 10;
+  const rawOffset = options.offset ?? 0;
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 10;
+  const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0;
   const conditions: string[] = [];
   const params: SqlParam[] = [];
 
