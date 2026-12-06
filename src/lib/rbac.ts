@@ -1,0 +1,94 @@
+import type { Account, DraftAction, DuplicateFieldStatus } from './types';
+
+export function isAdmin(account: Pick<Account, 'role'>): boolean {
+  return account.role === 'ADMIN';
+}
+
+export function getAccessibleGroupIds(account: Pick<Account, 'role' | 'groupPermissions'>): string[] | 'ALL' {
+  if (account.role === 'ADMIN') return 'ALL';
+  return account.groupPermissions.map((p) => p.groupId);
+}
+
+export function getManageableGroupIds(account: Pick<Account, 'role' | 'groupPermissions'>): string[] | 'ALL' {
+  if (account.role === 'ADMIN') return 'ALL';
+  return account.groupPermissions
+    .filter((p) => p.permission === 'MANAGE')
+    .map((p) => p.groupId);
+}
+
+export function canViewGroup(
+  account: Pick<Account, 'role' | 'groupPermissions'>,
+  groupId: string | null
+): boolean {
+  if (account.role === 'ADMIN') return true;
+  if (groupId === null) return false; // Ungrouped is ADMIN-only
+  return account.groupPermissions.some((p) => p.groupId === groupId);
+}
+
+export function canManageGroup(
+  account: Pick<Account, 'role' | 'groupPermissions'>,
+  groupId: string | null
+): boolean {
+  if (account.role === 'ADMIN') return true;
+  if (groupId === null) return false; // Ungrouped is ADMIN-only
+  return account.groupPermissions.some(
+    (p) => p.groupId === groupId && p.permission === 'MANAGE'
+  );
+}
+
+export function canPublish(account: Pick<Account, 'role' | 'groupPermissions'>): boolean {
+  if (account.role === 'ADMIN') return true;
+  return account.groupPermissions.some((p) => p.permission === 'MANAGE');
+}
+
+export function canUndoRedoAction(
+  account: Pick<Account, 'id' | 'role'>,
+  action: Pick<DraftAction, 'actorId'>
+): boolean {
+  if (account.role === 'ADMIN') return true;
+  return action.actorId === account.id;
+}
+
+export interface DuplicateMatchInput {
+  id: string;
+  name: string;
+  groupId: string | null;
+  groupName: string | null;
+}
+
+/**
+ * Formats duplicate check responses while preserving MEMBER privacy:
+ * - ADMIN and MEMBERs with access to the matched group see full match details.
+ * - MEMBERs without access to the matched group only see "Already exists in another group".
+ */
+export function formatDuplicateResult(
+  account: Pick<Account, 'role' | 'groupPermissions'>,
+  match: DuplicateMatchInput | null,
+  availableLabel: string
+): DuplicateFieldStatus {
+  if (!match) {
+    return {
+      exists: false,
+      hidden: false,
+      message: availableLabel,
+    };
+  }
+
+  if (canViewGroup(account, match.groupId)) {
+    const location = match.groupName ? `in ${match.groupName}` : 'in Ungrouped';
+    return {
+      exists: true,
+      hidden: false,
+      message: `Already exists (${match.name} ${location})`,
+      deviceId: match.id,
+      deviceName: match.name,
+      groupName: match.groupName,
+    };
+  }
+
+  return {
+    exists: true,
+    hidden: true,
+    message: 'Already exists in another group',
+  };
+}

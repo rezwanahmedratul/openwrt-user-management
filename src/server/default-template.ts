@@ -1,0 +1,127 @@
+export const DEFAULT_BASE_FIREWALL_TEMPLATE = `config defaults
+\toption input 'REJECT'
+\toption output 'ACCEPT'
+\toption forward 'REJECT'
+\toption flow_offloading '1'
+\toption flow_offloading_hw '1'
+\toption fullcone '1'
+\toption synflood_protect '1'
+
+config zone
+\toption name 'lan'
+\toption input 'ACCEPT'
+\toption output 'ACCEPT'
+\toption forward 'ACCEPT'
+\tlist network 'lan'
+
+config rule
+\toption name 'Allow-DHCP-Renew'
+\toption src 'wan'
+\toption proto 'udp'
+\toption dest_port '68'
+\toption target 'ACCEPT'
+\toption family 'ipv4'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-Ping'
+\toption src 'wan'
+\toption proto 'icmp'
+\toption icmp_type 'echo-request'
+\toption family 'ipv4'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-IGMP'
+\toption src 'wan'
+\toption proto 'igmp'
+\toption family 'ipv4'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-DHCPv6'
+\toption src 'wan'
+\toption proto 'udp'
+\toption dest_port '546'
+\toption family 'ipv6'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-MLD'
+\toption src 'wan'
+\toption proto 'icmp'
+\toption src_ip 'fe80::/10'
+\tlist icmp_type '130/0'
+\tlist icmp_type '131/0'
+\tlist icmp_type '132/0'
+\tlist icmp_type '143/0'
+\toption family 'ipv6'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-ICMPv6-Input'
+\toption src 'wan'
+\toption proto 'icmp'
+\tlist icmp_type 'echo-request'
+\tlist icmp_type 'echo-reply'
+\tlist icmp_type 'destination-unreachable'
+\tlist icmp_type 'packet-too-big'
+\tlist icmp_type 'time-exceeded'
+\tlist icmp_type 'bad-header'
+\tlist icmp_type 'unknown-header-type'
+\tlist icmp_type 'router-solicitation'
+\tlist icmp_type 'neighbour-solicitation'
+\tlist icmp_type 'router-advertisement'
+\tlist icmp_type 'neighbour-advertisement'
+\toption limit '1000/sec'
+\toption family 'ipv6'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-ICMPv6-Forward'
+\toption src 'wan'
+\toption dest '*'
+\toption proto 'icmp'
+\tlist icmp_type 'echo-request'
+\tlist icmp_type 'echo-reply'
+\tlist icmp_type 'destination-unreachable'
+\tlist icmp_type 'packet-too-big'
+\tlist icmp_type 'time-exceeded'
+\tlist icmp_type 'bad-header'
+\tlist icmp_type 'unknown-header-type'
+\toption limit '1000/sec'
+\toption family 'ipv6'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-IPSec-ESP'
+\toption src 'wan'
+\toption dest 'lan'
+\toption proto 'esp'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config rule
+\toption name 'Allow-ISAKMP'
+\toption src 'wan'
+\toption dest 'lan'
+\toption dest_port '500'
+\toption proto 'udp'
+\toption target 'ACCEPT'
+\toption enabled '1'
+
+config zone
+\toption name 'wan'
+\toption input 'REJECT'
+\toption output 'ACCEPT'
+\toption forward 'DROP'
+\toption masq '1'
+\toption mtu_fix '1'
+\tlist network 'wan'
+\tlist network 'wan6'`;

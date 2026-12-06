@@ -1,0 +1,5 @@
+{
+  "name": "OpenWrt Access Manager",
+  "description": "Minimal monochrome access control panel and router sync system for managing per-device internet access, group schedules, draft-and-publish diffs, and OpenWrt firewall and ethers configurations.",
+  "requestFramePermissions": []
+}
