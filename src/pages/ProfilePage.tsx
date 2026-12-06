@@ -33,7 +33,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 src={account.avatarUrl}
                 alt={account.name}
                 referrerPolicy="no-referrer"
-                className="h-12 w-12 rounded-full border border-hairline object-cover shrink-0 grayscale"
+                className="h-12 w-12 rounded-full border border-hairline object-cover shrink-0"
               />
             ) : (
               <div
