@@ -1,3 +1,23 @@
+import {
+  applyAccountDeleteToCache,
+  applyAccountUpsertToCache,
+  applyDeviceDeleteToCache,
+  applyDeviceUpsertToCache,
+  applyGroupDeleteToCache,
+  applyGroupUpsertToCache,
+  applyPublishedToCache,
+  applySettingsToCache,
+  applyUndoRedoToCache,
+  CACHE_KEYS,
+  cachedClientFetch,
+  clearClientCache,
+  CLIENT_CACHE_TTL,
+  getClientCacheEntry,
+  invalidateClientCacheKeys,
+  setClientCacheEntry,
+  syncDevicesCache,
+  syncGroupsCache,
+} from './client-cache.js';
 import type {
   Account,
   AuditLog,
@@ -17,6 +37,7 @@ import type {
 } from './types.js';
 
 let inMemoryAuthToken: string | null = null;
+let lastMutationTimestamp = 0;
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
@@ -24,6 +45,14 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return inMemoryAuthToken;
+}
+
+export function getLastMutationAt(): number {
+  return lastMutationTimestamp;
+}
+
+function markMutation(): void {
+  lastMutationTimestamp = Date.now();
 }
 
 export class ApiError extends Error {
@@ -116,6 +145,7 @@ export const api = {
   getSessionStatus: () => apiFetch<SessionStatusResponse>('/api/auth/session-status'),
 
   createSession: async (idToken: string) => {
+    clearClientCache();
     const res = await apiFetch<SessionResponse>('/api/auth/session', {
       method: 'POST',
       body: JSON.stringify({ idToken }),
@@ -125,17 +155,29 @@ export const api = {
   },
 
   logout: async () => {
-    await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
-    setAuthToken(null);
+    try {
+      await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setAuthToken(null);
+      clearClientCache();
+    }
   },
 
   getMe: () => apiFetch<{ account: Account; draftState: DraftStateSummary }>('/api/me'),
 
-  getDashboard: () => apiFetch<DashboardResponse>('/api/dashboard'),
+  getDashboard: () =>
+    cachedClientFetch(CACHE_KEYS.dashboard, CLIENT_CACHE_TTL.dashboardMs, async () => {
+      const res = await apiFetch<DashboardResponse>('/api/dashboard');
+      syncGroupsCache(res.groups, res.draftState);
+      return res;
+    }),
 
-  getGroups: () => apiFetch<{ groups: Group[]; draftState: DraftStateSummary }>('/api/groups'),
+  getGroups: () =>
+    cachedClientFetch(CACHE_KEYS.groups, CLIENT_CACHE_TTL.entitiesMs, () =>
+      apiFetch<{ groups: Group[]; draftState: DraftStateSummary }>('/api/groups')
+    ),
 
-  createGroup: (payload: {
+  createGroup: async (payload: {
     name: string;
     description?: string;
     enabled?: boolean;
@@ -144,13 +186,19 @@ export const api = {
     startTime?: string | null;
     stopTime?: string | null;
     weekdays?: string[];
-  }) =>
-    apiFetch<{ group: Group; draftState: DraftStateSummary }>('/api/groups', {
+  }) => {
+    const res = await apiFetch<{ group: Group; draftState: DraftStateSummary }>('/api/groups', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    markMutation();
+    if (res.group) {
+      applyGroupUpsertToCache(res.group, res.draftState);
+    }
+    return res;
+  },
 
-  updateGroup: (
+  updateGroup: async (
     id: string,
     payload: Partial<{
       name: string;
@@ -162,44 +210,119 @@ export const api = {
       stopTime: string | null;
       weekdays: string[];
     }>
-  ) =>
-    apiFetch<{ group: Group; draftState: DraftStateSummary }>(`/api/groups/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+  ) => {
+    const res = await apiFetch<{ group: Group; draftState: DraftStateSummary }>(
+      `/api/groups/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    markMutation();
+    if (res.group) {
+      applyGroupUpsertToCache(res.group, res.draftState);
+    }
+    return res;
+  },
 
-  deleteGroup: (id: string) =>
-    apiFetch<{ ok: boolean; draftState: DraftStateSummary }>(`/api/groups/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteGroup: async (id: string) => {
+    const res = await apiFetch<{ ok: boolean; draftState: DraftStateSummary }>(
+      `/api/groups/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    markMutation();
+    applyGroupDeleteToCache(id, res.draftState);
+    return res;
+  },
 
-  getDevices: (params?: { groupId?: string; status?: string; search?: string }) => {
+  getDevices: (params?: {
+    groupId?: string;
+    status?: string;
+    search?: string;
+    includeGroups?: boolean;
+  }) => {
+    const hasFilters = Boolean(params?.groupId || params?.status || params?.search);
+    if (!hasFilters && params?.includeGroups) {
+      const devHit = getClientCacheEntry<{ devices: Device[]; draftState?: DraftStateSummary }>(
+        CACHE_KEYS.devices
+      );
+      const grpHit = getClientCacheEntry<{ groups: Group[]; draftState?: DraftStateSummary }>(
+        CACHE_KEYS.groups
+      );
+      if (devHit && grpHit && devHit.draftState) {
+        return Promise.resolve({
+          devices: devHit.devices,
+          groups: grpHit.groups,
+          draftState: devHit.draftState,
+        });
+      }
+      return cachedClientFetch(
+        'devices:with-groups',
+        CLIENT_CACHE_TTL.entitiesMs,
+        async () => {
+          const res = await apiFetch<{
+            devices: Device[];
+            groups?: Group[];
+            draftState: DraftStateSummary;
+          }>('/api/devices?includeGroups=1');
+          syncDevicesCache(res.devices, res.draftState);
+          if (res.groups) {
+            syncGroupsCache(res.groups, res.draftState);
+          }
+          return res;
+        }
+      );
+    }
+
+    if (!hasFilters) {
+      return cachedClientFetch(CACHE_KEYS.devices, CLIENT_CACHE_TTL.entitiesMs, () =>
+        apiFetch<{ devices: Device[]; groups?: Group[]; draftState: DraftStateSummary }>(
+          '/api/devices'
+        )
+      );
+    }
+
     const qs = new URLSearchParams();
     if (params?.groupId) qs.set('groupId', params.groupId);
     if (params?.status) qs.set('status', params.status);
     if (params?.search) qs.set('search', params.search);
+    if (params?.includeGroups) qs.set('includeGroups', '1');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{ devices: Device[]; draftState: DraftStateSummary }>(`/api/devices${suffix}`);
+    return apiFetch<{ devices: Device[]; groups?: Group[]; draftState: DraftStateSummary }>(
+      `/api/devices${suffix}`
+    );
   },
 
-  checkDuplicate: (payload: { mac?: string; name?: string; excludeId?: string }) =>
-    apiFetch<DuplicateCheckResponse>('/api/devices/check-duplicate', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  checkDuplicate: (payload: { mac?: string; name?: string; excludeId?: string }) => {
+    const key = `${CACHE_KEYS.dupCheckPrefix}${payload.mac ?? ''}|${(payload.name ?? '').toLowerCase()}|${payload.excludeId ?? ''}`;
+    return cachedClientFetch(key, CLIENT_CACHE_TTL.dupCheckMs, () =>
+      apiFetch<DuplicateCheckResponse>('/api/devices/check-duplicate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    );
+  },
 
-  createDevice: (payload: {
+  createDevice: async (payload: {
     mac: string;
     name: string;
     enabled: boolean;
     groupId: string | null;
-  }) =>
-    apiFetch<{ device: Device; draftState: DraftStateSummary }>('/api/devices', {
+  }) => {
+    const res = await apiFetch<{ device: Device; draftState: DraftStateSummary }>('/api/devices', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    markMutation();
+    if (res.device) {
+      applyDeviceUpsertToCache(res.device, res.draftState);
+    }
+    return res;
+  },
 
-  updateDevice: (
+  updateDevice: async (
     id: string,
     payload: Partial<{
       mac: string;
@@ -207,24 +330,40 @@ export const api = {
       enabled: boolean;
       groupId: string | null;
     }>
-  ) =>
-    apiFetch<{ device: Device; draftState: DraftStateSummary }>(`/api/devices/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+  ) => {
+    const res = await apiFetch<{ device: Device; draftState: DraftStateSummary }>(
+      `/api/devices/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    markMutation();
+    if (res.device) {
+      applyDeviceUpsertToCache(res.device, res.draftState);
+    }
+    return res;
+  },
 
-  deleteDevice: (id: string) =>
-    apiFetch<{ ok: boolean; draftState: DraftStateSummary }>(`/api/devices/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteDevice: async (id: string) => {
+    const res = await apiFetch<{ ok: boolean; draftState: DraftStateSummary }>(
+      `/api/devices/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    markMutation();
+    applyDeviceDeleteToCache(id, res.draftState);
+    return res;
+  },
 
-  bulkImportDevices: (payload: {
+  bulkImportDevices: async (payload: {
     text: string;
     groupId: string | null;
     enabled: boolean;
     dryRun?: boolean;
-  }) =>
-    apiFetch<{
+  }) => {
+    const res = await apiFetch<{
       importedCount: number;
       skippedCount: number;
       report: BulkImportParsedLine[];
@@ -232,62 +371,117 @@ export const api = {
     }>('/api/devices/bulk-import', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    if (!payload.dryRun && res.importedCount > 0) {
+      markMutation();
+      invalidateClientCacheKeys([
+        CACHE_KEYS.devices,
+        CACHE_KEYS.groups,
+        CACHE_KEYS.dashboard,
+        CACHE_KEYS.configPreview,
+        CACHE_KEYS.draftActions,
+        `${CACHE_KEYS.adminLogsPrefix}*`,
+        `${CACHE_KEYS.dupCheckPrefix}*`,
+      ]);
+    }
+    return res;
+  },
 
   getConfigPreview: () =>
-    apiFetch<ConfigPreviewResponse & { draftState: DraftStateSummary }>('/api/config/preview'),
+    cachedClientFetch(CACHE_KEYS.configPreview, CLIENT_CACHE_TTL.previewMs, () =>
+      apiFetch<ConfigPreviewResponse & { draftState: DraftStateSummary }>('/api/config/preview')
+    ),
 
   getDraftActions: () =>
-    apiFetch<{ actions: DraftActionListItem[]; draftState: DraftStateSummary }>(
-      '/api/config/draft-actions'
+    cachedClientFetch(CACHE_KEYS.draftActions, CLIENT_CACHE_TTL.previewMs, () =>
+      apiFetch<{ actions: DraftActionListItem[]; draftState: DraftStateSummary }>(
+        '/api/config/draft-actions'
+      )
     ),
 
   getConfigVersions: () =>
-    apiFetch<{ versions: PublishedConfigMeta[] }>('/api/config/versions'),
+    cachedClientFetch(CACHE_KEYS.configVersions, CLIENT_CACHE_TTL.versionsMs, () =>
+      apiFetch<{ versions: PublishedConfigMeta[] }>('/api/config/versions')
+    ),
 
   getConfigVersion: (version: number) =>
-    apiFetch<{ version: PublishedConfig }>(`/api/config/versions/${version}`),
+    cachedClientFetch(CACHE_KEYS.configVersion(version), null, () =>
+      apiFetch<{ version: PublishedConfig }>(`/api/config/versions/${version}`)
+    ),
 
-  applyConfigVersion: (version: number) =>
-    apiFetch<{
+  applyConfigVersion: async (version: number) => {
+    const res = await apiFetch<{
       published: PublishedConfig;
       restoredFromVersion: number;
       discardedActionCount: number;
       draftState: DraftStateSummary;
     }>(`/api/config/versions/${version}/apply`, {
       method: 'POST',
-    }),
+    });
+    markMutation();
+    applyPublishedToCache(res.published, true);
+    return res;
+  },
 
-  undoDraft: () =>
-    apiFetch<{ action: { summary: string }; draftState: DraftStateSummary }>('/api/config/undo', {
-      method: 'POST',
-    }),
+  undoDraft: async () => {
+    const res = await apiFetch<{ action: { summary: string }; draftState: DraftStateSummary }>(
+      '/api/config/undo',
+      {
+        method: 'POST',
+      }
+    );
+    markMutation();
+    applyUndoRedoToCache();
+    return res;
+  },
 
-  redoDraft: () =>
-    apiFetch<{ action: { summary: string }; draftState: DraftStateSummary }>('/api/config/redo', {
-      method: 'POST',
-    }),
+  redoDraft: async () => {
+    const res = await apiFetch<{ action: { summary: string }; draftState: DraftStateSummary }>(
+      '/api/config/redo',
+      {
+        method: 'POST',
+      }
+    );
+    markMutation();
+    applyUndoRedoToCache();
+    return res;
+  },
 
-  publishDraft: () =>
-    apiFetch<{ published: PublishedConfig; draftState: DraftStateSummary }>('/api/config/publish', {
-      method: 'POST',
-    }),
+  publishDraft: async () => {
+    const res = await apiFetch<{ published: PublishedConfig; draftState: DraftStateSummary }>(
+      '/api/config/publish',
+      {
+        method: 'POST',
+      }
+    );
+    markMutation();
+    applyPublishedToCache(res.published, false);
+    return res;
+  },
 
   getAdminAccounts: () =>
-    apiFetch<{ accounts: Account[]; groups: Group[] }>('/api/admin/accounts'),
+    cachedClientFetch(CACHE_KEYS.adminAccounts, CLIENT_CACHE_TTL.entitiesMs, async () => {
+      const res = await apiFetch<{ accounts: Account[]; groups: Group[] }>('/api/admin/accounts');
+      syncGroupsCache(res.groups);
+      return res;
+    }),
 
-  inviteAccount: (payload: {
+  inviteAccount: async (payload: {
     email: string;
     name?: string;
     role: 'ADMIN' | 'MEMBER';
     permissions: Array<{ groupId: string; permission: PermissionLevel }>;
-  }) =>
-    apiFetch<{ account: Account }>('/api/admin/accounts', {
+  }) => {
+    const res = await apiFetch<{ account: Account }>('/api/admin/accounts', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    markMutation();
+    applyAccountUpsertToCache(res.account);
+    return res;
+  },
 
-  updateAccount: (
+  updateAccount: async (
     id: string,
     payload: {
       name?: string;
@@ -295,37 +489,68 @@ export const api = {
       status?: 'ACTIVE' | 'DISABLED';
       permissions?: Array<{ groupId: string; permission: PermissionLevel }>;
     }
-  ) =>
-    apiFetch<{ account: Account }>(`/api/admin/accounts/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+  ) => {
+    const res = await apiFetch<{ account: Account }>(
+      `/api/admin/accounts/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    markMutation();
+    applyAccountUpsertToCache(res.account);
+    return res;
+  },
 
-  deleteAccount: (id: string) =>
-    apiFetch<{ ok: boolean }>(`/api/admin/accounts/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteAccount: async (id: string) => {
+    const res = await apiFetch<{ ok: boolean }>(
+      `/api/admin/accounts/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    markMutation();
+    applyAccountDeleteToCache(id);
+    return res;
+  },
 
   getAdminSettings: () =>
-    apiFetch<{ settings: RouterSettings; draftState: DraftStateSummary }>('/api/admin/settings'),
+    cachedClientFetch(CACHE_KEYS.adminSettings, CLIENT_CACHE_TTL.entitiesMs, () =>
+      apiFetch<{ settings: RouterSettings; draftState: DraftStateSummary }>('/api/admin/settings')
+    ),
 
-  updateAdminSettings: (payload: {
+  updateAdminSettings: async (payload: {
     baseFirewallTemplate?: string;
     allowAllMode?: boolean;
-  }) =>
-    apiFetch<{ settings: RouterSettings; draftState: DraftStateSummary }>('/api/admin/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+  }) => {
+    const res = await apiFetch<{ settings: RouterSettings; draftState: DraftStateSummary }>(
+      '/api/admin/settings',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    markMutation();
+    applySettingsToCache(res.settings, res.draftState);
+    return res;
+  },
 
-  getAdminLogs: (params?: { limit?: number; offset?: number; targetType?: string; search?: string }) => {
+  getAdminLogs: (params?: {
+    limit?: number;
+    offset?: number;
+    targetType?: string;
+    search?: string;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
     if (params?.targetType && params.targetType !== 'ALL') qs.set('targetType', params.targetType);
     if (params?.search) qs.set('search', params.search);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{ items: AuditLog[]; total: number }>(`/api/admin/logs${suffix}`);
+    const cacheKey = `${CACHE_KEYS.adminLogsPrefix}${params?.targetType ?? 'ALL'}|${params?.search ?? ''}|${params?.limit ?? 10}|${params?.offset ?? 0}`;
+    return cachedClientFetch(cacheKey, CLIENT_CACHE_TTL.logsMs, () =>
+      apiFetch<{ items: AuditLog[]; total: number }>(`/api/admin/logs${suffix}`)
+    );
   },
 
   getAdminRouter: (params?: { limit?: number; offset?: number }) => {
@@ -333,24 +558,40 @@ export const api = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{
-      heartbeat: RouterHeartbeat | null;
-      syncLogs: RouterSyncLog[];
-      syncTotal: number;
-      latestPublished: PublishedConfigMeta | null;
-    }>(`/api/admin/router${suffix}`);
+    const cacheKey = `${CACHE_KEYS.adminRouterPrefix}${params?.limit ?? 10}|${params?.offset ?? 0}`;
+    return cachedClientFetch(cacheKey, CLIENT_CACHE_TTL.telemetryMs, () =>
+      apiFetch<{
+        heartbeat: RouterHeartbeat | null;
+        syncLogs: RouterSyncLog[];
+        syncTotal: number;
+        latestPublished: PublishedConfigMeta | null;
+      }>(`/api/admin/router${suffix}`)
+    );
   },
 
-  simulateRouterSync: (limit?: number) => {
+  simulateRouterSync: async (limit?: number) => {
     const qs = new URLSearchParams();
     if (limit !== undefined) qs.set('limit', String(limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{
+    const res = await apiFetch<{
       heartbeat: RouterHeartbeat | null;
       syncLogs: RouterSyncLog[];
       syncTotal: number;
       latestPublished: PublishedConfigMeta | null;
       draftState: DraftStateSummary;
     }>(`/api/admin/router/simulate-sync${suffix}`, { method: 'POST' });
+    markMutation();
+    setClientCacheEntry(
+      `${CACHE_KEYS.adminRouterPrefix}${limit ?? 10}|0`,
+      {
+        heartbeat: res.heartbeat,
+        syncLogs: res.syncLogs,
+        syncTotal: res.syncTotal,
+        latestPublished: res.latestPublished,
+      },
+      CLIENT_CACHE_TTL.telemetryMs
+    );
+    invalidateClientCacheKeys([CACHE_KEYS.dashboard, `${CACHE_KEYS.adminLogsPrefix}*`]);
+    return res;
   },
 };

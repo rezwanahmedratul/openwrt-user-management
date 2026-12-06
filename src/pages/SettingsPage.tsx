@@ -135,9 +135,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           }
         } finally {
           allowAllPendingRef.current = Math.max(0, allowAllPendingRef.current - 1);
-          if (allowAllPendingRef.current === 0) {
-            void onInvalidate();
-          }
         }
       });
   };
@@ -147,9 +144,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     try {
       const res = await api.updateAdminSettings({ baseFirewallTemplate: templateDraft });
       setSettings(res.settings);
+      draftStateRef.current = res.draftState;
       onDraftStateChange(res.draftState);
       onNotify('Saved firewall template');
-      void onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to save template', 'error');
     } finally {
@@ -163,9 +160,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setDeletingAccountId(target.id);
     try {
       await api.deleteAccount(target.id);
+      setAccounts((curr) => curr.filter((a) => a.id !== target.id));
       setAccountPendingDelete(null);
       onNotify(`Deleted ${target.email}`);
-      await onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Failed to delete account', 'error');
     } finally {

@@ -43,7 +43,6 @@ export const Route = createFileRoute('/_authed/logs')({
     limit: search.limit ?? DEFAULT_LIMIT,
     page: search.page ?? 1,
   }),
-  staleTime: 15_000,
   loader: async ({ deps }) => {
     try {
       return await api.getAdminLogs({

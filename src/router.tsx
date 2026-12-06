@@ -5,9 +5,10 @@ export function getRouter() {
   const router = createRouter({
     routeTree,
     defaultPreload: 'intent',
-    defaultPreloadStaleTime: 10_000,
-    defaultStaleTime: 15_000,
-    defaultGcTime: 5 * 60_000,
+    defaultPreloadDelay: 40,
+    defaultPreloadStaleTime: 5_000,
+    defaultStaleTime: 0,
+    defaultGcTime: 10 * 60_000,
     scrollRestoration: true,
   });
 

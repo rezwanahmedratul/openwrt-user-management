@@ -16,8 +16,13 @@ import type {
   Weekday,
 } from '../lib/types.js';
 import {
+  cachedRead,
+  SERVER_CACHE_TTL,
+} from './cache.js';
+import {
   type DbClient,
   type DbQueryClient,
+  type DraftActionMeta,
   formatActorLabel,
   getGroupById,
   getLatestHeartbeat,
@@ -27,6 +32,7 @@ import {
   getRouterSettings,
   listAllDevices,
   listAllGroups,
+  listDraftActionMeta,
   listDraftActions,
   newId,
   setPublishedBodyCache,
@@ -524,7 +530,7 @@ export async function recordDraftAction(
   const targetGroupIds = metadata?.targetGroupIds ?? inferred.targetGroupIds;
 
   // Clear only the acting operator's own undone items plus any undone items touching the same entities
-  const existing = await listDraftActions(db);
+  const existing = await listDraftActionMeta(db);
   for (const row of existing) {
     if (!row.undone) continue;
     if (row.actorId === account.id || keysOverlap(row.entityKeys, entityKeys)) {
@@ -555,9 +561,9 @@ export async function recordDraftAction(
 }
 
 function findBlockingNewerAction(
-  target: DraftAction,
-  actions: DraftAction[]
-): DraftAction | null {
+  target: DraftActionMeta,
+  actions: DraftActionMeta[]
+): DraftActionMeta | null {
   for (let i = actions.length - 1; i >= 0; i--) {
     const candidate = actions[i];
     if (candidate.seq <= target.seq) break;
@@ -742,7 +748,7 @@ export async function getDraftStateSummary(
 ): Promise<DraftStateSummary> {
   const [settings, actions, publishedMeta, heartbeat] = await Promise.all([
     getRouterSettings(db),
-    listDraftActions(db),
+    listDraftActionMeta(db),
     getLatestPublishedMeta(db),
     getLatestHeartbeat(db),
   ]);
@@ -787,7 +793,7 @@ export async function listVisibleDraftActions(
   db: DbQueryClient,
   account: Account
 ): Promise<DraftActionListItem[]> {
-  const actions = await listDraftActions(db);
+  const actions = await listDraftActionMeta(db);
   const visible = actions.filter((a) => canViewDraftAction(account, a));
 
   return [...visible].reverse().map((action) => {
@@ -1114,30 +1120,32 @@ export async function applyPublishedConfigVersion(
 }
 
 export async function getConfigPreview(db: DbQueryClient): Promise<ConfigPreviewResponse> {
-  const [draft, published] = await Promise.all([
-    buildDraftConfig(db),
-    getLatestPublishedConfig(db),
-  ]);
+  return cachedRead(db, 'preview', 'preview:current', SERVER_CACHE_TTL.entityMs, async () => {
+    const [draft, published] = await Promise.all([
+      buildDraftConfig(db),
+      getLatestPublishedConfig(db),
+    ]);
 
-  return {
-    draft: {
-      firewallText: draft.firewallText,
-      ethersText: draft.ethersText,
-      hash: draft.hash,
-    },
-    published: published
-      ? {
-          version: published.version,
-          hash: published.hash,
-          firewallText: published.firewallText,
-          ethersText: published.ethersText,
-          createdAt: published.createdAt,
-          publishedByName: published.publishedByName,
-          restorable: published.restorable,
-          restoredFromVersion: published.restoredFromVersion,
-        }
-      : null,
-    hasChanges: !published || published.hash !== draft.hash,
-    allowAllMode: draft.allowAllMode,
-  };
+    return {
+      draft: {
+        firewallText: draft.firewallText,
+        ethersText: draft.ethersText,
+        hash: draft.hash,
+      },
+      published: published
+        ? {
+            version: published.version,
+            hash: published.hash,
+            firewallText: published.firewallText,
+            ethersText: published.ethersText,
+            createdAt: published.createdAt,
+            publishedByName: published.publishedByName,
+            restorable: published.restorable,
+            restoredFromVersion: published.restoredFromVersion,
+          }
+        : null,
+      hasChanges: !published || published.hash !== draft.hash,
+      allowAllMode: draft.allowAllMode,
+    };
+  });
 }

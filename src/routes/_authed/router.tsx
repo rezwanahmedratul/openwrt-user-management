@@ -33,7 +33,6 @@ export const Route = createFileRoute('/_authed/router')({
     limit: search.limit ?? DEFAULT_LIMIT,
     page: search.page ?? 1,
   }),
-  staleTime: 5_000,
   loader: async ({ deps }) => {
     try {
       return await api.getAdminRouter({
@@ -65,7 +64,7 @@ function RouterRouteComponent() {
   const data = Route.useLoaderData();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { setDraftState, notify, invalidateRoutes } = useAppContext();
+  const { setDraftState, notify } = useAppContext();
 
   const limit = search.limit ?? DEFAULT_LIMIT;
   const page = search.page ?? 1;
@@ -88,7 +87,6 @@ function RouterRouteComponent() {
       }}
       onDraftStateChange={setDraftState}
       onNotify={notify}
-      onInvalidate={invalidateRoutes}
     />
   );
 }

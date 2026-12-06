@@ -21,6 +21,18 @@ import type {
   Weekday,
 } from '../lib/types.js';
 import { computeConfigHash } from '../lib/config-generator.js';
+import {
+  type CacheBucket,
+  cachedRead,
+  clearServerCache,
+  getCachedValue,
+  inferCacheBucketsFromSql,
+  invalidateCacheBuckets,
+  invalidateCacheForSql,
+  markClientNonCaching,
+  SERVER_CACHE_TTL,
+  setCachedValue,
+} from './cache.js';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template.js';
 
 export function formatActorLabel(actor: { name?: string | null; email?: string | null }): string {
@@ -166,7 +178,10 @@ export function translatePlaceholders(sql: string): string {
   return out;
 }
 
-function makePgRunner(executor: { query: Pool['query'] }): DbQueryClient {
+function makePgRunner(
+  executor: { query: Pool['query'] },
+  onExecute?: (sql: string) => void
+): DbQueryClient {
   return {
     dialect: 'postgres',
     bool: (value) => value,
@@ -180,6 +195,7 @@ function makePgRunner(executor: { query: Pool['query'] }): DbQueryClient {
     },
     async execute(sql: string, params: SqlParam[] = []) {
       await executor.query(translatePlaceholders(sql), params);
+      onExecute?.(sql);
     },
   };
 }
@@ -233,17 +249,29 @@ export function buildPgPoolConfig(
 }
 
 function createPostgresClient(pool: Pool): DbClient {
-  const rootRunner = makePgRunner(pool);
+  let dbClient!: DbClient;
+  const rootRunner = makePgRunner(pool, (sql) => {
+    invalidateCacheForSql(dbClient, sql);
+  });
 
-  return {
+  dbClient = {
     ...rootRunner,
     async transaction<T>(fn: (tx: DbQueryClient) => Promise<T>): Promise<T> {
       const client: PoolClient = await pool.connect();
-      const txRunner = makePgRunner(client);
+      const touchedBuckets = new Set<CacheBucket>();
+      const txRunner = makePgRunner(client, (sql) => {
+        for (const b of inferCacheBucketsFromSql(sql)) {
+          touchedBuckets.add(b);
+        }
+      });
+      markClientNonCaching(txRunner);
       try {
         await client.query('BEGIN');
         const result = await fn(txRunner);
         await client.query('COMMIT');
+        if (touchedBuckets.size > 0) {
+          invalidateCacheBuckets(dbClient, [...touchedBuckets]);
+        }
         return result;
       } catch (err) {
         await client.query('ROLLBACK').catch(() => undefined);
@@ -253,9 +281,12 @@ function createPostgresClient(pool: Pool): DbClient {
       }
     },
     async close() {
+      clearServerCache(dbClient);
       await pool.end();
     },
   };
+
+  return dbClient;
 }
 
 export async function createDatabase(connectionUrl?: string): Promise<DbClient> {
@@ -296,21 +327,41 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
   const client = createPostgresClient(pool);
 
   try {
-    await client.queryOne('SELECT 1 AS ok');
-    const tableCheck = await client.queryOne<{ exists: string | null }>(
-      "SELECT to_regclass('public.accounts') AS exists"
+    const bootStatus = await client.queryOne<{
+      accounts_table: string | null;
+      has_actor_label: boolean;
+      has_snapshot_json: boolean;
+    }>(
+      `SELECT
+         to_regclass('public.accounts')::text AS accounts_table,
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'audit_logs' AND column_name = 'actor_label'
+         ) AS has_actor_label,
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'published_configs' AND column_name = 'snapshot_json'
+         ) AS has_snapshot_json`
     );
-    if (!tableCheck?.exists) {
+
+    if (!bootStatus?.accounts_table) {
       throw new Error(
         'PostgreSQL connected, but schema tables are missing. Run supabase/migrations/0001_initial_schema.sql in the Supabase SQL Editor first.'
       );
     }
 
-    await ensureHistoryPreserveSchema(client);
-    await ensureDraftAndSnapshotSchema(client);
-    await ensureBootstrapAdmin(client);
-    await ensureRouterSettingsRow(client);
-    await ensureBaselineConfigIntegrity(client);
+    if (!bootStatus.has_actor_label) {
+      await ensureHistoryPreserveSchema(client);
+    }
+    if (!bootStatus.has_snapshot_json) {
+      await ensureDraftAndSnapshotSchema(client);
+    }
+
+    await Promise.all([
+      ensureBootstrapAdmin(client),
+      ensureRouterSettingsRow(client),
+      ensureBaselineConfigIntegrity(client),
+    ]);
     console.log('Connected to PostgreSQL database');
     return client;
   } catch (err) {
@@ -343,17 +394,31 @@ export async function getSharedDatabase(): Promise<DbClient> {
 
 async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
   const candidates = [
-    process.env.ADMIN_EMAIL?.trim().toLowerCase(),
-    'rezwanahmedratul007@gmail.com',
-    'internetopenwrt@gmail.com',
-  ].filter((v): v is string => Boolean(v));
+    ...new Set(
+      [
+        process.env.ADMIN_EMAIL?.trim().toLowerCase(),
+        'rezwanahmedratul007@gmail.com',
+        'internetopenwrt@gmail.com',
+      ].filter((v): v is string => Boolean(v))
+    ),
+  ];
+  if (candidates.length === 0) return;
 
-  for (const email of [...new Set(candidates)]) {
-    const existing = await db.queryOne<{ id: string; role: string; status: string }>(
-      'SELECT id, role, status FROM accounts WHERE LOWER(email) = ?',
-      [email]
-    );
-    const now = new Date().toISOString();
+  const placeholders = candidates.map(() => '?').join(', ');
+  const existingRows = await db.queryAll<{
+    id: string;
+    email: string;
+    role: string;
+    status: string;
+  }>(
+    `SELECT id, LOWER(email) AS email, role, status FROM accounts WHERE LOWER(email) IN (${placeholders})`,
+    candidates
+  );
+  const existingByEmail = new Map(existingRows.map((r) => [String(r.email).toLowerCase(), r]));
+  const now = new Date().toISOString();
+
+  for (const email of candidates) {
+    const existing = existingByEmail.get(email);
     if (!existing) {
       await db.execute(
         `INSERT INTO accounts (id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at)
@@ -371,15 +436,6 @@ async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
 
 async function ensureHistoryPreserveSchema(db: DbQueryClient): Promise<void> {
   try {
-    const col = await db.queryOne<{ exists: string | null }>(
-      `SELECT column_name AS exists
-       FROM information_schema.columns
-       WHERE table_schema = 'public'
-         AND table_name = 'audit_logs'
-         AND column_name = 'actor_label'`
-    );
-    if (col?.exists) return;
-
     await db.execute('ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS actor_label TEXT');
     await db.execute('ALTER TABLE public.draft_actions ADD COLUMN IF NOT EXISTS actor_label TEXT');
     await db.execute(
@@ -400,15 +456,6 @@ async function ensureHistoryPreserveSchema(db: DbQueryClient): Promise<void> {
 
 async function ensureDraftAndSnapshotSchema(db: DbQueryClient): Promise<void> {
   try {
-    const col = await db.queryOne<{ exists: string | null }>(
-      `SELECT column_name AS exists
-       FROM information_schema.columns
-       WHERE table_schema = 'public'
-         AND table_name = 'published_configs'
-         AND column_name = 'snapshot_json'`
-    );
-    if (col?.exists) return;
-
     await db.execute(
       "ALTER TABLE public.draft_actions ADD COLUMN IF NOT EXISTS entity_keys JSONB NOT NULL DEFAULT '[]'::jsonb"
     );
@@ -493,12 +540,29 @@ export async function getAccountWithPermissions(
   db: DbQueryClient,
   id: string
 ): Promise<Account | null> {
-  const row = await db.queryOne<Record<string, unknown>>(
-    'SELECT * FROM accounts WHERE id = ?',
-    [id]
-  );
-  if (!row) return null;
-  return mapAccountRow(db, row);
+  return cachedRead(db, 'accounts', `account:id:${id}`, SERVER_CACHE_TTL.authMs, async () => {
+    const [row, permRows] = await Promise.all([
+      db.queryOne<Record<string, unknown>>('SELECT * FROM accounts WHERE id = ?', [id]),
+      db.queryAll<Record<string, unknown>>(
+        `SELECT gp.id, gp.account_id, gp.group_id, gp.permission, g.name as group_name
+         FROM group_permissions gp
+         LEFT JOIN groups g ON g.id = gp.group_id
+         WHERE gp.account_id = ?
+         ORDER BY g.name ASC`,
+        [id]
+      ),
+    ]);
+    if (!row) return null;
+    const acc = buildAccountObject(row, permRows.map(mapPermissionRow));
+    setCachedValue(
+      db,
+      'accounts',
+      `account:email:${acc.email.toLowerCase()}`,
+      acc,
+      SERVER_CACHE_TTL.authMs
+    );
+    return acc;
+  });
 }
 
 export async function getAccountByEmail(
@@ -506,12 +570,22 @@ export async function getAccountByEmail(
   email: string
 ): Promise<Account | null> {
   const normalized = email.trim().toLowerCase();
-  const row = await db.queryOne<Record<string, unknown>>(
-    'SELECT * FROM accounts WHERE LOWER(email) = ?',
-    [normalized]
+  return cachedRead(
+    db,
+    'accounts',
+    `account:email:${normalized}`,
+    SERVER_CACHE_TTL.authMs,
+    async () => {
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM accounts WHERE LOWER(email) = ?',
+        [normalized]
+      );
+      if (!row) return null;
+      const acc = await mapAccountRow(db, row);
+      setCachedValue(db, 'accounts', `account:id:${acc.id}`, acc, SERVER_CACHE_TTL.authMs);
+      return acc;
+    }
   );
-  if (!row) return null;
-  return mapAccountRow(db, row);
 }
 
 function buildAccountObject(
@@ -543,30 +617,32 @@ function mapPermissionRow(p: Record<string, unknown>): GroupPermission {
 }
 
 export async function listAllAccounts(db: DbQueryClient): Promise<Account[]> {
-  const [rows, permRows] = await Promise.all([
-    db.queryAll<Record<string, unknown>>(
-      "SELECT * FROM accounts ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, created_at ASC"
-    ),
-    db.queryAll<Record<string, unknown>>(
-      `SELECT gp.id, gp.account_id, gp.group_id, gp.permission, g.name as group_name
-       FROM group_permissions gp
-       LEFT JOIN groups g ON g.id = gp.group_id
-       ORDER BY g.name ASC`
-    ),
-  ]);
+  return cachedRead(db, 'accounts', 'accounts:all', SERVER_CACHE_TTL.entityMs, async () => {
+    const [rows, permRows] = await Promise.all([
+      db.queryAll<Record<string, unknown>>(
+        "SELECT * FROM accounts ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, created_at ASC"
+      ),
+      db.queryAll<Record<string, unknown>>(
+        `SELECT gp.id, gp.account_id, gp.group_id, gp.permission, g.name as group_name
+         FROM group_permissions gp
+         LEFT JOIN groups g ON g.id = gp.group_id
+         ORDER BY g.name ASC`
+      ),
+    ]);
 
-  const permsByAccount = new Map<string, GroupPermission[]>();
-  for (const p of permRows) {
-    const mapped = mapPermissionRow(p);
-    const list = permsByAccount.get(mapped.accountId);
-    if (list) {
-      list.push(mapped);
-    } else {
-      permsByAccount.set(mapped.accountId, [mapped]);
+    const permsByAccount = new Map<string, GroupPermission[]>();
+    for (const p of permRows) {
+      const mapped = mapPermissionRow(p);
+      const list = permsByAccount.get(mapped.accountId);
+      if (list) {
+        list.push(mapped);
+      } else {
+        permsByAccount.set(mapped.accountId, [mapped]);
+      }
     }
-  }
 
-  return rows.map((r) => buildAccountObject(r, permsByAccount.get(String(r.id)) ?? []));
+    return rows.map((r) => buildAccountObject(r, permsByAccount.get(String(r.id)) ?? []));
+  });
 }
 
 async function mapAccountRow(
@@ -608,19 +684,25 @@ export function mapGroupRow(row: Record<string, unknown>): Group {
 }
 
 export async function listAllGroups(db: DbQueryClient): Promise<Group[]> {
-  const rows = await db.queryAll<Record<string, unknown>>(`
-    SELECT g.*,
-      COUNT(d.id) as device_count,
-      COALESCE(SUM(CASE WHEN d.enabled = TRUE THEN 1 ELSE 0 END), 0) as allowed_count
-    FROM groups g
-    LEFT JOIN devices d ON d.group_id = g.id
-    GROUP BY g.id
-    ORDER BY LOWER(g.name) ASC
-  `);
-  return rows.map(mapGroupRow);
+  return cachedRead(db, 'groups', 'groups:all', SERVER_CACHE_TTL.entityMs, async () => {
+    const rows = await db.queryAll<Record<string, unknown>>(`
+      SELECT g.*,
+        COUNT(d.id) as device_count,
+        COALESCE(SUM(CASE WHEN d.enabled = TRUE THEN 1 ELSE 0 END), 0) as allowed_count
+      FROM groups g
+      LEFT JOIN devices d ON d.group_id = g.id
+      GROUP BY g.id
+      ORDER BY LOWER(g.name) ASC
+    `);
+    return rows.map(mapGroupRow);
+  });
 }
 
 export async function getGroupById(db: DbQueryClient, id: string): Promise<Group | null> {
+  const cachedGroups = getCachedValue<Group[]>(db, 'groups:all');
+  if (cachedGroups) {
+    return cachedGroups.find((g) => g.id === id) ?? null;
+  }
   const row = await db.queryOne<Record<string, unknown>>(
     `SELECT g.*,
       COUNT(d.id) as device_count,
@@ -648,16 +730,22 @@ export function mapDeviceRow(row: Record<string, unknown>): Device {
 }
 
 export async function listAllDevices(db: DbQueryClient): Promise<Device[]> {
-  const rows = await db.queryAll<Record<string, unknown>>(`
-    SELECT d.*, g.name as group_name
-    FROM devices d
-    LEFT JOIN groups g ON g.id = d.group_id
-    ORDER BY LOWER(d.name) ASC, d.mac ASC
-  `);
-  return rows.map(mapDeviceRow);
+  return cachedRead(db, 'devices', 'devices:all', SERVER_CACHE_TTL.entityMs, async () => {
+    const rows = await db.queryAll<Record<string, unknown>>(`
+      SELECT d.*, g.name as group_name
+      FROM devices d
+      LEFT JOIN groups g ON g.id = d.group_id
+      ORDER BY LOWER(d.name) ASC, d.mac ASC
+    `);
+    return rows.map(mapDeviceRow);
+  });
 }
 
 export async function getDeviceById(db: DbQueryClient, id: string): Promise<Device | null> {
+  const cachedDevices = getCachedValue<Device[]>(db, 'devices:all');
+  if (cachedDevices) {
+    return cachedDevices.find((d) => d.id === id) ?? null;
+  }
   const row = await db.queryOne<Record<string, unknown>>(
     `SELECT d.*, g.name as group_name
      FROM devices d
@@ -669,19 +757,21 @@ export async function getDeviceById(db: DbQueryClient, id: string): Promise<Devi
 }
 
 export async function getRouterSettings(db: DbQueryClient): Promise<RouterSettings> {
-  const row = await db.queryOne<Record<string, unknown>>(
-    'SELECT * FROM router_settings WHERE id = 1'
-  );
-  if (!row) {
-    throw new Error('Router settings row (id = 1) is missing');
-  }
-  return {
-    id: Number(row.id),
-    baseFirewallTemplate: String(row.base_firewall_template),
-    allowAllMode: Boolean(row.allow_all_mode),
-    hasUnpublishedChanges: Boolean(row.has_unpublished_changes),
-    updatedAt: toIsoString(row.updated_at),
-  };
+  return cachedRead(db, 'settings', 'settings:1', SERVER_CACHE_TTL.entityMs, async () => {
+    const row = await db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM router_settings WHERE id = 1'
+    );
+    if (!row) {
+      throw new Error('Router settings row (id = 1) is missing');
+    }
+    return {
+      id: Number(row.id),
+      baseFirewallTemplate: String(row.base_firewall_template),
+      allowAllMode: Boolean(row.allow_all_mode),
+      hasUnpublishedChanges: Boolean(row.has_unpublished_changes),
+      updatedAt: toIsoString(row.updated_at),
+    };
+  });
 }
 
 function mapPublishedMetaRow(row: Record<string, unknown>): PublishedConfigMeta {
@@ -707,62 +797,86 @@ function mapPublishedMetaRow(row: Record<string, unknown>): PublishedConfigMeta 
 export async function getLatestPublishedMeta(
   db: DbQueryClient
 ): Promise<PublishedConfigMeta | null> {
-  const row = await db.queryOne<Record<string, unknown>>(`
-    SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
-           p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
-           p.created_at, a.name as published_by_name
-    FROM published_configs p
-    LEFT JOIN accounts a ON a.id = p.published_by_id
-    ORDER BY p.version DESC
-    LIMIT 1
-  `);
+  return cachedRead(
+    db,
+    'publishedMeta',
+    'published:meta:latest',
+    SERVER_CACHE_TTL.publishedMetaMs,
+    async () => {
+      const row = await db.queryOne<Record<string, unknown>>(`
+        SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+               p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+               p.created_at, a.name as published_by_name
+        FROM published_configs p
+        LEFT JOIN accounts a ON a.id = p.published_by_id
+        ORDER BY p.version DESC
+        LIMIT 1
+      `);
 
-  return row ? mapPublishedMetaRow(row) : null;
+      return row ? mapPublishedMetaRow(row) : null;
+    }
+  );
 }
 
 export async function listPublishedConfigVersions(
   db: DbQueryClient
 ): Promise<PublishedConfigMeta[]> {
-  const rows = await db.queryAll<Record<string, unknown>>(`
-    SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
-           p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
-           p.created_at, a.name as published_by_name
-    FROM published_configs p
-    LEFT JOIN accounts a ON a.id = p.published_by_id
-    ORDER BY p.version DESC
-  `);
-  return rows.map(mapPublishedMetaRow);
+  return cachedRead(
+    db,
+    'publishedVersions',
+    'published:list',
+    SERVER_CACHE_TTL.publishedMetaMs,
+    async () => {
+      const rows = await db.queryAll<Record<string, unknown>>(`
+        SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+               p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+               p.created_at, a.name as published_by_name
+        FROM published_configs p
+        LEFT JOIN accounts a ON a.id = p.published_by_id
+        ORDER BY p.version DESC
+      `);
+      return rows.map(mapPublishedMetaRow);
+    }
+  );
 }
 
 export async function getPublishedConfigByVersion(
   db: DbQueryClient,
   version: number
 ): Promise<PublishedConfig | null> {
-  const row = await db.queryOne<Record<string, unknown>>(
-    `SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
-            p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
-            p.firewall_text, p.ethers_text, p.snapshot_json, p.created_at,
-            a.name as published_by_name
-     FROM published_configs p
-     LEFT JOIN accounts a ON a.id = p.published_by_id
-     WHERE p.version = ?`,
-    [version]
+  return cachedRead(
+    db,
+    'publishedVersions',
+    `published:ver:${version}`,
+    null,
+    async () => {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `SELECT p.id, p.version, p.hash, p.published_by_id, p.published_by_label,
+                p.restored_from_version, (p.snapshot_json IS NOT NULL) AS restorable,
+                p.firewall_text, p.ethers_text, p.snapshot_json, p.created_at,
+                a.name as published_by_name
+         FROM published_configs p
+         LEFT JOIN accounts a ON a.id = p.published_by_id
+         WHERE p.version = ?`,
+        [version]
+      );
+      if (!row) return null;
+      const meta = mapPublishedMetaRow(row);
+      const ethersText = String(row.ethers_text);
+      const firewallText = normalizeFirewallForHash(
+        String(row.firewall_text),
+        ethersText,
+        meta.hash
+      );
+      setPublishedBodyCache(meta.version, meta.hash, firewallText, ethersText);
+      return {
+        ...meta,
+        firewallText,
+        ethersText,
+        snapshot: parseSnapshotJson(row.snapshot_json),
+      };
+    }
   );
-  if (!row) return null;
-  const meta = mapPublishedMetaRow(row);
-  const ethersText = String(row.ethers_text);
-  const firewallText = normalizeFirewallForHash(
-    String(row.firewall_text),
-    ethersText,
-    meta.hash
-  );
-  setPublishedBodyCache(meta.version, meta.hash, firewallText, ethersText);
-  return {
-    ...meta,
-    firewallText,
-    ethersText,
-    snapshot: parseSnapshotJson(row.snapshot_json),
-  };
 }
 
 export async function getLatestPublishedConfig(
@@ -804,67 +918,112 @@ export async function getLatestPublishedConfig(
 }
 
 export async function listDraftActions(db: DbQueryClient): Promise<DraftAction[]> {
-  const rows = await db.queryAll<Record<string, unknown>>(`
-    SELECT da.*, a.name as actor_name
-    FROM draft_actions da
-    LEFT JOIN accounts a ON a.id = da.actor_id
-    ORDER BY da.seq ASC
-  `);
+  return cachedRead(db, 'drafts', 'drafts:all', SERVER_CACHE_TTL.entityMs, async () => {
+    const rows = await db.queryAll<Record<string, unknown>>(`
+      SELECT da.*, a.name as actor_name
+      FROM draft_actions da
+      LEFT JOIN accounts a ON a.id = da.actor_id
+      ORDER BY da.seq ASC
+    `);
 
-  return rows.map((r) => {
-    const label = r.actor_label ? String(r.actor_label) : null;
-    return {
-      id: String(r.id),
-      seq: Number(r.seq),
-      actorId: r.actor_id ? String(r.actor_id) : null,
-      actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
-      actorLabel: label,
-      actionType: String(r.action_type),
-      summary: String(r.summary),
-      inversePayload: parseJsonRecord(r.inverse_payload),
-      forwardPayload: parseJsonRecord(r.forward_payload),
-      entityKeys: parseJsonStringArray(r.entity_keys),
-      targetGroupIds: parseJsonStringArray(r.target_group_ids),
-      undone: Boolean(r.undone),
-      undoneByAdmin: Boolean(r.undone_by_admin),
-      createdAt: toIsoString(r.created_at),
-    };
+    return rows.map((r) => {
+      const label = r.actor_label ? String(r.actor_label) : null;
+      return {
+        id: String(r.id),
+        seq: Number(r.seq),
+        actorId: r.actor_id ? String(r.actor_id) : null,
+        actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
+        actorLabel: label,
+        actionType: String(r.action_type),
+        summary: String(r.summary),
+        inversePayload: parseJsonRecord(r.inverse_payload),
+        forwardPayload: parseJsonRecord(r.forward_payload),
+        entityKeys: parseJsonStringArray(r.entity_keys),
+        targetGroupIds: parseJsonStringArray(r.target_group_ids),
+        undone: Boolean(r.undone),
+        undoneByAdmin: Boolean(r.undone_by_admin),
+        createdAt: toIsoString(r.created_at),
+      };
+    });
+  });
+}
+
+export type DraftActionMeta = Omit<DraftAction, 'inversePayload' | 'forwardPayload'>;
+
+export async function listDraftActionMeta(db: DbQueryClient): Promise<DraftActionMeta[]> {
+  return cachedRead(db, 'drafts', 'drafts:meta', SERVER_CACHE_TTL.entityMs, async () => {
+    const rows = await db.queryAll<Record<string, unknown>>(`
+      SELECT da.id, da.seq, da.actor_id, da.actor_label, da.action_type, da.summary,
+             da.entity_keys, da.target_group_ids, da.undone, da.undone_by_admin, da.created_at,
+             a.name as actor_name
+      FROM draft_actions da
+      LEFT JOIN accounts a ON a.id = da.actor_id
+      ORDER BY da.seq ASC
+    `);
+
+    return rows.map((r) => {
+      const label = r.actor_label ? String(r.actor_label) : null;
+      return {
+        id: String(r.id),
+        seq: Number(r.seq),
+        actorId: r.actor_id ? String(r.actor_id) : null,
+        actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
+        actorLabel: label,
+        actionType: String(r.action_type),
+        summary: String(r.summary),
+        entityKeys: parseJsonStringArray(r.entity_keys),
+        targetGroupIds: parseJsonStringArray(r.target_group_ids),
+        undone: Boolean(r.undone),
+        undoneByAdmin: Boolean(r.undone_by_admin),
+        createdAt: toIsoString(r.created_at),
+      };
+    });
   });
 }
 
 export async function getLatestHeartbeat(db: DbQueryClient): Promise<RouterHeartbeat | null> {
-  const row = await db.queryOne<Record<string, unknown>>(
-    'SELECT * FROM router_heartbeats ORDER BY created_at DESC LIMIT 1'
-  );
-  if (!row) return null;
-  return {
-    id: String(row.id),
-    uptime: Number(row.uptime),
-    openwrtVersion: String(row.openwrt_version),
-    configVersion: Number(row.config_version),
-    cpuUsage: Number(row.cpu_usage),
-    memoryUsage: Number(row.memory_usage),
-    diskFree: Number(row.disk_free),
-    wanStatus: String(row.wan_status),
-    clientCount: Number(row.client_count),
-    lastError: row.last_error ? String(row.last_error) : null,
-    createdAt: toIsoString(row.created_at),
-  };
+  return cachedRead(db, 'heartbeat', 'heartbeat:latest', SERVER_CACHE_TTL.telemetryMs, async () => {
+    const row = await db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM router_heartbeats ORDER BY created_at DESC LIMIT 1'
+    );
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      uptime: Number(row.uptime),
+      openwrtVersion: String(row.openwrt_version),
+      configVersion: Number(row.config_version),
+      cpuUsage: Number(row.cpu_usage),
+      memoryUsage: Number(row.memory_usage),
+      diskFree: Number(row.disk_free),
+      wanStatus: String(row.wan_status),
+      clientCount: Number(row.client_count),
+      lastError: row.last_error ? String(row.last_error) : null,
+      createdAt: toIsoString(row.created_at),
+    };
+  });
 }
 
 export async function listSyncLogs(db: DbQueryClient, limit = 50): Promise<RouterSyncLog[]> {
   const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 100) : 50;
-  const rows = await db.queryAll<Record<string, unknown>>(
-    'SELECT * FROM router_sync_logs ORDER BY created_at DESC LIMIT ?',
-    [safeLimit]
+  return cachedRead(
+    db,
+    'syncLogs',
+    `synclogs:list:${safeLimit}`,
+    SERVER_CACHE_TTL.telemetryMs,
+    async () => {
+      const rows = await db.queryAll<Record<string, unknown>>(
+        'SELECT * FROM router_sync_logs ORDER BY created_at DESC LIMIT ?',
+        [safeLimit]
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        version: Number(r.version),
+        status: String(r.status) as SyncStatus,
+        error: r.error ? String(r.error) : null,
+        createdAt: toIsoString(r.created_at),
+      }));
+    }
   );
-  return rows.map((r) => ({
-    id: String(r.id),
-    version: Number(r.version),
-    status: String(r.status) as SyncStatus,
-    error: r.error ? String(r.error) : null,
-    createdAt: toIsoString(r.created_at),
-  }));
 }
 
 export async function listSyncLogsPage(
@@ -931,56 +1090,74 @@ export async function listAuditLogs(
   const rawOffset = options.offset ?? 0;
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 10;
   const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0;
-  const conditions: string[] = [];
-  const params: SqlParam[] = [];
+  const targetType = options.targetType && options.targetType !== 'ALL' ? options.targetType : 'ALL';
+  const search = options.search?.trim() ?? '';
 
-  if (options.targetType && options.targetType !== 'ALL') {
-    conditions.push('al.target_type = ?');
-    params.push(options.targetType);
-  }
-  if (options.search && options.search.trim()) {
-    const q = `%${options.search.trim().toLowerCase()}%`;
-    conditions.push(
-      `(LOWER(al.action) LIKE ? OR LOWER(CAST(al.details AS TEXT)) LIKE ? OR LOWER(COALESCE(a.name, '')) LIKE ? OR LOWER(COALESCE(a.email, '')) LIKE ? OR LOWER(COALESCE(al.actor_label, '')) LIKE ?)`
-    );
-    params.push(q, q, q, q, q);
-  }
+  const runQuery = async (): Promise<{ items: AuditLog[]; total: number }> => {
+    const conditions: string[] = [];
+    const params: SqlParam[] = [];
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    if (targetType !== 'ALL') {
+      conditions.push('al.target_type = ?');
+      params.push(targetType);
+    }
+    if (search) {
+      const q = `%${search.toLowerCase()}%`;
+      conditions.push(
+        `(LOWER(al.action) LIKE ? OR LOWER(CAST(al.details AS TEXT)) LIKE ? OR LOWER(COALESCE(a.name, '')) LIKE ? OR LOWER(COALESCE(a.email, '')) LIKE ? OR LOWER(COALESCE(al.actor_label, '')) LIKE ?)`
+      );
+      params.push(q, q, q, q, q);
+    }
 
-  const totalRow = await db.queryOne<{ cnt: number | string }>(
-    `SELECT COUNT(*) as cnt FROM audit_logs al LEFT JOIN accounts a ON a.id = al.actor_id ${where}`,
-    params
-  );
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const rows = await db.queryAll<Record<string, unknown>>(
-    `SELECT al.*, a.name as actor_name, a.email as actor_email
-     FROM audit_logs al
-     LEFT JOIN accounts a ON a.id = al.actor_id
-     ${where}
-     ORDER BY al.created_at DESC
-     LIMIT ? OFFSET ?`,
-    [...params, limit, offset]
-  );
+    const [totalRow, rows] = await Promise.all([
+      db.queryOne<{ cnt: number | string }>(
+        `SELECT COUNT(*) as cnt FROM audit_logs al LEFT JOIN accounts a ON a.id = al.actor_id ${where}`,
+        params
+      ),
+      db.queryAll<Record<string, unknown>>(
+        `SELECT al.*, a.name as actor_name, a.email as actor_email
+         FROM audit_logs al
+         LEFT JOIN accounts a ON a.id = al.actor_id
+         ${where}
+         ORDER BY al.created_at DESC
+         LIMIT ? OFFSET ?`,
+        [...params, limit, offset]
+      ),
+    ]);
 
-  return {
-    total: Number(totalRow?.cnt ?? 0),
-    items: rows.map((r) => {
-      const label = r.actor_label ? String(r.actor_label) : null;
-      return {
-        id: String(r.id),
-        actorId: r.actor_id ? String(r.actor_id) : null,
-        actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
-        actorEmail: r.actor_email ? String(r.actor_email) : undefined,
-        actorLabel: label,
-        action: String(r.action),
-        targetType: String(r.target_type),
-        targetId: r.target_id ? String(r.target_id) : null,
-        details: parseJsonRecord(r.details),
-        createdAt: toIsoString(r.created_at),
-      };
-    }),
+    return {
+      total: Number(totalRow?.cnt ?? 0),
+      items: rows.map((r) => {
+        const label = r.actor_label ? String(r.actor_label) : null;
+        return {
+          id: String(r.id),
+          actorId: r.actor_id ? String(r.actor_id) : null,
+          actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
+          actorEmail: r.actor_email ? String(r.actor_email) : undefined,
+          actorLabel: label,
+          action: String(r.action),
+          targetType: String(r.target_type),
+          targetId: r.target_id ? String(r.target_id) : null,
+          details: parseJsonRecord(r.details),
+          createdAt: toIsoString(r.created_at),
+        };
+      }),
+    };
   };
+
+  if (offset === 0 && targetType === 'ALL' && !search && limit <= 20) {
+    return cachedRead(
+      db,
+      'auditLogs',
+      `auditlogs:recent:${limit}`,
+      SERVER_CACHE_TTL.telemetryMs,
+      runQuery
+    );
+  }
+
+  return runQuery();
 }
 
 export async function deleteAccountPreservingHistory(

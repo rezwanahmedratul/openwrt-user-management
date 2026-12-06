@@ -7,6 +7,7 @@ import {
   formatTimestamp,
   formatUptime,
 } from '../lib/format';
+import { prefetchRouterQuery, scheduleIdle } from '../lib/prefetch';
 import type {
   DraftStateSummary,
   PublishedConfigMeta,
@@ -26,7 +27,6 @@ interface RouterPageProps {
   onPaginationChange: (next: { limit?: number; page?: number }) => void;
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
-  onInvalidate: () => Promise<void>;
 }
 
 const SYNC_LIMIT_OPTIONS = [5, 10, 25, 50] as const;
@@ -38,7 +38,6 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   onPaginationChange,
   onDraftStateChange,
   onNotify,
-  onInvalidate,
 }) => {
   const [heartbeat, setHeartbeat] = useState<RouterHeartbeat | null>(initialData.heartbeat);
   const [syncLogs, setSyncLogs] = useState<RouterSyncLog[]>(initialData.syncLogs);
@@ -70,7 +69,6 @@ export const RouterPage: React.FC<RouterPageProps> = ({
       }
       onDraftStateChange(res.draftState);
       onNotify(`Synced v${res.latestPublished?.version ?? 0}`);
-      void onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Sync failed', 'error');
     } finally {
@@ -104,6 +102,13 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   const totalPages = Math.max(1, Math.ceil(syncTotal / limit));
   const startIndex = syncTotal === 0 ? 0 : (page - 1) * limit + 1;
   const endIndex = Math.min((page - 1) * limit + syncLogs.length, syncTotal);
+
+  useEffect(() => {
+    if (page >= totalPages) return;
+    return scheduleIdle(() => {
+      prefetchRouterQuery({ limit, offset: page * limit });
+    }, 1000);
+  }, [page, totalPages, limit]);
 
   return (
     <div className="space-y-6">
@@ -297,6 +302,18 @@ export const RouterPage: React.FC<RouterPageProps> = ({
               <button
                 type="button"
                 disabled={page <= 1}
+                onMouseEnter={() =>
+                  page > 1 &&
+                  prefetchRouterQuery({ limit, offset: Math.max(0, (page - 2) * limit) })
+                }
+                onFocus={() =>
+                  page > 1 &&
+                  prefetchRouterQuery({ limit, offset: Math.max(0, (page - 2) * limit) })
+                }
+                onTouchStart={() =>
+                  page > 1 &&
+                  prefetchRouterQuery({ limit, offset: Math.max(0, (page - 2) * limit) })
+                }
                 onClick={() =>
                   onPaginationChange({ limit, page: Math.max(1, page - 1) })
                 }
@@ -313,6 +330,18 @@ export const RouterPage: React.FC<RouterPageProps> = ({
               <button
                 type="button"
                 disabled={page >= totalPages}
+                onMouseEnter={() =>
+                  page < totalPages &&
+                  prefetchRouterQuery({ limit, offset: page * limit })
+                }
+                onFocus={() =>
+                  page < totalPages &&
+                  prefetchRouterQuery({ limit, offset: page * limit })
+                }
+                onTouchStart={() =>
+                  page < totalPages &&
+                  prefetchRouterQuery({ limit, offset: page * limit })
+                }
                 onClick={() =>
                   onPaginationChange({ limit, page: Math.min(totalPages, page + 1) })
                 }

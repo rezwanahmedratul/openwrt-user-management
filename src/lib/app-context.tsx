@@ -8,8 +8,10 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import { redirect, useRouter } from '@tanstack/react-router';
-import { api, ApiError, setAuthToken } from './api-client';
+import { api, ApiError, getLastMutationAt, setAuthToken } from './api-client';
+import { clearClientCache } from './client-cache';
 import { signOutFirebase } from './firebase';
+import { cancelIdleWarmup, startIdleWarmup } from './prefetch';
 import type { Account, DraftStateSummary } from './types';
 
 export type ThemeMode = 'dark' | 'light';
@@ -76,6 +78,8 @@ export function setAuthenticatedSession(
 }
 
 export function clearAuthenticatedSession(databaseError: string | null = null): void {
+  cancelIdleWarmup();
+  clearClientCache();
   sessionSnapshot = {
     booted: true,
     account: null,
@@ -210,13 +214,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [theme]);
 
-  // Background revalidation on window focus when authenticated (throttled to 10s)
+  // Background revalidation on window focus when authenticated (throttled to 60s, skipped right after local mutations)
   useEffect(() => {
     const handleFocus = () => {
       if (!getSessionSnapshot().account) return;
       if (document.visibilityState !== 'visible') return;
       const now = Date.now();
-      if (now - lastFocusRevalidateRef.current < 10_000) return;
+      if (now - lastFocusRevalidateRef.current < 60_000) return;
+      if (now - getLastMutationAt() < 30_000) return;
       lastFocusRevalidateRef.current = now;
       void router.invalidate();
     };
@@ -226,6 +231,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('focus', handleFocus);
     };
   }, [router]);
+
+  // Idle background warmup for role-allowed routes and key secondary views once authenticated
+  useEffect(() => {
+    const currentAccount = session.account;
+    if (!currentAccount) {
+      cancelIdleWarmup();
+      return;
+    }
+
+    const cancel = startIdleWarmup({
+      router,
+      account: currentAccount,
+      draftState: getSessionSnapshot().draftState,
+      currentPathname: router.state.location.pathname,
+      getLastMutationAt,
+      isSessionActive: () => Boolean(getSessionSnapshot().account),
+    });
+
+    return () => {
+      cancel();
+    };
+  }, [router, session.account?.id, session.account?.role]);
 
   const notify = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     setToast({ kind, message });

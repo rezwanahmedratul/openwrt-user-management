@@ -809,9 +809,11 @@ async function dispatchApiRoute(
   // --- DEVICES ---
   if (method === 'GET' && path === '/devices') {
     const access = getAccessibleGroupIds(account);
-    const [allDevices, draftState] = await Promise.all([
+    const includeGroups = url.searchParams.get('includeGroups') === '1';
+    const [allDevices, draftState, allGroups] = await Promise.all([
       listAllDevices(db),
       getDraftStateSummary(db, account),
+      includeGroups ? listAllGroups(db) : Promise.resolve(null),
     ]);
     let devices =
       access === 'ALL'
@@ -842,6 +844,12 @@ async function dispatchApiRoute(
       );
     }
 
+    if (includeGroups && allGroups) {
+      const groups =
+        access === 'ALL' ? allGroups : allGroups.filter((g) => access.includes(g.id));
+      return jsonWithEtag(req, { devices, groups, draftState });
+    }
+
     return jsonWithEtag(req, { devices, draftState });
   }
 
@@ -855,6 +863,8 @@ async function dispatchApiRoute(
     const normalizedMac = normalizeMac(rawMac);
     const sanitizedName = sanitizeEthersName(rawName);
 
+    const allDevices = normalizedMac || sanitizedName ? await listAllDevices(db) : [];
+
     let macMatch: {
       id: string;
       name: string;
@@ -862,24 +872,15 @@ async function dispatchApiRoute(
       groupName: string | null;
     } | null = null;
     if (normalizedMac) {
-      const row = await db.queryOne<Record<string, unknown>>(
-        excludeId
-          ? `SELECT d.id, d.name, d.group_id, g.name as group_name
-             FROM devices d
-             LEFT JOIN groups g ON g.id = d.group_id
-             WHERE d.mac = ? AND d.id != ?`
-          : `SELECT d.id, d.name, d.group_id, g.name as group_name
-             FROM devices d
-             LEFT JOIN groups g ON g.id = d.group_id
-             WHERE d.mac = ?`,
-        excludeId ? [normalizedMac, excludeId] : [normalizedMac]
+      const found = allDevices.find(
+        (d) => d.mac === normalizedMac && (!excludeId || d.id !== excludeId)
       );
-      if (row) {
+      if (found) {
         macMatch = {
-          id: String(row.id),
-          name: String(row.name),
-          groupId: row.group_id ? String(row.group_id) : null,
-          groupName: row.group_name ? String(row.group_name) : null,
+          id: found.id,
+          name: found.name,
+          groupId: found.groupId,
+          groupName: found.groupName ?? null,
         };
       }
     }
@@ -891,24 +892,16 @@ async function dispatchApiRoute(
       groupName: string | null;
     } | null = null;
     if (sanitizedName) {
-      const row = await db.queryOne<Record<string, unknown>>(
-        excludeId
-          ? `SELECT d.id, d.name, d.group_id, g.name as group_name
-             FROM devices d
-             LEFT JOIN groups g ON g.id = d.group_id
-             WHERE LOWER(d.name) = LOWER(?) AND d.id != ?`
-          : `SELECT d.id, d.name, d.group_id, g.name as group_name
-             FROM devices d
-             LEFT JOIN groups g ON g.id = d.group_id
-             WHERE LOWER(d.name) = LOWER(?)`,
-        excludeId ? [sanitizedName, excludeId] : [sanitizedName]
+      const lowerName = sanitizedName.toLowerCase();
+      const found = allDevices.find(
+        (d) => d.name.toLowerCase() === lowerName && (!excludeId || d.id !== excludeId)
       );
-      if (row) {
+      if (found) {
         nameMatch = {
-          id: String(row.id),
-          name: String(row.name),
-          groupId: row.group_id ? String(row.group_id) : null,
-          groupName: row.group_name ? String(row.group_name) : null,
+          id: found.id,
+          name: found.name,
+          groupId: found.groupId,
+          groupName: found.groupName ?? null,
         };
       }
     }
@@ -1374,21 +1367,25 @@ async function dispatchApiRoute(
       if (!found) {
         return jsonResponse({ error: `Config v${verNum} not found` }, { status: 404 });
       }
-      return jsonWithEtag(req, {
-        version: {
-          id: found.id,
-          version: found.version,
-          hash: found.hash,
-          firewallText: found.firewallText,
-          ethersText: found.ethersText,
-          publishedById: found.publishedById,
-          publishedByName: found.publishedByName,
-          publishedByLabel: found.publishedByLabel,
-          restorable: found.restorable,
-          restoredFromVersion: found.restoredFromVersion,
-          createdAt: found.createdAt,
+      return jsonWithEtag(
+        req,
+        {
+          version: {
+            id: found.id,
+            version: found.version,
+            hash: found.hash,
+            firewallText: found.firewallText,
+            ethersText: found.ethersText,
+            publishedById: found.publishedById,
+            publishedByName: found.publishedByName,
+            publishedByLabel: found.publishedByLabel,
+            restorable: found.restorable,
+            restoredFromVersion: found.restoredFromVersion,
+            createdAt: found.createdAt,
+          },
         },
-      });
+        { cacheControl: 'private, max-age=3600, immutable' }
+      );
     }
   }
 

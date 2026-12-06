@@ -27,15 +27,14 @@ export const Route = createFileRoute('/_authed/devices')({
     const q = typeof search.q === 'string' && search.q ? search.q : undefined;
     return { groupId, status, q };
   },
-  staleTime: 15_000,
   loader: async () => {
     try {
-      const [gRes, dRes] = await Promise.all([api.getGroups(), api.getDevices()]);
-      updateDraftStateSnapshot(dRes.draftState);
+      const res = await api.getDevices({ includeGroups: true });
+      updateDraftStateSnapshot(res.draftState);
       return {
-        groups: gRes.groups,
-        devices: dRes.devices,
-        draftState: dRes.draftState,
+        groups: res.groups ?? [],
+        devices: res.devices,
+        draftState: res.draftState,
       };
     } catch (err) {
       handleLoaderError(err);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useRouterState } from '@tanstack/react-router';
+import { Link, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   ChevronRight,
   FileDiff,
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import { formatRelativeTime } from '../lib/format';
+import { prefetchDraftActions, prefetchMoreRoutes } from '../lib/prefetch';
 import { canPublish, isAdmin } from '../lib/rbac';
 import type { Account, DraftActionListItem, DraftStateSummary } from '../lib/types';
 
@@ -100,6 +101,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [draftActions, setDraftActions] = useState<DraftActionListItem[]>([]);
   const [loadingDraftActions, setLoadingDraftActions] = useState(false);
   const [draftDrawerError, setDraftDrawerError] = useState<string | null>(null);
+  const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const loadDraftActions = async () => {
@@ -417,6 +419,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={openDraftDrawer}
+                onMouseEnter={() => prefetchDraftActions()}
+                onFocus={() => prefetchDraftActions()}
+                onTouchStart={() => prefetchDraftActions()}
                 title="View draft history"
                 aria-label="View draft action history"
                 className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0 tabular-nums"
@@ -469,6 +474,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={openDraftDrawer}
+                onMouseEnter={() => prefetchDraftActions()}
+                onFocus={() => prefetchDraftActions()}
+                onTouchStart={() => prefetchDraftActions()}
                 title="View draft history"
                 aria-label="View draft action history"
                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
@@ -709,7 +717,13 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <button
                   key="more"
                   type="button"
-                  onClick={() => setMoreSheetOpen(true)}
+                  onMouseEnter={() => prefetchMoreRoutes(router, account)}
+                  onFocus={() => prefetchMoreRoutes(router, account)}
+                  onTouchStart={() => prefetchMoreRoutes(router, account)}
+                  onClick={() => {
+                    prefetchMoreRoutes(router, account);
+                    setMoreSheetOpen(true);
+                  }}
                   aria-current={active ? 'page' : undefined}
                   className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors active:scale-95 ${
                     active ? 'text-brand' : 'text-ink-subtle hover:text-ink-muted'

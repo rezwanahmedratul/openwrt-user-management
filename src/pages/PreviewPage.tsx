@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { diffLines } from 'diff';
 import {
   AlertTriangle,
@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import { downloadTextFile, formatRelativeTime } from '../lib/format';
+import {
+  prefetchConfigVersion,
+  prefetchConfigVersionsTab,
+  scheduleIdle,
+} from '../lib/prefetch';
 import { canPublish, isAdmin } from '../lib/rbac';
 import type {
   Account,
@@ -139,6 +144,18 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   const admin = isAdmin(account);
   const publishAllowed = canPublish(account);
   const liveVersionNumber = data.published?.version ?? 0;
+
+  useEffect(() => {
+    const cancel = scheduleIdle(() => {
+      const candidates = versions
+        .filter((v) => v.version !== liveVersionNumber)
+        .slice(0, 2);
+      for (const meta of candidates) {
+        prefetchConfigVersion(meta.version);
+      }
+    }, 1000);
+    return cancel;
+  }, [versions, liveVersionNumber]);
 
   const baselineVersionNumber = inspectedVersion?.version ?? data.published?.version ?? 0;
   const isComparingHistorical =
@@ -400,6 +417,21 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                   role="tab"
                   aria-selected={active}
                   type="button"
+                  onMouseEnter={
+                    tab.id === 'versions'
+                      ? () => prefetchConfigVersionsTab(liveVersionNumber)
+                      : undefined
+                  }
+                  onFocus={
+                    tab.id === 'versions'
+                      ? () => prefetchConfigVersionsTab(liveVersionNumber)
+                      : undefined
+                  }
+                  onTouchStart={
+                    tab.id === 'versions'
+                      ? () => prefetchConfigVersionsTab(liveVersionNumber)
+                      : undefined
+                  }
                   onClick={() => selectTab(tab.id)}
                   className={`h-9 lg:h-8 px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     active
@@ -632,6 +664,9 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                     <button
                       type="button"
                       disabled={loadingVersionNum === v.version}
+                      onMouseEnter={() => prefetchConfigVersion(v.version)}
+                      onFocus={() => prefetchConfigVersion(v.version)}
+                      onTouchStart={() => prefetchConfigVersion(v.version)}
                       onClick={() => void handleCompareVersion(v.version)}
                       className={`h-10 sm:h-8 px-3 rounded-xl border text-xs inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         isComparingThis

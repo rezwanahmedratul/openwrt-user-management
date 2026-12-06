@@ -8,7 +8,6 @@ import {
 import { DashboardPage } from '../../pages/DashboardPage';
 
 export const Route = createFileRoute('/_authed/')({
-  staleTime: 15_000,
   loader: async () => {
     try {
       const res = await api.getDashboard();
@@ -37,7 +36,7 @@ function DashboardSkeleton() {
 
 function DashboardRouteComponent() {
   const data = Route.useLoaderData();
-  const { account, setDraftState, notify, invalidateRoutes } = useAppContext();
+  const { account, setDraftState, notify } = useAppContext();
 
   if (!account) return null;
 
@@ -47,7 +46,6 @@ function DashboardRouteComponent() {
       initialData={data}
       onDraftStateChange={setDraftState}
       onNotify={notify}
-      onInvalidate={invalidateRoutes}
     />
   );
 }

@@ -185,9 +185,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
           }
         } finally {
           pendingToggleOpsRef.current = Math.max(0, pendingToggleOpsRef.current - 1);
-          if (pendingToggleOpsRef.current === 0) {
-            void onInvalidate();
-          }
         }
       });
 
@@ -198,9 +195,24 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
     setBusyDeviceIds((prev) => new Set(prev).add(device.id));
     try {
       const res = await api.deleteDevice(device.id);
+      setDevices((curr) => curr.filter((d) => d.id !== device.id));
+      if (device.groupId) {
+        setGroups((curr) =>
+          curr.map((g) =>
+            g.id === device.groupId
+              ? {
+                  ...g,
+                  deviceCount: Math.max(0, (g.deviceCount ?? 0) - 1),
+                  allowedCount: device.enabled
+                    ? Math.max(0, (g.allowedCount ?? 0) - 1)
+                    : g.allowedCount,
+                }
+              : g
+          )
+        );
+      }
       onDraftStateChange(res.draftState);
       onNotify(`Removed ${device.name}`);
-      await onInvalidate();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : 'Unable to remove device', 'error');
     } finally {
@@ -251,9 +263,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
           }
         } finally {
           pendingToggleOpsRef.current = Math.max(0, pendingToggleOpsRef.current - 1);
-          if (pendingToggleOpsRef.current === 0) {
-            void onInvalidate();
-          }
         }
       });
 
@@ -694,6 +703,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         open={deviceModalOpen}
         device={editingDevice}
         groups={groups}
+        existingDevices={devices}
         account={account}
         defaultGroupId={selectedGroup}
         onClose={() => setDeviceModalOpen(false)}

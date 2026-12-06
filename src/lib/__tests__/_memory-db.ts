@@ -1,4 +1,12 @@
 import { clearPublishedConfigCache, type DbClient, type DbQueryClient, type SqlParam } from '../../server/db';
+import {
+  type CacheBucket,
+  clearServerCache,
+  inferCacheBucketsFromSql,
+  invalidateCacheBuckets,
+  invalidateCacheForSql,
+  markClientNonCaching,
+} from '../../server/cache';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
 import { computeConfigHash, generateFirewall } from '../config-generator';
 
@@ -133,7 +141,10 @@ export function createInMemoryTestDb(): InMemoryTestDb {
     versionCounter: 1,
   };
 
-  const makeRunner = (getStore: () => StoreState): DbQueryClient => ({
+  const makeRunner = (
+    getStore: () => StoreState,
+    onExecute?: (sql: string) => void
+  ): DbQueryClient => ({
     dialect: 'postgres',
     bool: (v) => v,
 
@@ -784,6 +795,7 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           last_error: lastError,
           created_at: createdAt,
         });
+        onExecute?.(norm);
         return;
       }
 
@@ -791,22 +803,51 @@ export function createInMemoryTestDb(): InMemoryTestDb {
     },
   });
 
-  return {
-    ...makeRunner(() => state),
+  let dbClient!: InMemoryTestDb;
+  const rootRunner = makeRunner(
+    () => state,
+    (sql) => invalidateCacheForSql(dbClient, sql)
+  );
+
+  // Wrap execute so every matched SQL branch triggers onExecute automatically
+  const originalExecute = rootRunner.execute.bind(rootRunner);
+  rootRunner.execute = async (sql: string, params: SqlParam[] = []) => {
+    await originalExecute(sql, params);
+    invalidateCacheForSql(dbClient, sql);
+  };
+
+  dbClient = {
+    ...rootRunner,
     queryLog,
     async transaction<T>(fn: (tx: DbQueryClient) => Promise<T>): Promise<T> {
       const snapshot = cloneState(state);
+      const touchedBuckets = new Set<CacheBucket>();
+      const txRunner = makeRunner(() => state);
+      const txExecute = txRunner.execute.bind(txRunner);
+      txRunner.execute = async (sql: string, params: SqlParam[] = []) => {
+        await txExecute(sql, params);
+        for (const b of inferCacheBucketsFromSql(sql)) {
+          touchedBuckets.add(b);
+        }
+      };
+      markClientNonCaching(txRunner);
       try {
-        return await fn(makeRunner(() => state));
+        const res = await fn(txRunner);
+        if (touchedBuckets.size > 0) {
+          invalidateCacheBuckets(dbClient, [...touchedBuckets]);
+        }
+        return res;
       } catch (err) {
         state = snapshot;
         throw err;
       }
     },
     async close() {
-      // no-op
+      clearServerCache(dbClient);
     },
   };
+
+  return dbClient;
 }
 
 function filterAuditLogs(

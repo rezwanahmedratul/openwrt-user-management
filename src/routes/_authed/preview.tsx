@@ -8,7 +8,6 @@ import {
 import { PreviewPage } from '../../pages/PreviewPage';
 
 export const Route = createFileRoute('/_authed/preview')({
-  staleTime: 15_000,
   loader: async () => {
     try {
       const [preview, versionsRes] = await Promise.all([

@@ -12,7 +12,6 @@ interface DashboardPageProps {
   initialData: DashboardResponse;
   onDraftStateChange: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
-  onInvalidate: () => Promise<void>;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
@@ -20,7 +19,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   initialData,
   onDraftStateChange,
   onNotify,
-  onInvalidate,
 }) => {
   const [data, setData] = useState<DashboardResponse>(initialData);
   const pendingOpsRef = useRef(0);
@@ -89,9 +87,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           }
         } finally {
           pendingOpsRef.current = Math.max(0, pendingOpsRef.current - 1);
-          if (pendingOpsRef.current === 0) {
-            void onInvalidate();
-          }
         }
       });
 

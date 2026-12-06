@@ -14,7 +14,6 @@ export const Route = createFileRoute('/_authed/settings')({
       throw redirect({ to: '/', replace: true });
     }
   },
-  staleTime: 15_000,
   loader: async () => {
     try {
       const [accRes, setRes] = await Promise.all([

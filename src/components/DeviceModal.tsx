@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardPaste, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
-import { canManageGroup, isAdmin } from '../lib/rbac';
+import { CACHE_KEYS, getClientCacheAnyAge } from '../lib/client-cache';
+import { canManageGroup, formatDuplicateResult, isAdmin } from '../lib/rbac';
 import type { Account, Device, DuplicateCheckResponse, Group } from '../lib/types';
 import { macToOctets, normalizeMac, parseSmartPaste, sanitizeEthersName } from '../lib/validators';
 import { MacSegmentInput, type MacSegmentInputHandle } from './MacSegmentInput';
@@ -11,6 +12,7 @@ interface DeviceModalProps {
   open: boolean;
   device: Device | null;
   groups: Group[];
+  existingDevices?: Device[];
   account: Account;
   defaultGroupId?: string | null;
   onClose: () => void;
@@ -21,6 +23,7 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
   open,
   device,
   groups,
+  existingDevices,
   account,
   defaultGroupId = null,
   onClose,
@@ -79,7 +82,60 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     if (!open) return;
     if (!combinedMac && !sanitizedName) {
       setDupStatus(null);
+      setCheckingDup(false);
       return;
+    }
+
+    const localDevices =
+      existingDevices ??
+      getClientCacheAnyAge<{ devices: Device[] }>(CACHE_KEYS.devices)?.devices;
+
+    if (localDevices) {
+      const macMatch = combinedMac
+        ? localDevices.find((d) => d.mac === combinedMac && d.id !== device?.id) ?? null
+        : null;
+      const nameMatch = sanitizedName
+        ? localDevices.find(
+            (d) =>
+              d.name.toLowerCase() === sanitizedName.toLowerCase() &&
+              d.id !== device?.id
+          ) ?? null
+        : null;
+
+      const localMacResult = formatDuplicateResult(
+        account,
+        macMatch
+          ? {
+              id: macMatch.id,
+              name: macMatch.name,
+              groupId: macMatch.groupId,
+              groupName: macMatch.groupName ?? null,
+            }
+          : null,
+        'MAC available'
+      );
+      const localNameResult = formatDuplicateResult(
+        account,
+        nameMatch
+          ? {
+              id: nameMatch.id,
+              name: nameMatch.name,
+              groupId: nameMatch.groupId,
+              groupName: nameMatch.groupName ?? null,
+            }
+          : null,
+        'Name available'
+      );
+
+      // ADMIN sees all devices locally; MEMBER can trust positive local matches immediately
+      const macResolvedLocally = admin || !combinedMac || localMacResult.exists;
+      const nameResolvedLocally = admin || !sanitizedName || localNameResult.exists;
+
+      if (macResolvedLocally && nameResolvedLocally) {
+        setDupStatus({ mac: localMacResult, name: localNameResult });
+        setCheckingDup(false);
+        return;
+      }
     }
 
     let cancelled = false;
@@ -105,7 +161,7 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, combinedMac, sanitizedName, device?.id]);
+  }, [open, combinedMac, sanitizedName, device?.id, existingDevices, account, admin]);
 
   useEffect(() => {
     if (!open) return;

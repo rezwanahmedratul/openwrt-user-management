@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { formatTimestamp } from '../lib/format';
+import { prefetchLogsQuery, scheduleIdle } from '../lib/prefetch';
 import type { AuditLog } from '../lib/types';
 
 interface LogsPageProps {
@@ -79,6 +80,18 @@ export const LogsPage: React.FC<LogsPageProps> = ({
   const startIndex = total === 0 ? 0 : (page - 1) * limit + 1;
   const endIndex = Math.min((page - 1) * limit + items.length, total);
 
+  useEffect(() => {
+    if (page >= totalPages) return;
+    return scheduleIdle(() => {
+      prefetchLogsQuery({
+        limit,
+        offset: page * limit,
+        targetType,
+        search: searchInput,
+      });
+    }, 1000);
+  }, [page, totalPages, limit, targetType, searchInput]);
+
   return (
     <div className="space-y-5 lg:space-y-6">
       <div className="hidden lg:flex items-baseline justify-between gap-4">
@@ -106,10 +119,20 @@ export const LogsPage: React.FC<LogsPageProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
           {TARGET_FILTERS.map((filter) => {
             const active = targetType === filter.value;
+            const prefetchFilter = () =>
+              prefetchLogsQuery({
+                limit,
+                offset: 0,
+                targetType: filter.value,
+                search: searchInput,
+              });
             return (
               <button
                 key={filter.value}
                 type="button"
+                onMouseEnter={prefetchFilter}
+                onFocus={prefetchFilter}
+                onTouchStart={prefetchFilter}
                 onClick={() =>
                   onFilterChange({ targetType: filter.value, search: searchInput, limit, page: 1 })
                 }
@@ -246,6 +269,33 @@ export const LogsPage: React.FC<LogsPageProps> = ({
               <button
                 type="button"
                 disabled={page <= 1}
+                onMouseEnter={() =>
+                  page > 1 &&
+                  prefetchLogsQuery({
+                    limit,
+                    offset: Math.max(0, (page - 2) * limit),
+                    targetType,
+                    search: searchInput,
+                  })
+                }
+                onFocus={() =>
+                  page > 1 &&
+                  prefetchLogsQuery({
+                    limit,
+                    offset: Math.max(0, (page - 2) * limit),
+                    targetType,
+                    search: searchInput,
+                  })
+                }
+                onTouchStart={() =>
+                  page > 1 &&
+                  prefetchLogsQuery({
+                    limit,
+                    offset: Math.max(0, (page - 2) * limit),
+                    targetType,
+                    search: searchInput,
+                  })
+                }
                 onClick={() =>
                   onFilterChange({
                     targetType,
@@ -267,6 +317,33 @@ export const LogsPage: React.FC<LogsPageProps> = ({
               <button
                 type="button"
                 disabled={page >= totalPages}
+                onMouseEnter={() =>
+                  page < totalPages &&
+                  prefetchLogsQuery({
+                    limit,
+                    offset: page * limit,
+                    targetType,
+                    search: searchInput,
+                  })
+                }
+                onFocus={() =>
+                  page < totalPages &&
+                  prefetchLogsQuery({
+                    limit,
+                    offset: page * limit,
+                    targetType,
+                    search: searchInput,
+                  })
+                }
+                onTouchStart={() =>
+                  page < totalPages &&
+                  prefetchLogsQuery({
+                    limit,
+                    offset: page * limit,
+                    targetType,
+                    search: searchInput,
+                  })
+                }
                 onClick={() =>
                   onFilterChange({
                     targetType,
