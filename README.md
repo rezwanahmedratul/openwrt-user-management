@@ -120,4 +120,4 @@ All router endpoints require `Authorization: Bearer <ROUTER_SECRET>`:
 - **[Detailed Deployment Guide](docs/deployment.md)** — Complete step-by-step instructions for hosting on Vercel, setting up Supabase PostgreSQL, configuring Firebase Google Auth & Supabase Google Auth, finding every `.env` key/secret, and connecting an OpenWrt router.
 - **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety rules, and UI flows.
 - **[Domain Glossary](GLOSSARY.md)** — Canonical project terminology.
-- **[Architecture Decision Records](docs/adr/)** — Key architectural decisions.
+- **[Architecture Decision Records](docs/adr/)** — Key architectural decisions (including the decided migration target to **TanStack Start** in [`0003-tanstack-start-pg-and-cert-auth.md`](docs/adr/0003-tanstack-start-pg-and-cert-auth.md)).

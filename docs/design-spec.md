@@ -6,8 +6,8 @@
 Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewall` + `/etc/ethers`) is slow and error-prone. This project provides a **Vercel-hosted web panel** (and mobile-ready REST API) where `ADMIN` and authorized `MEMBER` accounts can manage `DEVICE`s, `Group`s, and time restrictions, preview/undo/redo `Draft Action`s, and **Publish** versioned `firewall` and `ethers` configs for the OpenWrt router to poll and apply automatically.
 
 ## 2. Tech Stack & Architecture
-- **Frontend**: React 19, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons (`src/`).
-- **Backend API**: Express 4 (`src/server/api.ts`, `src/server/app.ts`) served identically via local/persistent Node (`server.ts`) and Vercel Serverless Functions (`api/index.ts`, `vercel.json`).
+- **Target Framework (Decided — see [ADR-0003](adr/0003-tanstack-start-pg-and-cert-auth.md))**: **TanStack Start** (React 19, TypeScript, TanStack Router, Vite 6, Tailwind CSS v4, Lucide Icons) deployed via Nitro/Vercel Serverless, using TanStack Start server functions/routes while preserving REST endpoints (`/api/config/*` and Bearer-authed `/api/*` for mobile clients).
+- **Current Implementation (Pending Migration)**: React 19 + Vite 6 SPA (`src/`) paired with an Express 4 API (`src/server/api.ts`, `src/server/app.ts`) wrapped for Node (`server.ts`) and Vercel Serverless (`api/index.ts`, `vercel.json`).
 - **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql`).
 - **User Auth**: Firebase Auth (Google OAuth on client via `src/lib/firebase.ts`, with built-in default fallback keys for `REDACTED_FIREBASE_PROJECT_ID` when `VITE_FIREBASE_*` env vars are omitted). Server verifies RS256 Firebase ID tokens against Google's public X.509 certificates (`src/server/firebase-verify.ts`) and issues `HttpOnly`, `Secure`, `SameSite=None`, `Partitioned` HMAC-SHA256 `owrt_session` cookies (`src/server/auth.ts`). Protected routes also accept `Authorization: Bearer <token>` (both server HMAC session tokens and 3-segment RS256 Firebase ID tokens) for mobile/API clients.
 - **Router Auth**: Static `Authorization: Bearer <ROUTER_SECRET>` for `/api/config/*` router sync endpoints.
@@ -82,10 +82,10 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
   - **Live Duplicate Check**: Debounced check showing `Available` / `Already exists` inline; `ADMIN` sees full match details (`DeviceName in GroupName`), while `MEMBER`s only see `"Already exists in another group"` for `DEVICE`s outside their assigned `Group`s.
 
 ## 8. Caching & Performance Architecture *(Planned)*
-Designed to keep Vercel Serverless (`api/index.ts`) and Supabase PostgreSQL fast with **zero external cache infrastructure**:
-- **Frontend In-Memory SWR Cache**:
-  - Memory-only cache (wiped on sign-out / tab reload so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
-  - Renders cached page payloads immediately (`<10ms`) on tab switches and silently revalidates in the background when stale (`15s` for standard views, `5s` for `Router` telemetry) or on window refocus, with in-flight request deduplication and immediate invalidation on mutations, `Undo`, `Redo`, and `Publish`.
+Designed to keep Vercel Serverless and Supabase PostgreSQL fast with **zero external cache infrastructure**:
+- **Frontend In-Memory SWR Cache (TanStack Router Loaders)**:
+  - Leverage TanStack Router's built-in in-memory loader cache (`staleTime` of `15s` for standard views, `5s` for `Router` telemetry, plus `gcTime` cleared on sign-out / tab reload so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
+  - Renders cached routes immediately (`<10ms`) on tab switches, preloads on intent/hover, revalidates silently in the background when stale or on window refocus, deduplicates concurrent requests, and invalidates affected routes (`router.invalidate()`) immediately on local mutations, `Undo`, `Redo`, and `Publish`.
 - **Optimistic UI**:
   - Instant switch updates and local count adjustments on `DEVICE` and `Group` toggles without triggering full `loadData()` refetches, rolling back with an error toast if the API request fails.
 - **Backend Query Reduction & HTTP `ETag`**:
