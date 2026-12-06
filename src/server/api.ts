@@ -47,7 +47,10 @@ import {
   redoDraftAction,
   undoDraftAction,
 } from './draft-engine.js';
-import { getFirebaseProjectId, verifyFirebaseIdToken } from './firebase-verify.js';
+import {
+  getFirebaseProjectId,
+  verifyFirebaseIdTokenDetailed,
+} from './firebase-verify.js';
 
 interface AuthedRequest extends Request {
   account?: Account;
@@ -156,9 +159,9 @@ export function createApiRouter(db: DbClient): express.Router {
         return;
       }
 
-      let verified;
+      let verification;
       try {
-        verified = await verifyFirebaseIdToken(idToken);
+        verification = await verifyFirebaseIdTokenDetailed(idToken);
       } catch {
         res
           .status(503)
@@ -166,11 +169,13 @@ export function createApiRouter(db: DbClient): express.Router {
         return;
       }
 
-      if (!verified) {
-        res.status(401).json({ error: 'Invalid or expired Firebase ID token' });
+      if (!verification.ok) {
+        console.warn('Firebase token rejected:', verification.code, verification.reason);
+        res.status(401).json({ error: verification.reason });
         return;
       }
 
+      const verified = verification.token;
       const account = await getAccountByEmail(db, verified.email);
       if (!account) {
         res.status(403).json({

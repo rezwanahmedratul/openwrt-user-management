@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { verifyFirebaseIdToken } from '../../server/firebase-verify';
+import {
+  verifyFirebaseIdToken,
+  verifyFirebaseIdTokenDetailed,
+} from '../../server/firebase-verify';
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -69,4 +72,12 @@ test('verifyFirebaseIdToken rejects tampered signature, wrong audience, wrong is
   );
   assert.equal(await verifyFirebaseIdToken(mintJwt({ email_verified: false }), opts), null);
   assert.equal(await verifyFirebaseIdToken(mintJwt({}, { alg: 'none' }), opts), null);
+
+  const mismatch = await verifyFirebaseIdTokenDetailed(mintJwt({ aud: 'client-proj' }), opts);
+  assert.equal(mismatch.ok, false);
+  if (!mismatch.ok) {
+    assert.equal(mismatch.code, 'project_mismatch');
+    assert.match(mismatch.reason, /client-proj/);
+    assert.match(mismatch.reason, /REDACTED_FIREBASE_PROJECT_ID/);
+  }
 });
