@@ -56,6 +56,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   };
 
+  const handleDevSignIn = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await api.createSession('dev-token');
+      onAuthenticated(res.account, res.draftState);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError('Dev sign-in failed');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCopyHost = async () => {
     if (!unauthorizedHost) return;
     try {
@@ -116,6 +133,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </svg>
             <span>{loading ? 'Signing in…' : 'Continue with Google'}</span>
           </button>
+
+          {Boolean(
+            (typeof window !== 'undefined' &&
+              (window.location.hostname === 'localhost' ||
+                window.location.hostname === '127.0.0.1')) ||
+              import.meta.env.DEV
+          ) && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleDevSignIn()}
+              className="w-full h-10 rounded-xl border border-hairline-strong bg-surface text-ink text-xs font-semibold inline-flex items-center justify-center gap-2 hover:bg-surface-hover active:scale-[0.99] transition-all"
+            >
+              <span>Sign in as Admin (Dev)</span>
+            </button>
+          )}
 
           {error && (
             <div

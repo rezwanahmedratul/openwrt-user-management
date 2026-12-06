@@ -272,8 +272,8 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   return (
     <div className="space-y-5 lg:space-y-6">
       {/* Header & Action Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-ink">
           Devices
         </h1>
 

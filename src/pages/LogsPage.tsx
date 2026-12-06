@@ -94,7 +94,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({
 
   return (
     <div className="space-y-5 lg:space-y-6">
-      <div className="hidden lg:flex items-baseline justify-between gap-4">
+      <div className="hidden md:flex items-baseline justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Audit Log</h1>
         <span className="text-xs text-ink-subtle tabular-nums">{total} events</span>
       </div>
@@ -193,7 +193,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({
                         <td className="py-3 px-4 text-ink-muted whitespace-nowrap">
                           {TARGET_LABELS[entry.targetType] ?? entry.targetType}
                         </td>
-                        <td className="py-3 px-4 text-ink-muted max-w-md truncate">
+                        <td className="py-3 px-4 text-ink-muted max-w-xs md:max-w-sm lg:max-w-md truncate">
                           {summarizeDetails(entry.details)}
                         </td>
                       </tr>

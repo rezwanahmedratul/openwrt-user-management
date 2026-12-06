@@ -180,25 +180,26 @@ export const AppShell: React.FC<AppShellProps> = ({
       : 'Nothing to redo';
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:fixed lg:inset-y-0 lg:left-0 border-r border-hairline bg-surface z-30">
-        <div className="h-14 px-4 flex items-center justify-between border-b border-hairline">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col md:flex-row">
+      {/* Desktop & Tablet Sidebar */}
+      <aside className="hidden md:flex md:flex-col md:w-20 lg:w-60 md:shrink-0 md:fixed md:inset-y-0 md:left-0 border-r border-hairline bg-surface z-30">
+        <div className="h-14 px-2 lg:px-4 flex items-center justify-center lg:justify-between border-b border-hairline shrink-0">
           <Link
             to="/"
             preload="intent"
+            title="OpenWrt Access Manager"
             className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-ink whitespace-nowrap shrink-0"
           >
-            <span className="h-7 w-7 rounded-lg bg-brand text-on-brand inline-flex items-center justify-center shrink-0">
+            <span className="h-8 w-8 rounded-lg bg-brand text-on-brand inline-flex items-center justify-center shrink-0">
               <Wifi className="h-4 w-4" aria-hidden="true" />
             </span>
-            <span>OpenWrt</span>
+            <span className="hidden lg:inline">OpenWrt</span>
           </Link>
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
+            className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
           >
             {theme === 'dark' ? (
               <Sun className="h-4 w-4" aria-hidden="true" />
@@ -208,7 +209,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
 
-        <nav aria-label="Primary navigation" className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
+        <nav aria-label="Primary navigation" className="flex-1 px-2 lg:px-3 py-3 space-y-1 lg:space-y-0.5 overflow-y-auto">
           {visibleItems.map((item) => {
             const Icon = item.icon;
             const active = isRouteActive(pathname, item.to);
@@ -218,24 +219,42 @@ export const AppShell: React.FC<AppShellProps> = ({
                 to={item.to}
                 preload="intent"
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
+                title={item.label}
+                className={`w-full flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-3 py-2.5 px-1 lg:px-3 lg:py-2.5 rounded-xl font-medium transition-colors duration-150 ${
                   active
                     ? 'bg-brand-soft text-brand'
                     : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
+                <Icon className="h-4.5 w-4.5 lg:h-4 lg:w-4 shrink-0" aria-hidden="true" />
+                <span className="text-[10px] lg:text-sm font-medium tracking-tight truncate leading-tight text-center lg:text-left">
+                  <span className="lg:hidden">{item.shortLabel}</span>
+                  <span className="hidden lg:inline">{item.label}</span>
+                </span>
               </Link>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-hairline">
+        <div className="p-2 lg:p-3 border-t border-hairline space-y-1 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+            className="w-full flex lg:hidden items-center justify-center h-9 rounded-xl text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4.5 w-4.5" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4.5 w-4.5" aria-hidden="true" />
+            )}
+          </button>
           <Link
             to="/profile"
             preload="intent"
-            className="w-full text-left flex items-center gap-2.5 p-2 rounded-xl hover:bg-surface-hover transition-colors"
+            title={`${account.name} (${account.email})`}
+            className="w-full flex items-center justify-center lg:justify-start gap-2.5 p-1.5 lg:p-2 rounded-xl hover:bg-surface-hover transition-colors"
           >
             {account.avatarUrl ? (
               <img
@@ -252,7 +271,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {getInitials(account.name)}
               </span>
             )}
-            <div className="min-w-0 flex-1">
+            <div className="hidden lg:block min-w-0 flex-1 text-left">
               <div className="text-xs font-semibold text-ink truncate">{account.name}</div>
               <div className="text-[11px] text-ink-subtle truncate">{account.email}</div>
             </div>
@@ -262,7 +281,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Mobile "More" Bottom Sheet */}
       {moreSheetOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex items-end">
+        <div className="fixed inset-0 z-50 md:hidden flex items-end">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setMoreSheetOpen(false)}
@@ -372,14 +391,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
+      <div className="flex-1 flex flex-col min-w-0 md:pl-20 lg:pl-60">
         {/* Top App Bar */}
-        <header className="sticky top-0 z-20 h-13 lg:h-14 border-b border-hairline bg-surface/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-20 h-13 md:h-14 border-b border-hairline bg-surface/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="lg:hidden h-7 w-7 rounded-lg bg-brand text-on-brand inline-flex items-center justify-center shrink-0">
+            <span className="md:hidden h-7 w-7 rounded-lg bg-brand text-on-brand inline-flex items-center justify-center shrink-0">
               <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
-            <span className="text-base lg:text-sm font-semibold tracking-tight text-ink truncate">
+            <span className="text-base md:text-sm font-semibold tracking-tight text-ink truncate">
               {currentItem.label}
             </span>
 
@@ -401,7 +420,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             {(draftState.hasUnpublishedChanges || draftState.pendingActionCount > 0) && (
               <span
                 data-testid="unpublished-indicator"
-                className="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold text-ink whitespace-nowrap"
+                className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-ink whitespace-nowrap"
               >
                 <span aria-hidden="true">·</span>
                 <span>
@@ -413,8 +432,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             )}
           </div>
 
-          {/* Desktop Controls */}
-          <div className="hidden lg:flex items-center gap-2 shrink-0">
+          {/* Desktop & Tablet Controls */}
+          <div className="hidden md:flex items-center gap-2 shrink-0">
             {hasDraftActions && (
               <button
                 type="button"
@@ -468,8 +487,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             )}
           </div>
 
-          {/* Mobile/Tablet Top Right Controls */}
-          <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+          {/* Mobile Top Right Controls */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0">
             {hasDraftActions && (
               <button
                 type="button"
@@ -677,7 +696,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-20 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm rounded-2xl float-surface px-4 py-3 flex items-center justify-between gap-3 text-xs"
+            className="fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm rounded-2xl float-surface px-4 py-3 flex items-center justify-between gap-3 text-xs"
           >
             <span
               className={
@@ -698,7 +717,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 lg:py-8 pb-24 lg:pb-12">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 md:py-6 lg:py-8 pb-24 md:pb-8 lg:pb-12">
           {children}
         </main>
       </div>
@@ -706,7 +725,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-hairline bg-surface/92 backdrop-blur-md pb-safe"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-hairline bg-surface/92 backdrop-blur-md pb-safe"
       >
         <div className="grid grid-flow-col auto-cols-fr h-15 max-w-lg mx-auto">
           {mobileTabs.map((item) => {

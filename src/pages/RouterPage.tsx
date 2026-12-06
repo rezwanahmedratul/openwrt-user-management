@@ -113,7 +113,7 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
+        <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-ink">
           Router
         </h1>
 
@@ -132,7 +132,7 @@ export const RouterPage: React.FC<RouterPageProps> = ({
       </div>
 
       {/* Telemetry Grid */}
-      <section aria-label="Router metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <section aria-label="Router metrics" className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="p-4 lg:p-5 rounded-2xl card-surface space-y-1.5">
           <div className="text-xs font-medium text-ink-muted">Status</div>
           <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">

@@ -20,7 +20,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
   return (
     <div className="space-y-6">
-      <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
+      <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-ink">
         Account
       </h1>
 

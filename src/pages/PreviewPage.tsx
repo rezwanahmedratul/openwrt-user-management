@@ -342,7 +342,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
       {/* Header & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="hidden lg:block text-2xl font-semibold tracking-tight text-ink">
+          <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-ink">
             Config
           </h1>
           {isComparingHistorical && (
@@ -397,11 +397,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
 
       {/* Unified Single Card: Firewall, Ethers, Versions */}
       <section className="rounded-2xl card-surface overflow-hidden">
-        <div className="px-3 sm:px-4 py-2.5 border-b border-hairline bg-surface-2/50 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="px-3 sm:px-4 py-2.5 border-b border-hairline bg-surface-2/50 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
           <div
             role="tablist"
             aria-label="Config sections"
-            className="grid grid-cols-3 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2"
+            className="grid grid-cols-3 md:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2"
           >
             {(
               [
@@ -433,7 +433,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                       : undefined
                   }
                   onClick={() => selectTab(tab.id)}
-                  className={`h-9 lg:h-8 px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`h-9 md:h-8 px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-surface text-ink shadow-xs font-semibold'
                       : 'text-ink-muted hover:text-ink'
@@ -446,7 +446,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
           </div>
 
           {activeTab !== 'versions' && (
-            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
               {stats.added > 0 || stats.removed > 0 ? (
                 <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
                   {comparisonMeta.summary && (
@@ -468,13 +468,13 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setChangesOnly((prev) => !prev)}
-                  className="h-9 lg:h-8 px-3 rounded-xl border border-hairline bg-surface text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap"
+                  className="h-9 md:h-8 px-3 rounded-xl border border-hairline bg-surface text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap"
                 >
                   {changesOnly ? 'Full file' : 'Changes only'}
                 </button>
               )}
 
-              <div className="w-full sm:w-auto grid grid-cols-3 lg:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
+              <div className="w-full sm:w-auto grid grid-cols-3 md:inline-flex items-center p-1 rounded-xl border border-hairline bg-surface-2">
                 {(
                   [
                     ['unified', 'Changes'],
@@ -492,7 +492,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
                     onClick={() => setViewMode(key)}
                     className={`${
                       key === 'split' ? 'hidden lg:inline-flex' : 'inline-flex'
-                    } items-center justify-center h-8 lg:h-7 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    } items-center justify-center h-8 md:h-7 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                       viewMode === key
                         ? 'bg-accent text-on-accent'
                         : 'text-ink-muted hover:text-ink'

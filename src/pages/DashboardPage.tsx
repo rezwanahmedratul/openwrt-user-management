@@ -99,8 +99,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   return (
     <div className="space-y-6 lg:space-y-7">
-      {/* Desktop Header Row */}
-      <div className="hidden lg:flex items-center justify-between gap-4">
+      {/* Desktop & Tablet Header Row */}
+      <div className="hidden md:flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Overview</h1>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -123,7 +123,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Metrics Grid */}
-      <section aria-label="Network metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <section aria-label="Network metrics" className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Link
           to="/devices"
           preload="intent"
@@ -210,9 +210,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </section>
 
       {/* Main 2-Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
         {/* Groups */}
-        <section className="lg:col-span-7 rounded-2xl card-surface overflow-hidden">
+        <section className="md:col-span-7 rounded-2xl card-surface overflow-hidden">
           <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-ink">Groups</h2>
             <Link
@@ -296,7 +296,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </section>
 
         {/* Right Column: Router + Activity */}
-        <div className="lg:col-span-5 space-y-5 lg:space-y-6">
+        <div className="md:col-span-5 space-y-5 lg:space-y-6">
           <section className="rounded-2xl card-surface overflow-hidden">
             <div className="px-4 sm:px-5 py-3.5 border-b border-hairline flex items-center justify-between gap-3">
               <h2 className="text-sm font-semibold text-ink">Router</h2>
