@@ -31,6 +31,15 @@ test('buildPgPoolConfig enables TLS for remote Supabase hosts and disables for l
 
   const local = buildPgPoolConfig('postgresql://postgres:pass@localhost:5432/openwrt');
   assert.equal(local.ssl, false);
+
+  const serverless = buildPgPoolConfig(
+    'postgresql://postgres.ref:pass@aws-0-us-west-1.pooler.supabase.com:6543/postgres',
+    { serverless: true }
+  );
+  assert.equal(serverless.max, 5);
+  assert.equal(serverless.idleTimeoutMillis, 5000);
+  assert.equal(serverless.allowExitOnIdle, true);
+  assert.equal(serverless.query_timeout, 15000);
 });
 
 test('createDatabase requires DATABASE_URL without falling back to SQLite', async () => {

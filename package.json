@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@types/pg": "^8.23.1",
+    "@vercel/functions": "^3.12.1",
     "clsx": "^2.1.1",
     "cookie-parser": "^1.4.7",
     "diff": "^7.0.0",

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { attachDatabasePool } from '@vercel/functions';
 import { Pool, type PoolClient } from 'pg';
 import type {
   Account,
@@ -101,13 +102,24 @@ function makePgRunner(executor: { query: Pool['query'] }): DbQueryClient {
   };
 }
 
-export function buildPgPoolConfig(connectionString: string): {
+export function isServerlessRuntime(): boolean {
+  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
+export function buildPgPoolConfig(
+  connectionString: string,
+  options?: { serverless?: boolean }
+): {
   connectionString: string;
   ssl: false | { rejectUnauthorized: boolean };
   max: number;
   idleTimeoutMillis: number;
   connectionTimeoutMillis: number;
+  allowExitOnIdle: boolean;
+  query_timeout: number;
+  statement_timeout: number;
 } {
+  const serverless = options?.serverless ?? isServerlessRuntime();
   let isLocal = false;
   let sslDisabled = false;
   let cleanUrl = connectionString;
@@ -131,9 +143,12 @@ export function buildPgPoolConfig(connectionString: string): {
   return {
     connectionString: cleanUrl,
     ssl: isLocal || sslDisabled ? false : { rejectUnauthorized: false },
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: serverless ? 5 : 10,
+    idleTimeoutMillis: serverless ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: serverless,
+    query_timeout: 15_000,
+    statement_timeout: 15_000,
   };
 }
 
@@ -171,7 +186,33 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
     );
   }
 
-  const pool = new Pool(buildPgPoolConfig(pgUrl));
+  const serverless = isServerlessRuntime();
+  if (serverless) {
+    try {
+      const parsed = new URL(pgUrl);
+      if (parsed.hostname.endsWith('.pooler.supabase.com') && parsed.port === '5432') {
+        console.warn(
+          'Supabase notice: Serverless runtime detected with Session Pooler (port 5432). Prefer Transaction Pooler (port 6543) for DATABASE_URL on Vercel.'
+        );
+      }
+    } catch {
+      // Ignore URL parse issues
+    }
+  }
+
+  const pool = new Pool(buildPgPoolConfig(pgUrl, { serverless }));
+  pool.on('error', (err) => {
+    console.error('PostgreSQL pool idle client error:', err.message);
+  });
+
+  if (serverless) {
+    try {
+      attachDatabasePool(pool);
+    } catch {
+      // No-op when Vercel runtime hooks are unavailable
+    }
+  }
+
   const client = createPostgresClient(pool);
 
   try {
@@ -193,6 +234,28 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
     await client.close().catch(() => undefined);
     throw err;
   }
+}
+
+const globalForDb = globalThis as typeof globalThis & {
+  __openwrtDbClient?: DbClient;
+  __openwrtDbPromise?: Promise<DbClient>;
+};
+
+export async function getSharedDatabase(): Promise<DbClient> {
+  if (globalForDb.__openwrtDbClient) {
+    return globalForDb.__openwrtDbClient;
+  }
+  if (!globalForDb.__openwrtDbPromise) {
+    globalForDb.__openwrtDbPromise = createDatabase()
+      .then((client) => {
+        globalForDb.__openwrtDbClient = client;
+        return client;
+      })
+      .finally(() => {
+        globalForDb.__openwrtDbPromise = undefined;
+      });
+  }
+  return globalForDb.__openwrtDbPromise;
 }
 
 async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {

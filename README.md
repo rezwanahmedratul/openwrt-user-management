@@ -1,0 +1,123 @@
+# OpenWrt Access Manager
+
+A minimal monochrome access control panel and router configuration sync system for managing per-device internet access, group schedules, draft-and-publish diffs, and automated `/etc/config/firewall` + `/etc/ethers` updates on OpenWrt routers.
+
+---
+
+## Features
+
+- **Device & Group Access Control**: Manage devices by MAC address and sanitized `/etc/ethers` hostname, organize them into groups, and toggle allow/block states.
+- **OpenWrt Local-Time Schedules**: Configure per-group `start_date`, `stop_date`, `start_time`, `stop_time`, and `weekdays` rules (emits `option utc_time '0'` so the router evaluates schedules in local time).
+- **Draft, Undo/Redo & Publish Workflow**: Every change edits the draft state backed by an undo/redo stack in PostgreSQL. Preview unified diffs against the active configuration before publishing a new immutable version.
+- **Safety-First Config Generator**: Automatically omits disabled groups or groups with zero allowed devices so empty `ACCEPT` rules never open unintended traffic.
+- **Invite-Only Google Sign-In & RBAC**:
+  - **ADMIN**: Full access to all groups, ungrouped devices, account invites, group permissions (`VIEW` / `MANAGE`), Base Firewall Template, Allow All Mode, audit logs, and router telemetry.
+  - **MEMBER**: Scoped strictly to assigned groups with `VIEW` (read-only) or `MANAGE` permissions.
+- **Automated Router Sync & Rollback**: OpenWrt polls `/api/config/*` via [`scripts/sync-config.sh`](scripts/sync-config.sh), validates `uci` syntax and SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| **Frontend** | React 19, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons |
+| **Backend API** | Express 4 (`src/server/api.ts`) wrapped for both Node (`server.ts`) and Vercel Serverless (`api/index.ts`) |
+| **Database** | PostgreSQL on **Supabase** via `pg` (`src/server/db.ts`), with SQL schema & RLS in [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) |
+| **Authentication** | **Firebase Authentication** (Google Sign-In client SDK + server-side RS256 ID token verification via Google public X.509 certificates + HMAC-SHA256 `HttpOnly` session cookies) |
+| **Hosting** | **Vercel** (Vite static output + Serverless Express API) or any Node.js host |
+| **Router Client** | POSIX `ash` shell script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
+
+---
+
+## Quick Start (Local Development)
+
+### 1. Prerequisites
+
+- **Node.js** 20+ and **npm**
+- A **Supabase** project (free tier works)
+- A **Firebase** project with Google Sign-In enabled (see [Deployment Guide](docs/deployment.md) for full setup)
+
+### 2. Install Dependencies
+
+```bash
+npm install
+```
+
+### 3. Apply the Supabase Database Schema
+
+1. Open your Supabase project → **SQL Editor** → **New query**.
+2. Copy the entire contents of [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) and click **Run**.
+   This creates all 10 tables, indexes, Row Level Security (RLS) lockdown policies, the default OpenWrt base firewall template, and initial admin seed records.
+
+### 4. Configure Environment Variables
+
+Copy the template and fill in your values:
+
+```bash
+cp .env.example .env
+```
+
+See [Environment Variables](#environment-variables) below or the step-by-step instructions in [`docs/deployment.md`](docs/deployment.md).
+
+### 5. Run Locally
+
+```bash
+npm run dev
+```
+
+The Express server + Vite middleware starts on **http://localhost:3000**.
+
+### Useful Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start development server (`tsx server.ts`) on port 3000 |
+| `npm run build` | Build production frontend into `dist/` (`vite build`) |
+| `npm start` | Start production Node server (`node server.ts`) serving `dist/` and `/api` |
+| `npm run lint` | Run TypeScript type check (`tsc --noEmit`) |
+| `npm test` | Run unit & domain test suite (`tsx --test src/lib/__tests__/*.test.ts`) |
+
+---
+
+## Environment Variables
+
+All environment variables are declared in [`.env.example`](.env.example).
+
+| Variable | Scope | Required | Description & Where to Find |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | Server | **Yes** | Supabase PostgreSQL URI. Use **Transaction Pooler (port `6543`)** on Vercel Serverless or **Session Pooler (port `5432`)** on persistent Node servers. Found in **Supabase → Connect**. |
+| `DIRECT_URL` | Server / CLI | Recommended | Supabase Direct or Session Pooler URI (port `5432`) for manual `psql`/migration tasks. Found in **Supabase → Connect**. |
+| `SESSION_SECRET` | Server | **Yes (Prod)** | Secret string (min 16 chars) used to sign HMAC-SHA256 `owrt_session` cookies. Generate with `openssl rand -hex 32`. Required on Vercel so sessions persist across serverless instances. |
+| `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints. Must match `ROUTER_SECRET` on your OpenWrt router. Generate with `openssl rand -hex 32`. |
+| `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot. |
+| `FIREBASE_PROJECT_ID` | Server | **Yes** | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Found in **Firebase Console → Project Settings → General**. |
+| `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes*** | Firebase Web App `apiKey` (**Firebase Console → Project Settings → General → Your apps**). |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes*** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
+| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes*** | Firebase Web App `projectId`. |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | **Yes*** | Firebase Web App `storageBucket`. |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | **Yes*** | Firebase Web App `messagingSenderId`. |
+| `VITE_FIREBASE_APP_ID` | Client (Build) | **Yes*** | Firebase Web App `appId`. |
+
+> \* `src/lib/firebase.ts` includes fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). For your own deployment, override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` with your own Firebase project values.
+
+---
+
+## Router Sync API Contract
+
+All router endpoints require `Authorization: Bearer <ROUTER_SECRET>`:
+
+- `GET /api/config/version` — Returns `{ "version": <number>, "hash": "<sha256>" }`.
+- `GET /api/config/firewall?download=true` — Returns generated `/etc/config/firewall` as `text/plain`.
+- `GET /api/config/ethers?download=true` — Returns generated `/etc/ethers` as `text/plain`.
+- `POST /api/config/status` — Records apply/failure/rollback status (`applied`, `failed`, `rolled_back`).
+- `POST /api/config/heartbeat` — Records router telemetry (`uptime`, `openwrt_version`, `config_version`, `cpu_usage`, `memory_usage`, `disk_free`, `wan_status`, `client_count`, `last_error`).
+
+---
+
+## Documentation
+
+- **[Detailed Deployment Guide](docs/deployment.md)** — Complete step-by-step instructions for hosting on Vercel, setting up Supabase PostgreSQL, configuring Firebase Google Auth & Supabase Google Auth, finding every `.env` key/secret, and connecting an OpenWrt router.
+- **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety rules, and UI flows.
+- **[Domain Glossary](GLOSSARY.md)** — Canonical project terminology.
+- **[Architecture Decision Records](docs/adr/)** — Key architectural decisions.
