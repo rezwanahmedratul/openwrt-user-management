@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { expect, test } from 'bun:test';
 import { handleApiRequest } from '../../server/api-handler';
 import { signSessionToken } from '../../server/auth';
 import {
@@ -36,20 +35,20 @@ test('server warm micro-cache eliminates repeated DB queries and invalidates on 
   try {
     // 1. First dashboard load warms auth, groups, devices, settings, draft actions, published meta, heartbeat, sync logs, audit logs
     const firstDash = await handleApiRequest(makeAuthReq('/api/dashboard', 'acc_admin_primary'), db);
-    assert.equal(firstDash.status, 200);
+    expect(firstDash.status).toBe(200);
     const queriesAfterFirst = db.queryLog.length;
-    assert.ok(queriesAfterFirst > 0);
+    expect(queriesAfterFirst > 0).toBeTruthy();
 
     // 2. Second dashboard load + combined devices+groups load + duplicate check should execute ZERO additional DB queries
     const secondDash = await handleApiRequest(makeAuthReq('/api/dashboard', 'acc_admin_primary'), db);
-    assert.equal(secondDash.status, 200);
+    expect(secondDash.status).toBe(200);
     const combinedDevices = await handleApiRequest(
       makeAuthReq('/api/devices?includeGroups=1', 'acc_admin_primary'),
       db
     );
-    assert.equal(combinedDevices.status, 200);
+    expect(combinedDevices.status).toBe(200);
     const combinedJson = (await combinedDevices.json()) as { devices: Device[]; groups: Group[] };
-    assert.equal(combinedJson.groups.length, 2);
+    expect(combinedJson.groups.length).toBe(2);
 
     const dupCheck = await handleApiRequest(
       makeAuthReq('/api/devices/check-duplicate', 'acc_admin_primary', {
@@ -58,12 +57,8 @@ test('server warm micro-cache eliminates repeated DB queries and invalidates on 
       }),
       db
     );
-    assert.equal(dupCheck.status, 200);
-    assert.equal(
-      db.queryLog.length,
-      queriesAfterFirst,
-      'Expected 0 additional DB queries when dashboard, devices+groups, and dup-check hit warm cache'
-    );
+    expect(dupCheck.status).toBe(200);
+    expect(db.queryLog.length).toBe(queriesAfterFirst);
 
     // 3. Creating a device invalidates devices/groups/drafts and subsequent reads see the new device
     const createRes = await handleApiRequest(
@@ -78,12 +73,12 @@ test('server warm micro-cache eliminates repeated DB queries and invalidates on 
       }),
       db
     );
-    assert.equal(createRes.status, 201);
+    expect(createRes.status).toBe(201);
 
     const refreshedDevices = await handleApiRequest(makeAuthReq('/api/devices', 'acc_admin_primary'), db);
-    assert.equal(refreshedDevices.status, 200);
+    expect(refreshedDevices.status).toBe(200);
     const refreshedJson = (await refreshedDevices.json()) as { devices: Device[] };
-    assert.equal(refreshedJson.devices.some((d) => d.name === 'Cached_Test_Device'), true);
+    expect(refreshedJson.devices.some((d) => d.name === 'Cached_Test_Device')).toBe(true);
   } finally {
     await db.close();
   }
@@ -93,13 +88,13 @@ test('historical config version responses are immutable in HTTP headers and warm
   const db = createInMemoryTestDb();
   try {
     const first = await handleApiRequest(makeAuthReq('/api/config/versions/1', 'acc_admin_primary'), db);
-    assert.equal(first.status, 200);
-    assert.equal(first.headers.get('Cache-Control'), 'private, max-age=3600, immutable');
+    expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe('private, max-age=3600, immutable');
     const countAfterFirst = db.queryLog.length;
 
     const second = await handleApiRequest(makeAuthReq('/api/config/versions/1', 'acc_admin_primary'), db);
-    assert.equal(second.status, 200);
-    assert.equal(db.queryLog.length, countAfterFirst);
+    expect(second.status).toBe(200);
+    expect(db.queryLog.length).toBe(countAfterFirst);
   } finally {
     await db.close();
   }
@@ -109,7 +104,7 @@ test('disabling an account immediately invalidates auth cache', async () => {
   const db = createInMemoryTestDb();
   try {
     const okRes = await handleApiRequest(makeAuthReq('/api/groups', 'acc_member_manager'), db);
-    assert.equal(okRes.status, 200);
+    expect(okRes.status).toBe(200);
 
     const disableRes = await handleApiRequest(
       makeAuthReq('/api/admin/accounts/acc_member_manager', 'acc_admin_primary', {
@@ -118,10 +113,10 @@ test('disabling an account immediately invalidates auth cache', async () => {
       }),
       db
     );
-    assert.equal(disableRes.status, 200);
+    expect(disableRes.status).toBe(200);
 
     const blockedRes = await handleApiRequest(makeAuthReq('/api/groups', 'acc_member_manager'), db);
-    assert.equal(blockedRes.status, 401);
+    expect(blockedRes.status).toBe(401);
   } finally {
     await db.close();
   }
@@ -139,7 +134,7 @@ test('client cache deduplicates requests, updates slices in-place, and skips SSR
     ssrCalls += 1;
     return { ok: true };
   });
-  assert.equal(ssrCalls, 2);
+  expect(ssrCalls).toBe(2);
 
   // 2. Browser mode deduplicates in-flight requests and syncs mutations in-place
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -157,8 +152,8 @@ test('client cache deduplicates requests, updates slices in-place, and skips SSR
         return { n: 42 };
       }),
     ]);
-    assert.equal(fetchCount, 1);
-    assert.deepEqual(a, b);
+    expect(fetchCount).toBe(1);
+    expect(a).toEqual(b);
 
     const draftState: DraftStateSummary = {
       hasUnpublishedChanges: true,
@@ -206,19 +201,19 @@ test('client cache deduplicates requests, updates slices in-place, and skips SSR
     applyDeviceUpsertToCache(dev, draftState);
     const devSnap = getClientCacheEntry<{ devices: Device[] }>(CACHE_KEYS.devices);
     const grpSnap = getClientCacheEntry<{ groups: Group[] }>(CACHE_KEYS.groups);
-    assert.equal(devSnap?.devices.length, 1);
-    assert.equal(grpSnap?.groups[0].deviceCount, 1);
-    assert.equal(grpSnap?.groups[0].allowedCount, 1);
+    expect(devSnap?.devices.length).toBe(1);
+    expect(grpSnap?.groups[0].deviceCount).toBe(1);
+    expect(grpSnap?.groups[0].allowedCount).toBe(1);
 
     applyGroupUpsertToCache({ ...group, name: 'Family Renamed' }, draftState);
     const renamedDevSnap = getClientCacheEntry<{ devices: Device[] }>(CACHE_KEYS.devices);
-    assert.equal(renamedDevSnap?.devices[0].groupName, 'Family Renamed');
+    expect(renamedDevSnap?.devices[0].groupName).toBe('Family Renamed');
 
     applyDeviceDeleteToCache('dev_1', draftState);
     const afterDelDev = getClientCacheEntry<{ devices: Device[] }>(CACHE_KEYS.devices);
     const afterDelGrp = getClientCacheEntry<{ groups: Group[] }>(CACHE_KEYS.groups);
-    assert.equal(afterDelDev?.devices.length, 0);
-    assert.equal(afterDelGrp?.groups[0].deviceCount, 0);
+    expect(afterDelDev?.devices.length).toBe(0);
+    expect(afterDelGrp?.groups[0].deviceCount).toBe(0);
   } finally {
     clearClientCache();
     if (prevWindow === undefined) {
@@ -237,7 +232,7 @@ test('GET /api/config/version bypasses server publishedMeta cache so router poll
   try {
     // Warm publishedMeta cache via dashboard
     const dash = await handleApiRequest(makeAuthReq('/api/dashboard', 'acc_admin_primary'), db);
-    assert.equal(dash.status, 200);
+    expect(dash.status).toBe(200);
     const queriesAfterWarm = db.queryLog.length;
 
     // Router /api/config/version must query Postgres live even when publishedMeta cache is warm
@@ -247,11 +242,8 @@ test('GET /api/config/version bypasses server publishedMeta cache so router poll
       }),
       db
     );
-    assert.equal(verRes.status, 200);
-    assert.ok(
-      db.queryLog.length > queriesAfterWarm,
-      'Expected /api/config/version to execute a live query instead of serving cached publishedMeta'
-    );
+    expect(verRes.status).toBe(200);
+    expect(db.queryLog.length > queriesAfterWarm).toBeTruthy();
   } finally {
     process.env.ROUTER_SECRET = prevSecret;
     await db.close();

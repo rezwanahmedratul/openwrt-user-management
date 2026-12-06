@@ -22,7 +22,7 @@ This guide covers everything needed to deploy **OpenWrt Access Manager** to prod
 
 ```text
 ┌──────────────────────┐       HTTPS        ┌───────────────────────────────────────────┐
-│   Admin / Member     │ ─────────────────► │              Vercel / Node.js               │
+│   Admin / Member     │ ─────────────────► │               Vercel / Bun                │
 │   Browser (SPA)      │                    │  ┌─────────────────────────────────────┐  │
 └──────────────────────┘                    │  │ TanStack Start Client (.output/)    │  │
            │                                │  │ TanStack Router (defaultSsr: false) │  │
@@ -44,7 +44,7 @@ This guide covers everything needed to deploy **OpenWrt Access Manager** to prod
                                                         └───────────────────────────────┘
 ```
 
-- **Frontend**: Built by TanStack Start + Vite 8 (`npm run build` → `.output/public/`) with client-rendered TanStack Router routes (`defaultSsr: false` in [`src/start.ts`](../src/start.ts)).
+- **Frontend**: Built by TanStack Start + Vite 8 (`bun run build` → `.output/public/`) with client-rendered TanStack Router routes (`defaultSsr: false` in [`src/start.ts`](../src/start.ts)).
 - **Backend API**: Unified Web-standard `/api/*` server route ([`src/routes/api/$.ts`](../src/routes/api/$.ts) → [`src/server/api-handler.ts`](../src/server/api-handler.ts)) running on Nitro.
 - **Database**: [`src/server/db.ts`](../src/server/db.ts) connects to Supabase PostgreSQL via `pg.Pool` with module-level singleton reuse, serverless idle timeouts (`5s`), `@vercel/functions` `attachDatabasePool`, and automatic TLS for remote hosts.
 - **Authentication**: Users sign in on the client using Firebase Google OAuth ([`src/lib/firebase.ts`](../src/lib/firebase.ts)). The server verifies RS256 Firebase ID tokens cryptographically against Google's public X.509 certificates ([`src/server/firebase-verify.ts`](../src/server/firebase-verify.ts)), checks the invite-only `accounts` table, and issues an `HttpOnly`, `Secure`, `SameSite=None`, `Partitioned` HMAC-SHA256 `owrt_session` cookie signed with `SESSION_SECRET` ([`src/server/auth.ts`](../src/server/auth.ts)).
@@ -158,7 +158,7 @@ openssl rand -hex 32
 
 > [!WARNING]
 > **Vite Build-Time Variable Rule:**
-> Variables prefixed with `VITE_` are compiled into static JavaScript during `npm run build`. Never put `DATABASE_URL`, `SESSION_SECRET`, or `ROUTER_SECRET` in a `VITE_*` variable, and always trigger a fresh Redeploy after changing any `VITE_*` variable.
+> Variables prefixed with `VITE_` are compiled into static JavaScript during `bun run build`. Never put `DATABASE_URL`, `SESSION_SECRET`, or `ROUTER_SECRET` in a `VITE_*` variable, and always trigger a fresh Redeploy after changing any `VITE_*` variable.
 
 ---
 
@@ -167,7 +167,7 @@ openssl rand -hex 32
 This project builds as **TanStack Start + Nitro** ([`vite.config.ts`](../vite.config.ts), [`vercel.json`](../vercel.json)):
 
 - `/api/*` requests are served by Nitro via [`src/routes/api/$.ts`](../src/routes/api/$.ts) → [`src/server/api-handler.ts`](../src/server/api-handler.ts).
-- Client assets and server entrypoints are built into `.output/` (`npm run build`).
+- Client assets and server entrypoints are built into `.output/` (`bun run build`).
 
 ### 5.1 Import Repository in Vercel
 
@@ -176,15 +176,15 @@ This project builds as **TanStack Start + Nitro** ([`vite.config.ts`](../vite.co
 3. Verify project settings (Nitro's Vercel preset configures `.output/` automatically):
    - **Framework Preset**: `Nitro` / `Other` (auto-detected)
    - **Root Directory**: `./`
-   - **Build Command**: `npm run build`
-   - **Install Command**: `npm install` (or `bun install`)
+   - **Build Command**: `bun run build`
+   - **Install Command**: `bun install`
 
 ### 5.2 Configure Environment Variables
 
 Add every variable from [Step 3](#4-step-3--environment-secrets--key-reference) under **Project → Settings → Environment Variables** (or via Vercel CLI):
 
 ```bash
-npm i -g vercel
+bun add -g vercel
 vercel login && vercel link
 
 vercel env add DATABASE_URL production

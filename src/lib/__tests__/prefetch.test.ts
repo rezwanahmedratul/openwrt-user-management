@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { expect, test } from 'bun:test';
 import {
   CACHE_KEYS,
   clearClientCache,
@@ -53,9 +52,9 @@ test('warmup route selection respects ADMIN vs MEMBER RBAC', () => {
   const admin = makeAccount('ADMIN');
   const member = makeAccount('MEMBER');
 
-  assert.deepEqual(getWarmupRoutes(null), []);
-  assert.deepEqual(getWarmupRoutes(member), ['/devices', '/preview', '/', '/profile']);
-  assert.deepEqual(getWarmupRoutes(admin), [
+  expect(getWarmupRoutes(null)).toEqual([]);
+  expect(getWarmupRoutes(member)).toEqual(['/devices', '/preview', '/', '/profile']);
+  expect(getWarmupRoutes(admin)).toEqual([
     '/devices',
     '/preview',
     '/',
@@ -65,11 +64,11 @@ test('warmup route selection respects ADMIN vs MEMBER RBAC', () => {
     '/settings',
   ]);
 
-  assert.equal(isRouteAllowedForAccount(member, '/settings'), false);
-  assert.equal(isRouteAllowedForAccount(member, '/logs'), false);
-  assert.equal(isRouteAllowedForAccount(member, '/router'), false);
-  assert.equal(isRouteAllowedForAccount(member, '/devices'), true);
-  assert.equal(isRouteAllowedForAccount(admin, '/settings'), true);
+  expect(isRouteAllowedForAccount(member, '/settings')).toBe(false);
+  expect(isRouteAllowedForAccount(member, '/logs')).toBe(false);
+  expect(isRouteAllowedForAccount(member, '/router')).toBe(false);
+  expect(isRouteAllowedForAccount(member, '/devices')).toBe(true);
+  expect(isRouteAllowedForAccount(admin, '/settings')).toBe(true);
 });
 
 test('prefetchRoute & prefetchMoreRoutes enforce RBAC and swallow transient errors', async () => {
@@ -92,24 +91,24 @@ test('prefetchRoute & prefetchMoreRoutes enforce RBAC and swallow transient erro
 
     // Member cannot preload admin routes
     await prefetchRoute(mockRouter, '/settings', member);
-    assert.deepEqual(calls, []);
+    expect(calls).toEqual([]);
 
     // Failed preload allows retry immediately
     await prefetchRoute(mockRouter, '/devices', member);
     await prefetchRoute(mockRouter, '/devices', member);
-    assert.deepEqual(calls, ['/devices', '/devices']);
+    expect(calls).toEqual(['/devices', '/devices']);
 
     // More button preloads only profile for member, and settings+logs+profile for admin
     calls.length = 0;
     prefetchMoreRoutes(mockRouter, member);
     await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(calls, ['/profile']);
+    expect(calls).toEqual(['/profile']);
 
     calls.length = 0;
     cancelIdleWarmup();
     prefetchMoreRoutes(mockRouter, admin);
     await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(calls.sort(), ['/logs', '/profile', '/settings']);
+    expect(calls.sort()).toEqual(['/logs', '/profile', '/settings']);
   } finally {
     cancelIdleWarmup();
     if (prevWindow === undefined) {
@@ -208,11 +207,11 @@ test('startIdleWarmup skips current path, runs secondary preloads, and cancels o
     await new Promise((r) => setTimeout(r, 900));
     cancel();
 
-    assert.equal(preloadedRoutes.includes('/'), false);
-    assert.deepEqual(preloadedRoutes.sort(), ['/devices', '/preview', '/profile']);
-    assert.equal(fetchedUrls.includes('/api/config/draft-actions'), true);
-    assert.equal(fetchedUrls.includes('/api/config/versions/2'), true);
-    assert.ok(getClientCacheEntry(CACHE_KEYS.configVersion(2)));
+    expect(preloadedRoutes.includes('/')).toBe(false);
+    expect(preloadedRoutes.sort()).toEqual(['/devices', '/preview', '/profile']);
+    expect(fetchedUrls.includes('/api/config/draft-actions')).toBe(true);
+    expect(fetchedUrls.includes('/api/config/versions/2')).toBe(true);
+    expect(getClientCacheEntry(CACHE_KEYS.configVersion(2))).toBeTruthy();
 
     // Cancellation before idle fires aborts warmup cleanly
     preloadedRoutes.length = 0;
@@ -225,7 +224,7 @@ test('startIdleWarmup skips current path, runs secondary preloads, and cancels o
     });
     cancelImmediate();
     await new Promise((r) => setTimeout(r, 300));
-    assert.deepEqual(preloadedRoutes, []);
+    expect(preloadedRoutes).toEqual([]);
   } finally {
     cancelIdleWarmup();
     clearClientCache();

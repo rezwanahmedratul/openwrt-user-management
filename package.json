@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev --port 3000 --host 0.0.0.0",
-    "build": "vite build",
-    "start": "node .output/server/index.mjs",
-    "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/__tests__/*.test.ts"
+    "dev": "bun --bun vite dev --port 3000 --host 0.0.0.0",
+    "build": "bun --bun vite build",
+    "start": "bun .output/server/index.mjs",
+    "lint": "bunx tsc --noEmit",
+    "test": "bun test src/lib/__tests__/*.test.ts"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.171.0",
@@ -27,13 +27,12 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/bun": "^1.4.5",
     "@types/diff": "^7.0.2",
-    "@types/node": "^22.14.0",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
-    "tsx": "^4.19.3",
     "typescript": "^5.8.2",
     "vite": "^8.4.1"
   }

@@ -37,7 +37,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 
 ```text
 ┌──────────────────────┐       HTTPS        ┌───────────────────────────────────────────┐
-│   Admin / Member     │ ─────────────────► │              Vercel / Node.js               │
+│   Admin / Member     │ ─────────────────► │               Vercel / Bun                │
 │   Browser (SPA)      │                    │  ┌─────────────────────────────────────┐  │
 └──────────────────────┘                    │  │ TanStack Start Client (.output/)    │  │
            │                                │  │ TanStack Router (defaultSsr: false) │  │
@@ -94,15 +94,14 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 
 ### 1. Prerequisites
 
-- **Node.js** 20+ (with `npm` or `bun`)
+- **Bun** 1.3+
 - A **Supabase** project (free tier works)
 - A **Firebase** project with Google Sign-In enabled (see [Deployment Guide](docs/deployment.md))
 
 ### 2. Install Dependencies
 
 ```bash
-npm install
-# or: bun install
+bun install
 ```
 
 ### 3. Apply Supabase Migrations
@@ -124,7 +123,7 @@ Fill in `DATABASE_URL`, `SESSION_SECRET`, `ROUTER_SECRET`, `ADMIN_EMAIL`, and yo
 ### 5. Start Local Development
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 The TanStack Start + Vite dev server starts at **http://localhost:3000**.
@@ -133,11 +132,11 @@ The TanStack Start + Vite dev server starts at **http://localhost:3000**.
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Start TanStack Start + Vite dev server (`http://localhost:3000`) |
-| `npm run build` | Build production client and Nitro server bundle into `.output/` |
-| `npm start` | Run production Nitro Node server (`node .output/server/index.mjs`) |
-| `npm run lint` | Run TypeScript type check (`tsc --noEmit`) |
-| `npm test` | Run unit & API test suite (`tsx --test src/lib/__tests__/*.test.ts`) |
+| `bun run dev` | Start TanStack Start + Vite dev server (`http://localhost:3000`) |
+| `bun run build` | Build production client and Nitro server bundle into `.output/` |
+| `bun start` | Run production Nitro server (`bun .output/server/index.mjs`) |
+| `bun run lint` | Run TypeScript type check (`bunx tsc --noEmit`) |
+| `bun test` | Run unit & API test suite (`bun test src/lib/__tests__/*.test.ts`) |
 
 ---
 

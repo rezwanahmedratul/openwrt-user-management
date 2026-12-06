@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { expect, test } from 'bun:test';
 import {
   deleteAccountPreservingHistory,
   getAccountByEmail,
@@ -30,12 +29,13 @@ test('draft undo, redo, preview diff, and publish lifecycle', async () => {
   const db = createInMemoryTestDb();
   try {
     const admin = await getAccountByEmail(db, 'admin@example.com');
-    assert.ok(admin, 'Seeded admin should exist');
+    expect(admin).toBeTruthy();
+    if (!admin) throw new Error('Expected admin');
 
     const initialDraft = await getDraftStateSummary(db, admin);
-    assert.equal(initialDraft.hasUnpublishedChanges, false);
-    assert.equal(initialDraft.latestPublishedVersion, 1);
-    assert.equal(initialDraft.canUndo, false);
+    expect(initialDraft.hasUnpublishedChanges).toBe(false);
+    expect(initialDraft.latestPublishedVersion).toBe(1);
+    expect(initialDraft.canUndo).toBe(false);
 
     const now = new Date().toISOString();
     const newDev = {
@@ -59,39 +59,41 @@ test('draft undo, redo, preview diff, and publish lifecycle', async () => {
     );
 
     let state = await getDraftStateSummary(db, admin);
-    assert.equal(state.hasUnpublishedChanges, true);
-    assert.equal(state.canUndo, true);
-    assert.equal(state.canRedo, false);
+    expect(state.hasUnpublishedChanges).toBe(true);
+    expect(state.canUndo).toBe(true);
+    expect(state.canRedo).toBe(false);
 
     const previewBeforeUndo = await getConfigPreview(db);
-    assert.equal(previewBeforeUndo.hasChanges, true);
-    assert.match(previewBeforeUndo.draft.ethersText, /AA:BB:CC:DD:EE:01 Living_Room_TV/);
-    assert.match(previewBeforeUndo.draft.firewallText, /list src_mac 'AA:BB:CC:DD:EE:01'/);
+    expect(previewBeforeUndo.hasChanges).toBe(true);
+    expect(previewBeforeUndo.draft.ethersText).toMatch(/AA:BB:CC:DD:EE:01 Living_Room_TV/);
+    expect(previewBeforeUndo.draft.firewallText).toMatch(/list src_mac 'AA:BB:CC:DD:EE:01'/);
 
     // Undo restores exact published state
     const undone = await undoDraftAction(db, admin);
-    assert.ok(undone);
-    assert.equal(undone.draftState.hasUnpublishedChanges, false);
-    assert.equal(undone.draftState.canUndo, false);
-    assert.equal(undone.draftState.canRedo, true);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === newDev.id), false);
+    expect(undone).toBeTruthy();
+    if (!undone) throw new Error('Expected undone result');
+    expect(undone.draftState.hasUnpublishedChanges).toBe(false);
+    expect(undone.draftState.canUndo).toBe(false);
+    expect(undone.draftState.canRedo).toBe(true);
+    expect((await listAllDevices(db)).some((d) => d.id === newDev.id)).toBe(false);
 
     // Redo re-applies device
     const redone = await redoDraftAction(db, admin);
-    assert.ok(redone);
-    assert.equal(redone.draftState.hasUnpublishedChanges, true);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === newDev.id), true);
+    expect(redone).toBeTruthy();
+    if (!redone) throw new Error('Expected redone result');
+    expect(redone.draftState.hasUnpublishedChanges).toBe(true);
+    expect((await listAllDevices(db)).some((d) => d.id === newDev.id)).toBe(true);
 
     // Publish increments version and clears draft undo/redo stack
     const pub = await publishDraftConfig(db, admin);
-    assert.equal(pub.published.version, 2);
-    assert.equal(pub.draftState.hasUnpublishedChanges, false);
-    assert.equal(pub.draftState.canUndo, false);
-    assert.equal(pub.draftState.canRedo, false);
-    assert.equal(pub.draftState.latestPublishedVersion, 2);
+    expect(pub.published.version).toBe(2);
+    expect(pub.draftState.hasUnpublishedChanges).toBe(false);
+    expect(pub.draftState.canUndo).toBe(false);
+    expect(pub.draftState.canRedo).toBe(false);
+    expect(pub.draftState.latestPublishedVersion).toBe(2);
 
     state = await getDraftStateSummary(db, admin);
-    assert.equal(state.pendingActionCount, 0);
+    expect(state.pendingActionCount).toBe(0);
   } finally {
     await db.close();
   }
@@ -128,14 +130,14 @@ test('MEMBER can only undo their own draft steps while ADMIN can undo any step i
     await deleteAccountPreservingHistory(db, admin, manager);
 
     // ADMIN can still undo and redo the orphaned DraftAction
-    assert.equal((await getDraftStateSummary(db, admin)).canUndo, true);
+    expect((await getDraftStateSummary(db, admin)).canUndo).toBe(true);
     const undone = await undoDraftAction(db, admin);
-    assert.ok(undone);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === memberDev.id), false);
+    expect(undone).toBeTruthy();
+    expect((await listAllDevices(db)).some((d) => d.id === memberDev.id)).toBe(false);
 
     const redone = await redoDraftAction(db, admin);
-    assert.ok(redone);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === memberDev.id), true);
+    expect(redone).toBeTruthy();
+    expect((await listAllDevices(db)).some((d) => d.id === memberDev.id)).toBe(true);
   } finally {
     await db.close();
   }
@@ -185,26 +187,24 @@ test('multi-operator out-of-order undo conflict, admin redo lock, and selective 
 
     // Manager trying to undo their earlier action gets a 409 DraftConflictError
     const mgrState = await getDraftStateSummary(db, manager);
-    assert.ok(mgrState.undoBlockedReason?.includes('Blocked Shared_TV'));
-    await assert.rejects(() => undoDraftAction(db, manager), DraftConflictError);
+    expect(mgrState.undoBlockedReason?.includes('Blocked Shared_TV')).toBeTruthy();
+    await expect((() => undoDraftAction(db, manager))()).rejects.toThrow(DraftConflictError);
 
     // Admin undoes Admin's own action, then Admin undoes Manager's action (sets undoneByAdmin = true)
     await undoDraftAction(db, admin);
     await undoDraftAction(db, admin);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === sharedDev.id), false);
+    expect((await listAllDevices(db)).some((d) => d.id === sharedDev.id)).toBe(false);
 
     // Manager cannot redo an action undone by an ADMIN, while ADMIN can redo it
     const mgrAfterAdminUndo = await getDraftStateSummary(db, manager);
-    assert.equal(mgrAfterAdminUndo.canRedo, false);
+    expect(mgrAfterAdminUndo.canRedo).toBe(false);
     const visibleForMgr = await listVisibleDraftActions(db, manager);
-    assert.ok(
-      visibleForMgr.some((a) => a.summary === 'Added Shared_TV' && a.undoneByAdmin && !a.canRedo)
-    );
+    expect(visibleForMgr.some((a) => a.summary === 'Added Shared_TV' && a.undoneByAdmin && !a.canRedo)).toBeTruthy();
 
     const adminState = await getDraftStateSummary(db, admin);
-    assert.equal(adminState.canRedo, true);
+    expect(adminState.canRedo).toBe(true);
     await redoDraftAction(db, admin);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === sharedDev.id), true);
+    expect((await listAllDevices(db)).some((d) => d.id === sharedDev.id)).toBe(true);
 
     // Selective redo clearing: Manager creates & undoes an unrelated device; Admin editing a different entity does NOT wipe Manager's redo
     const mgrOwnDev = {
@@ -226,7 +226,7 @@ test('multi-operator out-of-order undo conflict, admin redo lock, and selective 
       { kind: 'device.upsert', device: mgrOwnDev }
     );
     await undoDraftAction(db, manager);
-    assert.equal((await getDraftStateSummary(db, manager)).canRedo, true);
+    expect((await getDraftStateSummary(db, manager)).canRedo).toBe(true);
 
     const adminLabDev = {
       id: 'dev_admin_lab',
@@ -247,9 +247,9 @@ test('multi-operator out-of-order undo conflict, admin redo lock, and selective 
       { kind: 'device.upsert', device: adminLabDev }
     );
 
-    assert.equal((await getDraftStateSummary(db, manager)).canRedo, true);
+    expect((await getDraftStateSummary(db, manager)).canRedo).toBe(true);
     await redoDraftAction(db, manager);
-    assert.equal((await listAllDevices(db)).some((d) => d.id === mgrOwnDev.id), true);
+    expect((await listAllDevices(db)).some((d) => d.id === mgrOwnDev.id)).toBe(true);
   } finally {
     await db.close();
   }
@@ -317,22 +317,13 @@ test('group.delete undo restores GroupPermissions and only re-attaches Ungrouped
     await undoDraftAction(db, admin);
 
     const devicesAfterUndo = await listAllDevices(db);
-    assert.equal(
-      devicesAfterUndo.find((d) => d.id === devStayUngrouped.id)?.groupId,
-      'grp_family'
-    );
-    assert.equal(
-      devicesAfterUndo.find((d) => d.id === devMovedLater.id)?.groupId,
-      'grp_homelab'
-    );
+    expect(devicesAfterUndo.find((d) => d.id === devStayUngrouped.id)?.groupId).toBe('grp_family');
+    expect(devicesAfterUndo.find((d) => d.id === devMovedLater.id)?.groupId).toBe('grp_homelab');
 
     const managerAfterUndo = (await getAccountWithPermissions(db, 'acc_member_manager'))!;
-    assert.equal(
-      managerAfterUndo.groupPermissions.some(
+    expect(managerAfterUndo.groupPermissions.some(
         (p) => p.groupId === 'grp_family' && p.permission === 'MANAGE'
-      ),
-      true
-    );
+      )).toBe(true);
 
     // Uniqueness collision on device restore throws DraftConflictError
     await applyMutationOp(db, { kind: 'device.delete', id: devStayUngrouped.id });
@@ -357,7 +348,7 @@ test('group.delete undo restores GroupPermissions and only re-attaches Ungrouped
       },
     });
 
-    await assert.rejects(() => undoDraftAction(db, admin), DraftConflictError);
+    await expect((() => undoDraftAction(db, admin))()).rejects.toThrow(DraftConflictError);
   } finally {
     await db.close();
   }
@@ -394,23 +385,24 @@ test('empty group draft remains undoable/redoable even when hasUnpublishedChange
     );
 
     const stateAfterCreate = await getDraftStateSummary(db, admin);
-    assert.equal(stateAfterCreate.hasUnpublishedChanges, false);
-    assert.equal(stateAfterCreate.canUndo, true);
-    assert.equal(stateAfterCreate.pendingActionCount, 1);
+    expect(stateAfterCreate.hasUnpublishedChanges).toBe(false);
+    expect(stateAfterCreate.canUndo).toBe(true);
+    expect(stateAfterCreate.pendingActionCount).toBe(1);
 
     const undone = await undoDraftAction(db, admin);
-    assert.ok(undone);
-    assert.equal(undone.draftState.canUndo, false);
-    assert.equal(undone.draftState.canRedo, true);
-    assert.equal((await listAllGroups(db)).some((g) => g.id === emptyGroup.id), false);
+    expect(undone).toBeTruthy();
+    if (!undone) throw new Error('Expected undone result');
+    expect(undone.draftState.canUndo).toBe(false);
+    expect(undone.draftState.canRedo).toBe(true);
+    expect((await listAllGroups(db)).some((g) => g.id === emptyGroup.id)).toBe(false);
 
     const redone = await redoDraftAction(db, admin);
-    assert.ok(redone);
-    assert.equal((await listAllGroups(db)).some((g) => g.id === emptyGroup.id), true);
+    expect(redone).toBeTruthy();
+    expect((await listAllGroups(db)).some((g) => g.id === emptyGroup.id)).toBe(true);
 
     const pub = await publishDraftConfig(db, admin);
-    assert.equal(pub.draftState.canUndo, false);
-    assert.equal(pub.draftState.canRedo, false);
+    expect(pub.draftState.canUndo).toBe(false);
+    expect(pub.draftState.canRedo).toBe(false);
   } finally {
     await db.close();
   }
@@ -425,12 +417,9 @@ test('applyPublishedConfigVersion enforces ADMIN, rejects legacy snapshots, rest
 
     // Legacy v1 has no snapshot_json -> rejected cleanly
     const versionsBefore = await listPublishedConfigVersions(db);
-    assert.equal(versionsBefore[0]?.version, 1);
-    assert.equal(versionsBefore[0]?.restorable, false);
-    await assert.rejects(
-      () => applyPublishedConfigVersion(db, admin, 1),
-      DraftValidationError
-    );
+    expect(versionsBefore[0]?.version).toBe(1);
+    expect(versionsBefore[0]?.restorable).toBe(false);
+    await expect((() => applyPublishedConfigVersion(db, admin, 1))()).rejects.toThrow(DraftValidationError);
 
     // Publish v2 with one device in grp_family and allowAllMode = false
     const devV2 = {
@@ -444,8 +433,8 @@ test('applyPublishedConfigVersion enforces ADMIN, rejects legacy snapshots, rest
     };
     await applyMutationOp(db, { kind: 'device.upsert', device: devV2 });
     const pubV2 = await publishDraftConfig(db, admin);
-    assert.equal(pubV2.published.version, 2);
-    assert.equal(pubV2.published.restorable, true);
+    expect(pubV2.published.version).toBe(2);
+    expect(pubV2.published.restorable).toBe(true);
 
     // Publish v3 with a temporary group, deleted dev_v2, new dev_v3, and allowAllMode = true
     const tempGroup = {
@@ -475,7 +464,7 @@ test('applyPublishedConfigVersion enforces ADMIN, rejects legacy snapshots, rest
     await applyMutationOp(db, { kind: 'device.upsert', device: devV3 });
     await applyMutationOp(db, { kind: 'settings.patch', patch: { allowAllMode: true } });
     const pubV3 = await publishDraftConfig(db, admin);
-    assert.equal(pubV3.published.version, 3);
+    expect(pubV3.published.version).toBe(3);
 
     // Add an unpublished draft edit after v3
     const devDraft = {
@@ -498,47 +487,39 @@ test('applyPublishedConfigVersion enforces ADMIN, rejects legacy snapshots, rest
     );
 
     // MEMBER cannot apply a previous version
-    await assert.rejects(
-      () => applyPublishedConfigVersion(db, manager, 2),
-      DraftPermissionError
-    );
+    await expect((() => applyPublishedConfigVersion(db, manager, 2))()).rejects.toThrow(DraftPermissionError);
 
     // ADMIN applies v2 -> restores v2 state, discards draft_actions, preserves grp_family permission, publishes v4
     const applied = await applyPublishedConfigVersion(db, admin, 2);
-    assert.equal(applied.published.version, 4);
-    assert.equal(applied.published.restoredFromVersion, 2);
-    assert.equal(applied.discardedActionCount, 1);
-    assert.equal(applied.draftState.hasUnpublishedChanges, false);
-    assert.equal(applied.draftState.canUndo, false);
-    assert.equal(applied.draftState.canRedo, false);
+    expect(applied.published.version).toBe(4);
+    expect(applied.published.restoredFromVersion).toBe(2);
+    expect(applied.discardedActionCount).toBe(1);
+    expect(applied.draftState.hasUnpublishedChanges).toBe(false);
+    expect(applied.draftState.canUndo).toBe(false);
+    expect(applied.draftState.canRedo).toBe(false);
 
     const devices = await listAllDevices(db);
-    assert.deepEqual(
-      devices.map((d) => d.id),
-      [devV2.id]
-    );
+    expect(devices.map((d) => d.id)).toEqual([devV2.id]);
     const groups = await listAllGroups(db);
-    assert.equal(groups.some((g) => g.id === 'grp_temp_v3'), false);
-    assert.equal(groups.some((g) => g.id === 'grp_family'), true);
+    expect(groups.some((g) => g.id === 'grp_temp_v3')).toBe(false);
+    expect(groups.some((g) => g.id === 'grp_family')).toBe(true);
 
     const settings = await getRouterSettings(db);
-    assert.equal(settings.allowAllMode, false);
+    expect(settings.allowAllMode).toBe(false);
 
     // Surviving permission on grp_family was NOT wiped by group replacement
     const mgrAfterApply = (await getAccountWithPermissions(db, 'acc_member_manager'))!;
-    assert.equal(
-      mgrAfterApply.groupPermissions.some(
+    expect(mgrAfterApply.groupPermissions.some(
         (p) => p.groupId === 'grp_family' && p.permission === 'MANAGE'
-      ),
-      true
-    );
+      )).toBe(true);
 
     const auditLogs = await listAuditLogs(db, { limit: 10 });
     const applyLog = auditLogs.items.find((l) => l.action === 'config.apply_version');
-    assert.ok(applyLog);
-    assert.equal(applyLog.details.restoredFromVersion, 2);
-    assert.equal(applyLog.details.version, 4);
-    assert.equal(applyLog.details.discardedActionCount, 1);
+    expect(applyLog).toBeTruthy();
+    if (!applyLog) throw new Error('Expected applyLog');
+    expect(applyLog.details.restoredFromVersion).toBe(2);
+    expect(applyLog.details.version).toBe(4);
+    expect(applyLog.details.discardedActionCount).toBe(1);
   } finally {
     await db.close();
   }

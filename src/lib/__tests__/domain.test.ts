@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { expect, test } from 'bun:test';
 import {
   normalizeMac,
   sanitizeEthersName,
@@ -22,34 +21,34 @@ import {
 import type { Account, Device, Group } from '../types';
 
 test('normalizeMac supports colon, hyphen, and plain 12-hex formats', () => {
-  assert.equal(normalizeMac('aa:bb:cc:dd:ee:ff'), 'AA:BB:CC:DD:EE:FF');
-  assert.equal(normalizeMac('04-7c-16-3e-84-fd'), '04:7C:16:3E:84:FD');
-  assert.equal(normalizeMac('bc2411053b42'), 'BC:24:11:05:3B:42');
-  assert.equal(normalizeMac('  fc:aa:14:6a:51:e0  '), 'FC:AA:14:6A:51:E0');
-  assert.equal(normalizeMac('ZZ:BB:CC:DD:EE:FF'), null);
-  assert.equal(normalizeMac('AA:BB:CC'), null);
+  expect(normalizeMac('aa:bb:cc:dd:ee:ff')).toBe('AA:BB:CC:DD:EE:FF');
+  expect(normalizeMac('04-7c-16-3e-84-fd')).toBe('04:7C:16:3E:84:FD');
+  expect(normalizeMac('bc2411053b42')).toBe('BC:24:11:05:3B:42');
+  expect(normalizeMac('  fc:aa:14:6a:51:e0  ')).toBe('FC:AA:14:6A:51:E0');
+  expect(normalizeMac('ZZ:BB:CC:DD:EE:FF')).toBe(null);
+  expect(normalizeMac('AA:BB:CC')).toBe(null);
 });
 
 test('sanitizeEthersName converts spaces to underscores and removes invalid chars', () => {
-  assert.equal(sanitizeEthersName('Living Room TV!'), 'Living_Room_TV');
-  assert.equal(sanitizeEthersName('  Staging-Server  '), 'Staging-Server');
-  assert.equal(sanitizeEthersName('My   Device (2026) @home'), 'My_Device_2026_home');
-  assert.equal(sanitizeEthersName('   '), '');
+  expect(sanitizeEthersName('Living Room TV!')).toBe('Living_Room_TV');
+  expect(sanitizeEthersName('  Staging-Server  ')).toBe('Staging-Server');
+  expect(sanitizeEthersName('My   Device (2026) @home')).toBe('My_Device_2026_home');
+  expect(sanitizeEthersName('   ')).toBe('');
 });
 
 test('parseSmartPaste parses ethers lines, reversed lines, and standalone MACs', () => {
   const ethersLine = parseSmartPaste('80:30:49:63:be:27 Abir Pc');
-  assert.equal(ethersLine.mac, '80:30:49:63:BE:27');
-  assert.deepEqual(ethersLine.octets, ['80', '30', '49', '63', 'BE', '27']);
-  assert.equal(ethersLine.name, 'Abir_Pc');
+  expect(ethersLine.mac).toBe('80:30:49:63:BE:27');
+  expect(ethersLine.octets).toEqual(['80', '30', '49', '63', 'BE', '27']);
+  expect(ethersLine.name).toBe('Abir_Pc');
 
   const standalone = parseSmartPaste('aa-bb-cc-dd-ee-01');
-  assert.equal(standalone.mac, 'AA:BB:CC:DD:EE:01');
-  assert.equal(standalone.name, null);
+  expect(standalone.mac).toBe('AA:BB:CC:DD:EE:01');
+  expect(standalone.name).toBe(null);
 
   const reversed = parseSmartPaste('Ratul Laptop E4C767526A7F');
-  assert.equal(reversed.mac, 'E4:C7:67:52:6A:7F');
-  assert.equal(reversed.name, 'Ratul_Laptop');
+  expect(reversed.mac).toBe('E4:C7:67:52:6A:7F');
+  expect(reversed.name).toBe('Ratul_Laptop');
 });
 
 test('parseBulkImportLines detects valid lines, invalid lines, and intra-batch duplicates', () => {
@@ -63,16 +62,16 @@ test('parseBulkImportLines detects valid lines, invalid lines, and intra-batch d
   ].join('\n');
 
   const rows = parseBulkImportLines(input);
-  assert.equal(rows.length, 5);
-  assert.equal(rows[0].error, null);
-  assert.equal(rows[0].name, 'Living_Room_TV');
-  assert.equal(rows[1].duplicateInBatch, true);
-  assert.match(rows[1].error ?? '', /Duplicate MAC/);
-  assert.equal(rows[2].duplicateInBatch, true);
-  assert.match(rows[2].error ?? '', /Duplicate device name/);
-  assert.match(rows[3].error ?? '', /Invalid/);
-  assert.equal(rows[4].error, null);
-  assert.equal(rows[4].name, 'Office_Desktop');
+  expect(rows.length).toBe(5);
+  expect(rows[0].error).toBe(null);
+  expect(rows[0].name).toBe('Living_Room_TV');
+  expect(rows[1].duplicateInBatch).toBe(true);
+  expect(rows[1].error ?? '').toMatch(/Duplicate MAC/);
+  expect(rows[2].duplicateInBatch).toBe(true);
+  expect(rows[2].error ?? '').toMatch(/Duplicate device name/);
+  expect(rows[3].error ?? '').toMatch(/Invalid/);
+  expect(rows[4].error).toBe(null);
+  expect(rows[4].name).toBe('Office_Desktop');
 });
 
 test('validateGroupSchedule validates dates, times, and weekdays', () => {
@@ -83,17 +82,17 @@ test('validateGroupSchedule validates dates, times, and weekdays', () => {
     stopTime: '21:30',
     weekdays: ['Fri', 'Mon', 'Wed'],
   });
-  assert.equal(valid.valid, true);
-  assert.deepEqual(valid.value.weekdays, ['Mon', 'Wed', 'Fri']);
+  expect(valid.valid).toBe(true);
+  expect(valid.value.weekdays).toEqual(['Mon', 'Wed', 'Fri']);
 
   const invalidRange = validateGroupSchedule({
     startDate: '2026-12-31',
     stopDate: '2026-01-01',
   });
-  assert.equal(invalidRange.valid, false);
+  expect(invalidRange.valid).toBe(false);
 
   const invalidTime = validateGroupSchedule({ startTime: '25:99' });
-  assert.equal(invalidTime.valid, false);
+  expect(invalidTime.valid).toBe(false);
 });
 
 const baseTemplate = `config defaults
@@ -174,20 +173,20 @@ test('generateFirewall enforces empty/disabled group omission, schedules with ut
     allowAllMode: false,
   });
 
-  assert.match(fw, /option name 'Family Devices'/);
-  assert.match(fw, /list src_mac 'E4:C7:67:52:6A:7F'/);
-  assert.match(fw, /option name 'Kids Tablets'/);
-  assert.match(fw, /option start_time '08:00'/);
-  assert.match(fw, /option stop_time '20:00'/);
-  assert.match(fw, /option weekdays 'Mon Tue Wed Thu Fri'/);
-  assert.match(fw, /option utc_time '0'/);
-  assert.match(fw, /option name 'Allow Ungrouped'/);
-  assert.match(fw, /list src_mac 'BC:24:11:05:3B:42'/);
+  expect(fw).toMatch(/option name 'Family Devices'/);
+  expect(fw).toMatch(/list src_mac 'E4:C7:67:52:6A:7F'/);
+  expect(fw).toMatch(/option name 'Kids Tablets'/);
+  expect(fw).toMatch(/option start_time '08:00'/);
+  expect(fw).toMatch(/option stop_time '20:00'/);
+  expect(fw).toMatch(/option weekdays 'Mon Tue Wed Thu Fri'/);
+  expect(fw).toMatch(/option utc_time '0'/);
+  expect(fw).toMatch(/option name 'Allow Ungrouped'/);
+  expect(fw).toMatch(/list src_mac 'BC:24:11:05:3B:42'/);
 
   // Safety checks: omitted empty & disabled groups, no allow-all forwarding
-  assert.doesNotMatch(fw, /Empty Group/);
-  assert.doesNotMatch(fw, /Disabled Group/);
-  assert.doesNotMatch(fw, /config forwarding/);
+  expect(fw).not.toMatch(/Empty Group/);
+  expect(fw).not.toMatch(/Disabled Group/);
+  expect(fw).not.toMatch(/config forwarding/);
 
   const fwAllowAll = generateFirewall({
     baseFirewallTemplate: baseTemplate,
@@ -195,19 +194,19 @@ test('generateFirewall enforces empty/disabled group omission, schedules with ut
     devices: sampleDevices,
     allowAllMode: true,
   });
-  assert.match(fwAllowAll, /config forwarding\n\toption src 'lan'\n\toption dest 'wan'/);
+  expect(fwAllowAll).toMatch(/config forwarding\n\toption src 'lan'\n\toption dest 'wan'/);
 });
 
 test('generateEthers sorts deterministically and computeConfigHash produces stable 64-char SHA-256 hex', () => {
   const ethers = generateEthers(sampleDevices);
   const lines = ethers.trim().split('\n');
-  assert.equal(lines[0], '10:82:D7:44:0B:1B Blocked_Empty_Member');
-  assert.equal(lines[lines.length - 1], 'BC:24:11:05:3B:42 Ungrouped_Server');
+  expect(lines[0]).toBe('10:82:D7:44:0B:1B Blocked_Empty_Member');
+  expect(lines[lines.length - 1]).toBe('BC:24:11:05:3B:42 Ungrouped_Server');
 
   const h1 = computeConfigHash('config defaults\n', ethers);
   const h2 = computeConfigHash('config defaults\n', ethers);
-  assert.equal(h1.length, 64);
-  assert.equal(h1, h2);
+  expect(h1.length).toBe(64);
+  expect(h1).toBe(h2);
 });
 
 test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate privacy', () => {
@@ -240,71 +239,56 @@ test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate pri
     ],
   };
 
-  assert.equal(canViewGroup(admin, null), true);
-  assert.equal(canManageGroup(admin, 'g-kids'), true);
-  assert.equal(canViewGroup(memberManager, 'g-family'), true);
-  assert.equal(canManageGroup(memberManager, 'g-family'), true);
-  assert.equal(canViewGroup(memberManager, 'g-kids'), true);
-  assert.equal(canManageGroup(memberManager, 'g-kids'), false);
-  assert.equal(canViewGroup(memberManager, null), false);
-  assert.equal(canPublish(memberManager), true);
+  expect(canViewGroup(admin, null)).toBe(true);
+  expect(canManageGroup(admin, 'g-kids')).toBe(true);
+  expect(canViewGroup(memberManager, 'g-family')).toBe(true);
+  expect(canManageGroup(memberManager, 'g-family')).toBe(true);
+  expect(canViewGroup(memberManager, 'g-kids')).toBe(true);
+  expect(canManageGroup(memberManager, 'g-kids')).toBe(false);
+  expect(canViewGroup(memberManager, null)).toBe(false);
+  expect(canPublish(memberManager)).toBe(true);
 
-  assert.equal(
-    canUndoRedoAction(admin, {
+  expect(canUndoRedoAction(admin, {
       actorId: 'acc-member',
       undone: false,
       undoneByAdmin: false,
       targetGroupIds: ['g-family'],
-    }),
-    true
-  );
-  assert.equal(
-    canUndoRedoAction(memberManager, {
+    })).toBe(true);
+  expect(canUndoRedoAction(memberManager, {
       actorId: 'acc-member',
       undone: false,
       undoneByAdmin: false,
       targetGroupIds: ['g-family'],
-    }),
-    true
-  );
-  assert.equal(
-    canUndoRedoAction(memberManager, {
+    })).toBe(true);
+  expect(canUndoRedoAction(memberManager, {
       actorId: 'acc-admin',
       undone: false,
       undoneByAdmin: false,
       targetGroupIds: ['g-family'],
-    }),
-    false
-  );
-  assert.equal(
-    canUndoRedoAction(memberManager, {
+    })).toBe(false);
+  expect(canUndoRedoAction(memberManager, {
       actorId: 'acc-member',
       undone: true,
       undoneByAdmin: true,
       targetGroupIds: ['g-family'],
-    }),
-    false
-  );
-  assert.equal(
-    canUndoRedoAction(memberManager, {
+    })).toBe(false);
+  expect(canUndoRedoAction(memberManager, {
       actorId: 'acc-member',
       undone: false,
       undoneByAdmin: false,
       targetGroupIds: ['g-kids'],
-    }),
-    false
-  );
+    })).toBe(false);
 
   // Duplicate check privacy: MEMBER checking a device in an unassigned group
   const secretMatch = { id: 'd9', name: 'Prod_Server', groupId: 'g-homelab', groupName: 'Home Lab' };
   const memberDup = formatDuplicateResult(memberManager, secretMatch, 'Available');
-  assert.equal(memberDup.exists, true);
-  assert.equal(memberDup.hidden, true);
-  assert.equal(memberDup.message, 'Already exists in another group');
-  assert.equal(memberDup.deviceName, undefined);
+  expect(memberDup.exists).toBe(true);
+  expect(memberDup.hidden).toBe(true);
+  expect(memberDup.message).toBe('Already exists in another group');
+  expect(memberDup.deviceName).toBe(undefined);
 
   const adminDup = formatDuplicateResult(admin, secretMatch, 'Available');
-  assert.equal(adminDup.exists, true);
-  assert.equal(adminDup.hidden, false);
-  assert.match(adminDup.message, /Prod_Server in Home Lab/);
+  expect(adminDup.exists).toBe(true);
+  expect(adminDup.hidden).toBe(false);
+  expect(adminDup.message).toMatch(/Prod_Server in Home Lab/);
 });

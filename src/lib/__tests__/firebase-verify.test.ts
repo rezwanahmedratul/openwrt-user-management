@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { expect, test } from 'bun:test';
 import crypto from 'node:crypto';
 import {
   verifyFirebaseIdToken,
@@ -50,34 +49,29 @@ test('verifyFirebaseIdToken accepts valid RS256 Firebase token and extracts clai
     projectId: PROJECT_ID,
     certsOverride: { [KID]: publicKeyPem },
   });
-  assert.ok(verified);
-  assert.equal(verified.uid, 'firebase-uid-123');
-  assert.equal(verified.email, 'admin@example.com');
-  assert.equal(verified.emailVerified, true);
-  assert.equal(verified.name, 'OpenWrt Admin');
+  expect(verified).toBeTruthy();
+  if (!verified) throw new Error('Expected verified token');
+  expect(verified.uid).toBe('firebase-uid-123');
+  expect(verified.email).toBe('admin@example.com');
+  expect(verified.emailVerified).toBe(true);
+  expect(verified.name).toBe('OpenWrt Admin');
 });
 
 test('verifyFirebaseIdToken rejects tampered signature, wrong audience, wrong issuer, expired token, and unverified email', async () => {
   const opts = { projectId: PROJECT_ID, certsOverride: { [KID]: publicKeyPem } };
 
-  assert.equal(await verifyFirebaseIdToken(mintJwt({}, {}, true), opts), null);
-  assert.equal(await verifyFirebaseIdToken(mintJwt({ aud: 'other-project' }), opts), null);
-  assert.equal(
-    await verifyFirebaseIdToken(mintJwt({ iss: 'https://securetoken.google.com/other' }), opts),
-    null
-  );
-  assert.equal(
-    await verifyFirebaseIdToken(mintJwt({ exp: Math.floor(Date.now() / 1000) - 300 }), opts),
-    null
-  );
-  assert.equal(await verifyFirebaseIdToken(mintJwt({ email_verified: false }), opts), null);
-  assert.equal(await verifyFirebaseIdToken(mintJwt({}, { alg: 'none' }), opts), null);
+  expect(await verifyFirebaseIdToken(mintJwt({}, {}, true), opts)).toBe(null);
+  expect(await verifyFirebaseIdToken(mintJwt({ aud: 'other-project' }), opts)).toBe(null);
+  expect(await verifyFirebaseIdToken(mintJwt({ iss: 'https://securetoken.google.com/other' }), opts)).toBe(null);
+  expect(await verifyFirebaseIdToken(mintJwt({ exp: Math.floor(Date.now() / 1000) - 300 }), opts)).toBe(null);
+  expect(await verifyFirebaseIdToken(mintJwt({ email_verified: false }), opts)).toBe(null);
+  expect(await verifyFirebaseIdToken(mintJwt({}, { alg: 'none' }), opts)).toBe(null);
 
   const mismatch = await verifyFirebaseIdTokenDetailed(mintJwt({ aud: 'client-proj' }), opts);
-  assert.equal(mismatch.ok, false);
+  expect(mismatch.ok).toBe(false);
   if (!mismatch.ok) {
-    assert.equal(mismatch.code, 'project_mismatch');
-    assert.match(mismatch.reason, /client-proj/);
-    assert.match(mismatch.reason, /REDACTED_FIREBASE_PROJECT_ID/);
+    expect(mismatch.code).toBe('project_mismatch');
+    expect(mismatch.reason).toMatch(/client-proj/);
+    expect(mismatch.reason).toMatch(/REDACTED_FIREBASE_PROJECT_ID/);
   }
 });
