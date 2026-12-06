@@ -1,4 +1,4 @@
-import type { Account, DraftAction, DuplicateFieldStatus } from './types';
+import type { Account, DraftAction, DuplicateFieldStatus } from './types.js';
 
 export function isAdmin(account: Pick<Account, 'role'>): boolean {
   return account.role === 'ADMIN';

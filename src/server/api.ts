@@ -5,14 +5,14 @@ import {
   formatDuplicateResult,
   getAccessibleGroupIds,
   isAdmin,
-} from '../lib/rbac';
-import type { Account, AccountRole, AccountStatus, PermissionLevel } from '../lib/types';
+} from '../lib/rbac.js';
+import type { Account, AccountRole, AccountStatus, PermissionLevel } from '../lib/types.js';
 import {
   normalizeMac,
   parseBulkImportLines,
   sanitizeEthersName,
   validateGroupSchedule,
-} from '../lib/validators';
+} from '../lib/validators.js';
 import {
   clearSessionCookie,
   resolveAuthenticatedAccount,
@@ -20,7 +20,7 @@ import {
   signSessionToken,
   verifyCsrfForCookieAuth,
   verifyRouterSecret,
-} from './auth';
+} from './auth.js';
 import {
   type DbClient,
   getAccountByEmail,
@@ -37,7 +37,7 @@ import {
   listSyncLogs,
   newId,
   writeAuditLog,
-} from './db';
+} from './db.js';
 import {
   applyMutationOp,
   getConfigPreview,
@@ -46,8 +46,8 @@ import {
   recordDraftAction,
   redoDraftAction,
   undoDraftAction,
-} from './draft-engine';
-import { getFirebaseProjectId, verifyFirebaseIdToken } from './firebase-verify';
+} from './draft-engine.js';
+import { getFirebaseProjectId, verifyFirebaseIdToken } from './firebase-verify.js';
 
 interface AuthedRequest extends Request {
   account?: Account;

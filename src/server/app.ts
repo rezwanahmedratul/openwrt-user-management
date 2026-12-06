@@ -1,9 +1,9 @@
 import cookieParser from 'cookie-parser';
 import express from 'express';
-import { createApiRouter } from './api';
-import { clearSessionCookie } from './auth';
-import { getSharedDatabase } from './db';
-import { getFirebaseProjectId } from './firebase-verify';
+import { createApiRouter } from './api.js';
+import { clearSessionCookie } from './auth.js';
+import { getSharedDatabase } from './db.js';
+import { getFirebaseProjectId } from './firebase-verify.js';
 
 export interface CreatedApiApp {
   app: express.Express;
@@ -90,6 +90,20 @@ export function createApiApp(): CreatedApiApp {
 
     res.status(503).json({ error: message });
   });
+
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('Unhandled API error:', err instanceof Error ? err.message : String(err));
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    }
+  );
 
   return {
     app,

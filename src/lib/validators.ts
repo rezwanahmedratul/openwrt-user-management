@@ -1,4 +1,4 @@
-import type { Weekday } from './types';
+import type { Weekday } from './types.js';
 
 export const ALL_WEEKDAYS: readonly Weekday[] = [
   'Mon',

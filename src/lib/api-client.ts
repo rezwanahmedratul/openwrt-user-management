@@ -12,7 +12,7 @@ import type {
   RouterHeartbeat,
   RouterSettings,
   RouterSyncLog,
-} from './types';
+} from './types.js';
 
 let inMemoryAuthToken: string | null = null;
 

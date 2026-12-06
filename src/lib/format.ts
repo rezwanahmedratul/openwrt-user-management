@@ -1,4 +1,4 @@
-import type { Group } from './types';
+import type { Group } from './types.js';
 
 export function formatUptime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0m';

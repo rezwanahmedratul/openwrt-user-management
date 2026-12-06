@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import type { Device, Group } from './types';
-import { hasActiveSchedule } from './validators';
+import type { Device, Group } from './types.js';
+import { hasActiveSchedule } from './validators.js';
 
 function escapeUciSingleQuoted(value: string): string {
   return value.replace(/'/g, '').replace(/[\r\n]/g, ' ').trim();

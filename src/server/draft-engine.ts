@@ -2,15 +2,15 @@ import {
   computeConfigHash,
   generateEthers,
   generateFirewall,
-} from '../lib/config-generator';
-import { canUndoRedoAction } from '../lib/rbac';
+} from '../lib/config-generator.js';
+import { canUndoRedoAction } from '../lib/rbac.js';
 import type {
   Account,
   ConfigPreviewResponse,
   DraftAction,
   DraftStateSummary,
   PublishedConfig,
-} from '../lib/types';
+} from '../lib/types.js';
 import {
   type DbClient,
   type DbQueryClient,
@@ -22,7 +22,7 @@ import {
   listDraftActions,
   newId,
   writeAuditLog,
-} from './db';
+} from './db.js';
 
 export type MutationOp =
   | {

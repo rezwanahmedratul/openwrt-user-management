@@ -17,8 +17,8 @@ import type {
   RouterSyncLog,
   SyncStatus,
   Weekday,
-} from '../lib/types';
-import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template';
+} from '../lib/types.js';
+import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template.js';
 
 export type DbDialect = 'postgres';
 export type SqlParam = string | number | boolean | null;
@@ -117,7 +117,6 @@ export function buildPgPoolConfig(
   connectionTimeoutMillis: number;
   allowExitOnIdle: boolean;
   query_timeout: number;
-  statement_timeout: number;
 } {
   const serverless = options?.serverless ?? isServerlessRuntime();
   let isLocal = false;
@@ -148,7 +147,6 @@ export function buildPgPoolConfig(
     connectionTimeoutMillis: 10_000,
     allowExitOnIdle: serverless,
     query_timeout: 15_000,
-    statement_timeout: 15_000,
   };
 }
 
