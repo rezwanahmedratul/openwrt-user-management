@@ -19,7 +19,10 @@ Single-context repo:
 ├── GLOSSARY.md
 ├── docs/adr/
 │   ├── 0002-draft-publish-config-model.md
-│   └── 0003-tanstack-start-pg-and-cert-auth.md
+│   ├── 0003-tanstack-start-pg-and-cert-auth.md
+│   ├── 0004-bun-runtime-and-toolchain.md
+│   ├── 0005-optimistic-session-boot-and-prod-db-checks.md
+│   └── 0006-three-role-rbac-model.md
 └── src/
 ```
 

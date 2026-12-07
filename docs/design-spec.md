@@ -16,16 +16,20 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 - **Invite-only & Bootstrap Admins**: Unknown Google emails not pre-added by an `ADMIN` are rejected on login (`403`). Emails configured in `ADMIN_EMAIL` (supports comma-separated addresses) are automatically provisioned or promoted to an active `ADMIN` account on sign-in (`ensureBootstrapAdminForLogin` in `POST /api/auth/session`) as well as on dev boot (`ensureBootstrapAdmin`).
 - **`ADMIN`**:
   - Full access to all `Group`s and `Ungrouped` `DEVICE`s.
-  - Manage `Account` invites, roles, status (`ACTIVE`/`DISABLED`), and per-`Group` `Group Permission`s (`VIEW` / `MANAGE`).
-  - Edit `Base Firewall Template`, toggle `Allow All Mode`, view `Audit Log`, view `Router Heartbeat` / `Router Sync Log` status (and run `POST /api/admin/router/simulate-sync`), undo/redo any unpublished `Draft Action`, and `Publish`.
-- **`MEMBER`**:
-  - Sees **only** `Group`s explicitly assigned to them via `Group Permission`.
+  - Manage `Account` invites, roles (`ADMIN`, `MANAGER`, `MEMBER`), status (`ACTIVE`/`DISABLED`), and per-`Group` `Group Permission`s (`VIEW` / `MANAGE`).
+  - Edit `Base Firewall Template`, toggle `Allow All Mode`, view `/preview` (`Published Config` diffs & version history), view `Audit Log`, view `Router Heartbeat` / `Router Sync Log` status (and run `POST /api/admin/router/simulate-sync`), undo/redo any unpublished `Draft Action`, and `Publish`.
+- **`MANAGER`**:
+  - Sees **only** `Group`s explicitly assigned to them via `Group Permission`, plus `Router Heartbeat` status on Overview.
   - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s.
-  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, undo/redo their own unpublished `Draft Action`s, and `Publish`.
+  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, edit assigned `Group` metadata/schedules (`PATCH /api/groups/:id`), undo/redo their own unpublished `Draft Action`s, and `Publish`.
+- **`MEMBER`**:
+  - Sees **only** `Group`s explicitly assigned to them via `Group Permission`, plus `Router Heartbeat` status on Overview.
+  - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s.
+  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, undo/redo their own unpublished `Draft Action`s, and `Publish`, but **cannot** edit `Group` metadata or schedules.
 - **Account Deletion (`DELETE /api/admin/accounts/:id`)**:
   - Requires explicit confirmation in the Settings UI modal before deletion.
   - Blocks self-deletion (`400`) and enforces the last-active-`ADMIN` guard (`400`) on `DELETE` as well as `PATCH`.
-  - Allows deleting any non-self `Account` (both `MEMBER` and secondary `ADMIN`, including accounts that authored `Published Config`s) while preserving history via `ON DELETE SET NULL` and author label snapshots (`actor_label` / `published_by_label`) on `audit_logs`, `published_configs`, and `draft_actions`. `ADMIN` accounts can undo/redo orphaned `Draft Action`s (`actor_id IS NULL`), while `MEMBER` accounts cannot.
+  - Allows deleting any non-self `Account` (`MANAGER`, `MEMBER`, and secondary `ADMIN`, including accounts that authored `Published Config`s) while preserving history via `ON DELETE SET NULL` and author label snapshots (`actor_label` / `published_by_label`) on `audit_logs`, `published_configs`, and `draft_actions`. `ADMIN` accounts can undo/redo orphaned `Draft Action`s (`actor_id IS NULL`), while `MANAGER`/`MEMBER` accounts cannot.
 
 ## 4. Domain Rules & Config Generation
 - **`DEVICE`**:
@@ -56,7 +60,7 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 - **Audit Log**: Records who performed each mutation, undo/redo, account change, simulated sync, version revert, and publish.
 
 ## 6. Router Sync API (`scripts/sync-config.sh` contract)
-Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-config.sh](../scripts/sync-config.sh) (reference static fixtures remain in `example/`):
+Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-config.sh](../scripts/sync-config.sh):
 - `GET /api/config/version` — Returns `{ version, hash }`.
 - `GET /api/config/firewall?download=true` — Returns generated `/etc/config/firewall` (`text/plain`).
 - `GET /api/config/ethers?download=true` — Returns generated `/etc/ethers` (`text/plain`).
@@ -69,10 +73,10 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
 - **Navigation Shell** (`src/components/AppShell.tsx`):
   - **Desktop**: Fixed left sidebar + sticky top bar with Draft History drawer trigger, `Undo`, `Redo`, `Publish`, and live sync/version indicator.
   - **Mobile**: Sticky top header with Draft History drawer trigger, `Undo`, `Redo`, and `Publish`, paired with a fixed bottom navigation tab bar (with `More` sheet for `ADMIN` routes).
-- **Pages (`ADMIN` full set; `MEMBER` scoped to assigned `Group`s)**:
+- **Pages (`ADMIN` full set; `MANAGER`/`MEMBER` scoped to assigned `Group`s)**:
   1. **Overview (`DashboardPage`)** — Stats, `Router Heartbeat` status, quick `Group` toggles, recent activity.
-  2. **Devices (`DevicesPage`)** — `Group` management (with schedule editor), searchable `DEVICE` table with allow/block toggles, Add/Edit Device modal (live duplicate MAC/name check), and Bulk Import modal.
-  3. **Config (`PreviewPage`)** — `firewall` and `ethers` tabs comparing Draft vs latest `Published Config` + raw download.
+  2. **Devices (`DevicesPage`)** — `Group` management (schedule editing for `ADMIN`/`MANAGER`), searchable `DEVICE` table with allow/block toggles, Add/Edit Device modal (live duplicate MAC/name check), and Bulk Import modal.
+  3. **Config (`PreviewPage`, `ADMIN`)** — `firewall` and `ethers` tabs comparing Draft vs latest `Published Config`, historical version diff/rollback, and raw download.
   4. **Router (`RouterPage`, `ADMIN`)** — `Router Heartbeat` telemetry, applied config version, `Router Sync Log` history, `Simulate Sync` button, and `sync-config.sh` setup snippet.
   5. **Audit Log (`LogsPage`, `ADMIN`)** — Filterable and searchable `Audit Log`.
   6. **Settings (`SettingsPage`, `ADMIN`)** — `Allow All Mode` toggle, `Account` invite list & per-`Group` `VIEW`/`MANAGE` permission matrix, and `Base Firewall Template` editor.
@@ -87,13 +91,13 @@ Designed to keep Vercel Serverless and Supabase PostgreSQL fast with **zero exte
 - **Frontend Client Cache (`localStorage` SWR + In-Memory TTL) & Idle Prefetching (`src/lib/client-cache.ts`, `src/lib/app-context.tsx`, `src/lib/prefetch.ts`, `src/router.tsx`)**:
   - `src/router.tsx` configures TanStack Router with `defaultPreload: 'intent'`, `defaultPreloadDelay: 40`, `defaultPreloadStaleTime: 5_000`, `defaultStaleTime: 0`, and `defaultGcTime: 10m` (cleared on sign-out and `401` via `router.clearCache()` and `clearClientCache()`).
   - `src/lib/app-context.tsx` caches the non-sensitive `{ account, draftState }` session snapshot in `localStorage` (`openwrt_session_cache`, 7-day TTL) so reloads render `AppShell` immediately and run child route loaders in parallel with background `/api/auth/session-status` revalidation.
-  - `src/lib/client-cache.ts` pairs an in-memory TTL store (`20s` dashboard, `45s` groups/devices, `30s` config preview, `60s` published versions, `10s` router telemetry, `15s` audit logs & duplicate checks) with `localStorage` persistence (`openwrt_cc:*`, 24h max age) for stale-while-revalidate on page reload, request deduplication, generation-guarded cache writes, and mutation-aware in-place slice patching.
+  - `src/lib/client-cache.ts` pairs an in-memory TTL store (`20s` dashboard, `45s` groups/devices, `30s` config preview, `60s` published versions, `10s` router telemetry, `15s` audit logs & duplicate checks) with `localStorage` persistence (`openwrt_cc:*`, 24h max age) for `dashboard`, `devices`, and `groups` (keeping `admin:*` and `config:*` slices in-memory only), request deduplication, generation-guarded cache writes, and mutation-aware in-place slice patching.
   - `src/lib/firebase.ts` dynamically imports `firebase/app` and `firebase/auth` only during Google sign-in / sign-out to keep the initial client bundle lean, and `src/routes/__root.tsx` loads Google Fonts non-blocking.
   - `src/lib/prefetch.ts` warms role-allowed routes and secondary views during browser idle time (`startIdleWarmup`), pauses briefly after mutations, and prefetches next pagination pages and version snapshots on hover/focus.
 - **Optimistic UI**:
   - Instant switch updates and local count adjustments on `DEVICE` and `Group` toggles without triggering blocking full-page refetches, rolling back with an error toast if the API request fails.
 - **Backend Micro-Cache, Query Reduction & HTTP `ETag` (`src/server/cache.ts`, `src/server/db.ts`)**:
-  - `src/server/cache.ts` caches hot read queries per `DbClient` with short TTLs (`5s` auth, `10s` entities/telemetry, `15s` published metadata) and SQL-driven bucket invalidation, while keeping `GET /api/config/version`, `/api/config/firewall`, and `/api/config/ethers` metadata reads live against Postgres (`bypassCache: true`) so publishes are visible to the router immediately across all serverless instances.
+  - `src/server/cache.ts` caches hot entity/telemetry read queries per `DbClient` with short TTLs (`10s` entities/telemetry, `15s` published metadata) and SQL-driven bucket invalidation, while querying `accounts` + `group_permissions` (including `token_version`) live per authenticated request and keeping `GET /api/config/version`, `/api/config/firewall`, and `/api/config/ethers` metadata reads live against Postgres (`bypassCache: true`) so publishes and account revocations take effect immediately across all serverless instances.
   - Eliminated the N+1 `group_permissions` query in `listAllAccounts` (two parallel queries grouped in memory), batched multi-row `INSERT` / `UPDATE` / `DELETE` operations inside `db.transaction(...)` (`syncMemberGroupPermissions`, `devices.bulk_upsert`, `devices.bulk_delete`, `group.upsert` restoration, and `applyPublishedConfigVersion`) to collapse O(N) sequential round-trips into constant-count queries without moving domain logic into PL/pgSQL stored procedures, and uses lightweight `(version, hash)` metadata projections (`getLatestPublishedMeta`) in `getDraftStateSummary`, `/api/admin/router`, and `GET /api/config/version`.
   - Caches immutable `Published Config` bodies in server memory keyed by `(version, hash)` for `/api/config/firewall`, `/api/config/ethers`, and preview snapshots.
   - Emits strong `ETag` + `Cache-Control: private, no-cache` + `Vary: Cookie, Authorization` (`304 Not Modified` on `If-None-Match` hit) on read endpoints (`/api/dashboard`, `/api/groups`, `/api/devices`, `/api/config/preview`, `/api/config/version`, `/api/admin/*`).

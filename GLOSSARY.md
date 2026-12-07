@@ -5,15 +5,19 @@ A web-based access control panel and router sync system for managing per-device 
 ## Language
 
 **Account**:
-An invite-only operator identity identified by a Google email address, assigned either the **ADMIN** or **MEMBER** role and an `ACTIVE` or `DISABLED` status.
-_Avoid_: User, profile, member (when referring to both roles)
+An invite-only operator identity identified by a Google email address, assigned the **ADMIN**, **MANAGER**, or **MEMBER** role and an `ACTIVE` or `DISABLED` status.
+_Avoid_: User, profile, member (when referring to all roles)
 
 **ADMIN**:
-An invite-only operator role with full control over **MEMBER** accounts, **Group** permissions, **Devices**, **Ungrouped** devices, the **Base Firewall Template**, **Allow All Mode**, and config publishing.
+An invite-only operator role with full control over **MANAGER** and **MEMBER** accounts, **Group** creation/deletion and **Group Permission**s, **DEVICE**s, **Ungrouped** devices, the **Base Firewall Template**, **Allow All Mode**, **Published Config** history/previews, and config publishing.
 _Avoid_: Superuser, owner, root
 
+**MANAGER**:
+An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Group**s assigned by an **ADMIN**, able to edit assigned **Group**s (name, description, schedule) as well as manage **DEVICE**s and publish when granted `MANAGE`.
+_Avoid_: Sub-admin, moderator, editor
+
 **MEMBER**:
-An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Groups** assigned by an **ADMIN**.
+An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Group**s assigned by an **ADMIN**, able to manage **DEVICE**s and publish when granted `MANAGE` without editing **Group** metadata or schedules.
 _Avoid_: User, guest, editor
 
 **DEVICE**:

@@ -252,15 +252,17 @@ chmod 700 /root/openwrt-sync-env.sh
 
 What `sync-config.sh` performs automatically:
 1. Polls `GET /api/config/version` with `Authorization: Bearer $ROUTER_SECRET`.
-2. Compares the remote SHA-256 hash against `/tmp/access-manager/last_config_hash`; if unchanged, sends a heartbeat and exits `0`.
-3. Downloads `/api/config/firewall?download=true` and `/api/config/ethers?download=true`.
+2. Compares the remote SHA-256 hash against `/var/run/access-manager/last_config_hash`; if unchanged, sends a heartbeat and exits `0`.
+3. Downloads `/api/config/firewall?version=<n>&download=true` and `/api/config/ethers?version=<n>&download=true` over verified HTTPS (`ca-bundle`).
 4. Validates `uci show` syntax, rejects HTML error pages, and verifies the combined SHA-256 checksum.
-5. Backs up `/etc/config/firewall.bak` and `/etc/ethers.bak`, applies the new files, and reloads `firewall` and `dnsmasq`.
+5. Backs up `/etc/config/firewall.bak` and `/etc/ethers.bak`, atomically stages and moves the new files (`mv -f`), and reloads `firewall` and `dnsmasq`.
 6. Pings `1.1.1.1` / `8.8.8.8`; **if WAN connectivity fails, it automatically rolls back to `.bak`, reloads services, and reports `rolled_back`.**
 7. Records `applied` status + telemetry heartbeat.
 
 > [!NOTE]
-> For lab routers without WAN access, you can temporarily set `SKIP_CONNECTIVITY_TEST=1` in `/root/openwrt-sync-env.sh`. Never leave it enabled in production.
+> For lab routers without WAN access, you can temporarily set `SKIP_CONNECTIVITY_TEST=1` in `/root/openwrt-sync-env.sh`. Never leave it enabled in production. Also configure **Vercel Firewall / WAF** rate-limiting rules on `/api/auth/session` and `/api/config/*` for edge-level flood protection in addition to the built-in Postgres rate limiter.
+>
+> **Database migrations**: Run `supabase/migrations/0001_initial_schema.sql` for fresh installs, followed by `supabase/migrations/0002_manager_and_member_roles.sql` to enable the `ADMIN` / `MANAGER` / `MEMBER` roles, `token_version` revocation, and `rate_limits` table. `ADMIN_EMAIL` acts as a break-glass bootstrap owner list — remove an email from `ADMIN_EMAIL` and redeploy before permanently disabling that account.
 
 ### 6.5 Schedule via Cron
 

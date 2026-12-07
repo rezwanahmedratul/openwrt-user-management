@@ -72,7 +72,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 
 ```text
 ├── docs/
-│   ├── adr/                        # Architecture Decision Records (ADR-0002, ADR-0003)
+│   ├── adr/                        # Architecture Decision Records (ADR-0002 to ADR-0006)
 │   ├── deployment.md               # Step-by-step production deployment guide
 │   └── design-spec.md              # Product goals, RBAC rules, UI & caching architecture
 ├── scripts/
@@ -85,6 +85,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 │   └── server/                     # api-handler, auth, cache, db, draft-engine, firebase-verify
 ├── supabase/migrations/            # Consolidated 0001 initial schema, RLS & seed SQL
 ├── GLOSSARY.md                     # Canonical domain terminology
+├── shell.nix                       # NixOS development shell (Bun, Node, psql, OpenSSL, etc.)
 └── vite.config.ts                  # TanStack Start + Nitro + Tailwind v4 configuration
 ```
 
@@ -94,7 +95,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 
 ### 1. Prerequisites
 
-- **Bun** 1.3+
+- **Bun** 1.3+ (or **Nix / NixOS**: run `nix-shell` in the repo root using [`shell.nix`](shell.nix) to load `bun`, `nodejs_22`, `postgresql`, `openssl`, `curl`, `jq`, `gh`, `git`, and `shellcheck`)
 - A **Supabase** project (free tier works)
 - A **Firebase** project with Google Sign-In enabled (see [Deployment Guide](docs/deployment.md))
 
@@ -109,6 +110,7 @@ bun install
 Open your Supabase project → **SQL Editor** → **New query**, and run the idempotent schema & RLS migration:
 
 1. [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables (including history-preserving `actor_label` / `published_by_label` snapshots, `ON DELETE SET NULL` foreign keys, draft conflict-guard metadata, and config restore snapshots), indexes, RLS lockdown policies, default base firewall template, and initial `pub_initial` config.
+2. [`supabase/migrations/0002_manager_and_member_roles.sql`](supabase/migrations/0002_manager_and_member_roles.sql) — Migrates `MEMBER` → `MANAGER`, adds the stricter `MEMBER` role, adds `accounts.token_version` for immediate session revocation, and creates the `rate_limits` table.
 
 ### 4. Configure Environment Variables
 
@@ -144,7 +146,7 @@ All variables are declared in [`.env.example`](.env.example).
 
 | Variable | Scope | Required | Description |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | Server | **Yes** | Supabase PostgreSQL URI. Use **Transaction Pooler (`6543`)** on Vercel Serverless or **Session Pooler (`5432`)** on persistent Node servers. |
+| `DATABASE_URL` | Server | **Yes** | Supabase PostgreSQL URI. Use **Transaction Pooler (`6543`)** on Vercel Serverless or **Session Pooler (`5432`)** on persistent Bun servers. |
 | `DIRECT_URL` | Server / CLI | Optional | CLI / `psql` migrations only (not read by the app runtime). Supabase Direct or Session Pooler URI (`5432`). |
 | `SESSION_SECRET` | Server | **Yes (Prod)** | Secret (min 16 chars) signing HMAC-SHA256 `owrt_session` cookies (`openssl rand -hex 32`). Required when `NODE_ENV=production` or `VERCEL=1`. |
 | `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints (`openssl rand -hex 32`). |
@@ -158,7 +160,7 @@ All variables are declared in [`.env.example`](.env.example).
 | `FIREBASE_PROJECT_ID` | Server | Optional\* | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
 | `ENABLE_DEV_AUTH` | Server | Optional | Local dev only: set to `true` alongside `NODE_ENV=development` to allow `"Sign in as Admin (Dev)"`. |
 | `RUN_DB_BOOT_CHECKS` | Server | Optional | Set to `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
-| `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server | Optional | Set to `true` to enforce strict TLS certificate verification for remote PostgreSQL connections. |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server | Optional | Defaults to `true` for remote PostgreSQL TLS verification. Set to `false` only to opt out of certificate verification in non-standard environments. |
 
 > \* [`src/lib/firebase.ts`](src/lib/firebase.ts) and [`src/server/firebase-verify.ts`](src/server/firebase-verify.ts) include fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). Override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` for your own deployment.
 
@@ -185,4 +187,4 @@ All router endpoints require `Authorization: Bearer <ROUTER_SECRET>` and bypass 
 - **[Deployment Guide](docs/deployment.md)** — Production setup for Supabase PostgreSQL, Firebase Auth, Vercel (TanStack Start + Nitro), and OpenWrt `sync-config.sh`.
 - **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety invariants, UI flows, and caching architecture.
 - **[Domain Glossary](GLOSSARY.md)** — Canonical project vocabulary.
-- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md) and [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md).
+- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md), [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md), [Bun Runtime & Toolchain](docs/adr/0004-bun-runtime-and-toolchain.md), [Optimistic Session Boot & Prod DB Checks](docs/adr/0005-optimistic-session-boot-and-prod-db-checks.md), and [Three-Role RBAC Model](docs/adr/0006-three-role-rbac-model.md).
