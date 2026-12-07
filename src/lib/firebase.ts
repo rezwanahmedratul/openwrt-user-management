@@ -8,8 +8,12 @@ const firebaseConfig = {
 };
 
 let firebaseInitialized = false;
+let firebaseAuthPromise: Promise<{
+  auth: Awaited<ReturnType<typeof initFirebaseAuth>>['auth'];
+  authMod: Awaited<ReturnType<typeof initFirebaseAuth>>['authMod'];
+}> | null = null;
 
-async function loadFirebaseAuth() {
+async function initFirebaseAuth() {
   firebaseInitialized = true;
   const [{ getApp, getApps, initializeApp }, authMod] = await Promise.all([
     import('firebase/app'),
@@ -18,6 +22,21 @@ async function loadFirebaseAuth() {
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   const auth = authMod.getAuth(app);
   return { auth, authMod };
+}
+
+function loadFirebaseAuth() {
+  if (!firebaseAuthPromise) {
+    firebaseAuthPromise = initFirebaseAuth().catch((err) => {
+      firebaseAuthPromise = null;
+      throw err;
+    });
+  }
+  return firebaseAuthPromise;
+}
+
+export function preloadFirebaseAuth(): void {
+  if (typeof window === 'undefined') return;
+  void loadFirebaseAuth().catch(() => undefined);
 }
 
 export async function signInWithGoogle(): Promise<{

@@ -12,7 +12,7 @@ We build the Android client (`io.github.rezwanahmedratul.openwrtmanager`, displa
 
 ## Consequences
 
-- **Zero Firebase Android setup for self-hosters**: Any deployment configured for web login works immediately with the prebuilt APK once upgraded, and the APK omits Firebase/Play Services Auth SDKs (smaller binary, lower RAM, compatible with de-Googled Android ROMs).
+- **Zero Firebase Android setup for self-hosters**: Any deployment configured for web login works immediately with the prebuilt APK once upgraded, and the APK omits Firebase/Play Services Auth SDKs (smaller binary, lower RAM, compatible with de-Googled Android ROMs). Sign-in opens in the system browser (`Intent.ACTION_VIEW`) rather than a Chrome Custom Tab because Chrome Custom Tabs isolate `sessionStorage` and break `window.opener` during Firebase's `__/auth/handler` Google OAuth handshake.
 - **Server auth contract extensions** (zero DB migrations):
   - `GET /api/auth/config` adds backward-compatible discovery metadata (`app`, `apiVersion`, `capabilities.mobilePkceAuth`).
   - `POST /api/auth/mobile-code` (with `/login?mobile=1` handoff) mints a 60-second HMAC-signed PKCE code and redirects strictly to the hardcoded allowlisted `openwrtmanager://auth/callback`.

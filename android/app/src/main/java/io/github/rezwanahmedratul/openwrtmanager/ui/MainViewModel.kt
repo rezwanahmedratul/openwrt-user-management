@@ -182,6 +182,10 @@ class MainViewModel(
         }
     }
 
+    fun setOnboardingError(message: String?) {
+        _onboardingError.value = message
+    }
+
     fun startGoogleSignIn(onUrlReady: (String) -> Unit) {
         viewModelScope.launch {
             _onboardingError.value = null

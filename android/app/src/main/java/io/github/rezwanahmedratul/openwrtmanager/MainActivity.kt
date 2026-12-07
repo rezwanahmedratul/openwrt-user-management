@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +52,7 @@ class MainActivity : ComponentActivity() {
             OpenWrtTheme(themeMode = session.themeMode) {
                 OpenWrtRoot(
                     viewModel = viewModel,
-                    onLaunchCustomTab = { url -> launchCustomTab(url) },
+                    onLaunchSignInBrowser = { url -> launchSignInBrowser(url) },
                 )
             }
         }
@@ -78,15 +77,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchCustomTab(url: String) {
-        val uri = Uri.parse(url)
-        val customTabs = CustomTabsIntent.Builder()
-            .setShowTitle(true)
-            .build()
+    private fun launchSignInBrowser(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
         runCatching {
-            customTabs.launchUrl(this, uri)
+            startActivity(intent)
         }.onFailure {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            viewModel.setOnboardingError("No browser app found to complete Google sign-in.")
         }
     }
 }
@@ -95,7 +93,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun OpenWrtRoot(
     viewModel: MainViewModel,
-    onLaunchCustomTab: (String) -> Unit,
+    onLaunchSignInBrowser: (String) -> Unit,
 ) {
     val c = LocalOpenWrtColors.current
     val session by viewModel.session.collectAsStateWithLifecycle()
@@ -129,7 +127,7 @@ private fun OpenWrtRoot(
                 bannerMessage = session.authBannerMessage,
                 error = onboardingError,
                 onStartGoogleSignIn = {
-                    viewModel.startGoogleSignIn(onLaunchCustomTab)
+                    viewModel.startGoogleSignIn(onLaunchSignInBrowser)
                 },
                 onChangeServer = { viewModel.changeServer() },
             )

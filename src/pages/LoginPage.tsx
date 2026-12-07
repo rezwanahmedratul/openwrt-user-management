@@ -3,6 +3,7 @@ import { Moon, Smartphone, Sun, Wifi } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import {
   consumeGoogleRedirectResult,
+  preloadFirebaseAuth,
   signInWithGoogle,
   signInWithGoogleRedirect,
   signOutFirebase,
@@ -48,13 +49,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const completeMobileHandoff = useCallback(
     async (idToken: string, params: MobileAuthParams) => {
       const res = await api.createMobileAuthCode(idToken, params.codeChallenge);
-      await signOutFirebase();
       const callback = `${MOBILE_CALLBACK_URI}?code=${encodeURIComponent(res.code)}&state=${encodeURIComponent(params.state)}`;
       setMobileCallbackUrl(callback);
+      void signOutFirebase();
       window.location.href = callback;
     },
     []
   );
+
+  useEffect(() => {
+    preloadFirebaseAuth();
+  }, []);
 
   useEffect(() => {
     if (!isMobileMode || !isMobileParamsValid || !mobileAuth) return;

@@ -243,7 +243,7 @@ fun SignInScreen(
                 }
 
                 Text(
-                    text = "Opens your Server Instance's Google sign-in securely in Chrome Custom Tabs and returns automatically.",
+                    text = "Opens your Server Instance's Google sign-in securely in your browser and returns automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.inkSubtle,
                 )
