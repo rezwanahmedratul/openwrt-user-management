@@ -209,8 +209,7 @@ vercel env add VITE_FIREBASE_APP_ID production
    {
      "firebaseConfigured": true,
      "projectId": "your-firebase-project-id",
-     "databaseConfigured": true,
-     "databaseError": null
+     "databaseConfigured": true
    }
    ```
 4. Visit `https://your-project.vercel.app` and sign in with your `ADMIN_EMAIL` Google account.
@@ -295,7 +294,7 @@ What `sync-config.sh` performs automatically:
 | `Firebase: Error (auth/unauthorized-domain)` | Deployment hostname is not authorized in Firebase. | Add `your-app.vercel.app` (and any custom domain) to **Firebase Console → Authentication → Settings → Authorized domains**. |
 | `403 Access denied for <email>` | Invite-only allowlist blocked an uninvited Google account. | Add the email to `ADMIN_EMAIL` (and redeploy), or invite the account from **Settings → Accounts**. |
 | `SESSION_SECRET must be configured...` | `SESSION_SECRET` is unset or `< 16` chars in production (`NODE_ENV=production` / `VERCEL=1`). | Set `SESSION_SECRET` (`openssl rand -hex 32`) in Vercel Environment Variables and redeploy. |
-| `/api/auth/config` shows `"databaseConfigured": false` | Missing `DATABASE_URL`, wrong password, or un-encoded special characters. | Verify Transaction Pooler URI (`port 6543`), URL-encode special password characters, and redeploy. |
+| `/api/auth/config` shows `"databaseConfigured": false` | Missing `DATABASE_URL`, wrong password, or un-encoded special characters. | Check server logs (matching the `Reference:` ID if shown on `503`), verify Transaction Pooler URI (`port 6543`), URL-encode special password characters, and redeploy. |
 | `"schema tables are missing"` | Migration hasn't been executed on Supabase yet. | Run `supabase/migrations/0001_initial_schema.sql` in **Supabase SQL Editor**. |
 | `MaxClientsInSessionMode` / pool exhaustion | Using Session Pooler (`5432`) or Direct DB under serverless concurrency. | Switch `DATABASE_URL` to Supabase **Transaction Pooler (`6543`)**. |
 | Updated `VITE_FIREBASE_*` not taking effect | `VITE_*` variables are inlined at build time. | Trigger a Vercel **Redeploy** with build cache disabled. |

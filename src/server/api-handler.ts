@@ -105,7 +105,8 @@ async function requireAuth(
       return { response: jsonResponse({ error: 'CSRF check failed' }, { status: 403 }) };
     }
     return { account: resolved.account };
-  } catch {
+  } catch (err) {
+    console.error('Auth verification error:', err instanceof Error ? err.message : String(err));
     return {
       response: jsonResponse({ error: 'Authentication verification failed' }, { status: 401 }),
     };
@@ -119,9 +120,32 @@ function requireAdmin(account: Account): Response | null {
   return null;
 }
 
+function createErrorReference(): string {
+  return globalThis.crypto.randomUUID().slice(0, 8);
+}
+
+function sanitizedServerError(
+  status: 500 | 503,
+  publicMessage: string,
+  logLabel: string,
+  err: unknown
+): Response {
+  const ref = createErrorReference();
+  console.error(`${logLabel} [ref:${ref}]:`, err instanceof Error ? err.message : String(err));
+  return jsonResponse({ error: `${publicMessage} (Reference: ${ref})` }, { status });
+}
+
 function requireRouterAuth(req: Request): Response | null {
   const check = verifyRouterSecret(req);
   if (!check.ok) {
+    if (check.status === 503) {
+      return sanitizedServerError(
+        503,
+        'Service temporarily unavailable. Please try again later.',
+        'Router auth configuration error',
+        check.error ?? 'ROUTER_SECRET is not configured'
+      );
+    }
     return jsonResponse({ error: check.error }, { status: check.status });
   }
   return null;
@@ -172,17 +196,17 @@ export async function handleApiRequest(
     try {
       db = await getSharedDatabase();
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'PostgreSQL database is not connected. Set DATABASE_URL and run supabase/migrations/0001_initial_schema.sql.';
+      const ref = createErrorReference();
+      console.error(
+        `Database connection error [ref:${ref}]:`,
+        err instanceof Error ? err.message : String(err)
+      );
 
       if (method === 'GET' && path === '/auth/config') {
         return jsonResponse({
           firebaseConfigured: true,
           projectId: getFirebaseProjectId(),
           databaseConfigured: false,
-          databaseError: message,
         });
       }
 
@@ -194,7 +218,6 @@ export async function handleApiRequest(
           firebaseConfigured: true,
           projectId: getFirebaseProjectId(),
           databaseConfigured: false,
-          databaseError: message,
         });
       }
 
@@ -205,7 +228,10 @@ export async function handleApiRequest(
         );
       }
 
-      return jsonResponse({ error: message }, { status: 503 });
+      return jsonResponse(
+        { error: `Service temporarily unavailable. Please try again later. (Reference: ${ref})` },
+        { status: 503 }
+      );
     }
   }
 
@@ -227,8 +253,7 @@ export async function handleApiRequest(
     if (err instanceof DraftValidationError) {
       return jsonResponse({ error: err.message }, { status: err.status });
     }
-    console.error('API route error:', err instanceof Error ? err.message : String(err));
-    return jsonResponse({ error: 'Internal server error' }, { status: 500 });
+    return sanitizedServerError(500, 'Internal server error.', 'API route error', err);
   }
 }
 
@@ -248,7 +273,6 @@ async function dispatchApiRoute(
       firebaseConfigured: true,
       projectId: getFirebaseProjectId(),
       databaseConfigured: true,
-      databaseError: null,
     });
   }
 
@@ -263,7 +287,6 @@ async function dispatchApiRoute(
           firebaseConfigured: true,
           projectId: getFirebaseProjectId(),
           databaseConfigured: true,
-          databaseError: null,
         });
       }
     } catch {
@@ -277,7 +300,6 @@ async function dispatchApiRoute(
       firebaseConfigured: true,
       projectId: getFirebaseProjectId(),
       databaseConfigured: true,
-      databaseError: null,
     });
   }
 
@@ -312,16 +334,18 @@ async function dispatchApiRoute(
     let verification;
     try {
       verification = await verifyFirebaseIdTokenDetailed(idToken);
-    } catch {
-      return jsonResponse(
-        { error: 'Unable to verify Google sign-in token right now. Try again.' },
-        { status: 503 }
+    } catch (err) {
+      return sanitizedServerError(
+        503,
+        'Service temporarily unavailable. Please try again later.',
+        'Firebase verification error',
+        err
       );
     }
 
     if (!verification.ok) {
       console.warn('Firebase token rejected:', verification.code, verification.reason);
-      return jsonResponse({ error: verification.reason }, { status: 401 });
+      return jsonResponse({ error: 'Authentication failed. Please try again.' }, { status: 401 });
     }
 
     const verified = verification.token;

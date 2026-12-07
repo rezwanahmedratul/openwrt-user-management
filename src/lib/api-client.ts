@@ -104,7 +104,6 @@ export interface AuthConfigResponse {
   firebaseConfigured: boolean;
   projectId: string;
   databaseConfigured?: boolean;
-  databaseError?: string | null;
 }
 
 export interface SessionResponse {
@@ -136,7 +135,6 @@ export interface SessionStatusResponse {
   firebaseConfigured: boolean;
   projectId: string;
   databaseConfigured?: boolean;
-  databaseError?: string | null;
 }
 
 export const api = {

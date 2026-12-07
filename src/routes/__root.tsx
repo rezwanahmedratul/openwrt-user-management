@@ -40,6 +40,7 @@ export const Route = createRootRoute({
   shellComponent: RootDocument,
   component: RootComponent,
   notFoundComponent: NotFoundScreen,
+  errorComponent: RootErrorScreen,
 });
 
 function RootDocument({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -88,6 +89,35 @@ function NotFoundScreen() {
         >
           Back to Overview
         </Link>
+      </div>
+    </div>
+  );
+}
+
+function RootErrorScreen({ reset }: { reset: () => void }) {
+  return (
+    <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
+      <div className="w-full max-w-sm rounded-3xl card-surface p-6 sm:p-8 space-y-4 text-center">
+        <div className="text-xs font-mono text-ink-subtle">Error</div>
+        <h1 className="text-xl font-semibold tracking-tight text-ink">Something went wrong</h1>
+        <p className="text-xs text-ink-muted">
+          An unexpected error occurred. Please try again or reload the page.
+        </p>
+        <div className="flex items-center justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => reset()}
+            className="inline-flex items-center justify-center h-10 px-4 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover transition-colors"
+          >
+            Try again
+          </button>
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center h-10 px-4 rounded-xl border border-hairline-strong bg-surface text-ink text-xs font-semibold hover:bg-surface-hover transition-colors"
+          >
+            Back to Overview
+          </Link>
+        </div>
       </div>
     </div>
   );

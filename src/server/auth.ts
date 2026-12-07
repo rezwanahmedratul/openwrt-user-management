@@ -190,7 +190,7 @@ export function verifyRouterSecret(req: Request): { ok: boolean; status: number;
     return {
       ok: false,
       status: 503,
-      error: 'ROUTER_SECRET is not configured on the server',
+      error: 'Router authentication is not configured',
     };
   }
   const provided = extractBearerToken(req);

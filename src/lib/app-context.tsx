@@ -20,7 +20,7 @@ export interface SessionSnapshot {
   booted: boolean;
   account: Account | null;
   draftState: DraftStateSummary | null;
-  databaseError: string | null;
+  databaseConfigured: boolean;
 }
 
 const DEFAULT_DRAFT_STATE: DraftStateSummary = {
@@ -95,7 +95,7 @@ let sessionSnapshot: SessionSnapshot = {
   booted: false,
   account: null,
   draftState: null,
-  databaseError: null,
+  databaseConfigured: true,
 };
 
 let bootPromise: Promise<SessionSnapshot> | null = null;
@@ -128,12 +128,12 @@ export function setAuthenticatedSession(
     booted: true,
     account,
     draftState,
-    databaseError: null,
+    databaseConfigured: true,
   };
   emitSessionChange();
 }
 
-export function clearAuthenticatedSession(databaseError: string | null = null): void {
+export function clearAuthenticatedSession(databaseConfigured = true): void {
   cancelIdleWarmup();
   clearClientCache();
   clearCachedSession();
@@ -141,7 +141,7 @@ export function clearAuthenticatedSession(databaseError: string | null = null): 
     booted: true,
     account: null,
     draftState: null,
-    databaseError,
+    databaseConfigured,
   };
   bootPromise = null;
   emitSessionChange();
@@ -165,7 +165,7 @@ function revalidateSessionInBackground(): void {
       if (res.authenticated && res.account && res.draftState) {
         setAuthenticatedSession(res.account, res.draftState);
       } else if (res.databaseConfigured !== false) {
-        clearAuthenticatedSession(res.databaseError ?? null);
+        clearAuthenticatedSession(true);
       }
     })
     .catch(() => {
@@ -186,7 +186,7 @@ export async function ensureSessionBooted(): Promise<SessionSnapshot> {
       booted: true,
       account: cached.account,
       draftState: cached.draftState,
-      databaseError: null,
+      databaseConfigured: true,
     };
     emitSessionChange();
     revalidateSessionInBackground();
@@ -202,7 +202,7 @@ export async function ensureSessionBooted(): Promise<SessionSnapshot> {
             booted: true,
             account: res.account,
             draftState: res.draftState,
-            databaseError: null,
+            databaseConfigured: true,
           };
         } else {
           clearCachedSession();
@@ -210,7 +210,7 @@ export async function ensureSessionBooted(): Promise<SessionSnapshot> {
             booted: true,
             account: null,
             draftState: null,
-            databaseError: res.databaseError ?? null,
+            databaseConfigured: res.databaseConfigured !== false,
           };
         }
         emitSessionChange();
@@ -221,7 +221,7 @@ export async function ensureSessionBooted(): Promise<SessionSnapshot> {
           booted: true,
           account: null,
           draftState: null,
-          databaseError: null,
+          databaseConfigured: true,
         };
         emitSessionChange();
         return sessionSnapshot;
@@ -256,7 +256,7 @@ function readInitialTheme(): ThemeMode {
 export interface AppContextValue {
   account: Account | null;
   draftState: DraftStateSummary;
-  databaseError: string | null;
+  databaseConfigured: boolean;
   booted: boolean;
   theme: ThemeMode;
   setTheme: (next: ThemeMode) => void;
@@ -530,7 +530,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value: AppContextValue = {
     account: session.account,
     draftState: session.draftState ?? DEFAULT_DRAFT_STATE,
-    databaseError: session.databaseError,
+    databaseConfigured: session.databaseConfigured,
     booted: session.booted,
     theme,
     setTheme,

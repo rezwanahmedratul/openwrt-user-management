@@ -609,4 +609,104 @@ test('dev-token sign-in is rejected unless NODE_ENV=development and ENABLE_DEV_A
   }
 });
 
+test('internal database, router secret, Firebase verification, and unexpected errors are sanitized from API responses', async () => {
+  const prevDbUrl = process.env.DATABASE_URL;
+  const prevRouterSecret = process.env.ROUTER_SECRET;
+  const db = createInMemoryTestDb();
+
+  try {
+    // 1. Missing DATABASE_URL must not leak DATABASE_URL or Supabase details
+    delete process.env.DATABASE_URL;
+
+    const authConfigRes = await handleApiRequest(new Request('http://localhost:3000/api/auth/config'));
+    expect(authConfigRes.status).toBe(200);
+    const authConfigJson = (await authConfigRes.json()) as Record<string, unknown>;
+    expect(authConfigJson.databaseConfigured).toBe(false);
+    expect(authConfigJson.databaseError).toBeUndefined();
+    expect(JSON.stringify(authConfigJson)).not.toContain('DATABASE_URL');
+
+    const sessionStatusRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/session-status')
+    );
+    expect(sessionStatusRes.status).toBe(200);
+    const sessionStatusJson = (await sessionStatusRes.json()) as Record<string, unknown>;
+    expect(sessionStatusJson.databaseConfigured).toBe(false);
+    expect(sessionStatusJson.databaseError).toBeUndefined();
+    expect(JSON.stringify(sessionStatusJson)).not.toContain('DATABASE_URL');
+
+    const devicesUnavailableRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/devices')
+    );
+    expect(devicesUnavailableRes.status).toBe(503);
+    const devicesUnavailableJson = (await devicesUnavailableRes.json()) as { error: string };
+    expect(devicesUnavailableJson.error).toMatch(
+      /^Service temporarily unavailable\. Please try again later\. \(Reference: [0-9a-f]{8}\)$/
+    );
+    expect(devicesUnavailableJson.error).not.toContain('DATABASE_URL');
+
+    // 2. Missing ROUTER_SECRET must not expose env var name on router sync endpoints
+    delete process.env.ROUTER_SECRET;
+    const routerRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/config/version'),
+      db
+    );
+    expect(routerRes.status).toBe(503);
+    const routerJson = (await routerRes.json()) as { error: string };
+    expect(routerJson.error).toMatch(
+      /^Service temporarily unavailable\. Please try again later\. \(Reference: [0-9a-f]{8}\)$/
+    );
+    expect(routerJson.error).not.toContain('ROUTER_SECRET');
+
+    // 3. Firebase token verification failure returns generic 401 without internal reason/env vars
+    const badTokenRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'not-a-jwt' }),
+      }),
+      db
+    );
+    expect(badTokenRes.status).toBe(401);
+    const badTokenJson = (await badTokenRes.json()) as { error: string };
+    expect(badTokenJson.error).toBe('Authentication failed. Please try again.');
+    expect(badTokenJson.error).not.toContain('Malformed');
+    expect(badTokenJson.error).not.toContain('FIREBASE_PROJECT_ID');
+
+    // 4. Unexpected unhandled DB error returns generic 500 with opaque reference ID
+    const { listAllAccounts } = await import('../../server/db');
+    const accounts = await listAllAccounts(db);
+    const adminRow = accounts.find((a) => a.role === 'ADMIN' && a.status === 'ACTIVE');
+    expect(adminRow?.id).toBeTruthy();
+    const { signSessionToken } = await import('../../server/auth');
+    const token = signSessionToken(adminRow!.id);
+    const brokenAfterAuthDb = {
+      ...db,
+      queryAll: async (sql: string, params?: Parameters<typeof db.queryAll>[1]) => {
+        if (sql.includes('FROM devices')) {
+          throw new Error('sensitive internal postgres table detail');
+        }
+        return db.queryAll(sql, params);
+      },
+    } as typeof db;
+    const internalErrRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/devices', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      brokenAfterAuthDb
+    );
+    expect(internalErrRes.status).toBe(500);
+    const internalErrJson = (await internalErrRes.json()) as { error: string };
+    expect(internalErrJson.error).toMatch(
+      /^Internal server error\. \(Reference: [0-9a-f]{8}\)$/
+    );
+    expect(internalErrJson.error).not.toContain('sensitive internal postgres');
+  } finally {
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevDbUrl;
+    if (prevRouterSecret === undefined) delete process.env.ROUTER_SECRET;
+    else process.env.ROUTER_SECRET = prevRouterSecret;
+    await db.close();
+  }
+});
+
 

@@ -1,30 +1,27 @@
 import React, { useState } from 'react';
-import { Check, Copy, Moon, Sun, Wifi } from 'lucide-react';
+import { Moon, Sun, Wifi } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import { signInWithGoogle, signOutFirebase } from '../lib/firebase';
 import type { Account, DraftStateSummary } from '../lib/types';
 
 interface LoginPageProps {
   theme: 'dark' | 'light';
-  databaseError?: string | null;
+  databaseConfigured?: boolean;
   onToggleTheme: () => void;
   onAuthenticated: (account: Account, draftState: DraftStateSummary) => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({
   theme,
-  databaseError,
+  databaseConfigured = true,
   onToggleTheme,
   onAuthenticated,
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
-  const [copiedHost, setCopiedHost] = useState(false);
 
   const handleGoogleSignIn = async () => {
     setError(null);
-    setUnauthorizedHost(null);
     setLoading(true);
     try {
       const { idToken } = await signInWithGoogle();
@@ -36,17 +33,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         setError(err.message);
       } else if (typeof err === 'object' && err !== null && 'code' in err) {
         const code = String((err as { code: unknown }).code);
-        if (code === 'auth/unauthorized-domain') {
-          setUnauthorizedHost(window.location.hostname);
-          setError('Add this domain to Firebase Console → Authentication → Authorized domains.');
-        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           setError('Sign-in was cancelled.');
         } else if (code === 'auth/popup-blocked') {
           setError('Popups are blocked in this browser. Allow popups and try again.');
-        } else if (code === 'auth/operation-not-allowed') {
-          setError('Google sign-in is not enabled in Firebase Authentication.');
         } else {
-          setError(`Sign-in failed (${code}).`);
+          setError('Unable to sign in right now. Please try again.');
         }
       } else {
         setError('Unable to sign in. Try again.');
@@ -70,17 +62,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleCopyHost = async () => {
-    if (!unauthorizedHost) return;
-    try {
-      await navigator.clipboard.writeText(unauthorizedHost);
-      setCopiedHost(true);
-      window.setTimeout(() => setCopiedHost(false), 1800);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
@@ -149,38 +130,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div
               role="alert"
               data-testid="login-error"
-              className="rounded-xl border border-status-err/30 bg-surface-2 px-3.5 py-3 text-xs text-status-err leading-relaxed space-y-2.5"
+              className="rounded-xl border border-status-err/30 bg-surface-2 px-3.5 py-3 text-xs text-status-err leading-relaxed"
             >
               <p>{error}</p>
-              {unauthorizedHost && (
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
-                  <code className="font-mono text-[11px] text-ink truncate">
-                    {unauthorizedHost}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyHost()}
-                    className="h-8 px-2.5 rounded-lg border border-hairline-strong bg-canvas text-[11px] font-medium text-ink hover:bg-surface-hover inline-flex items-center gap-1 shrink-0"
-                  >
-                    {copiedHost ? (
-                      <Check className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <Copy className="h-3 w-3" aria-hidden="true" />
-                    )}
-                    <span>{copiedHost ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
-          {databaseError && (
+          {!databaseConfigured && (
             <div
               role="status"
+              data-testid="service-unavailable"
               className="rounded-xl border border-hairline-strong bg-surface-2 px-3.5 py-3 text-xs text-ink-muted leading-relaxed"
             >
-              <span className="font-semibold text-ink">Database offline:</span>{' '}
-              {databaseError}
+              Service temporarily unavailable. Please try again later.
             </div>
           )}
         </div>

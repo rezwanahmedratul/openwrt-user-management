@@ -13,12 +13,12 @@ export const Route = createFileRoute('/login')({
 });
 
 function LoginRouteComponent() {
-  const { theme, databaseError, toggleTheme, onAuthenticated } = useAppContext();
+  const { theme, databaseConfigured, toggleTheme, onAuthenticated } = useAppContext();
 
   return (
     <LoginPage
       theme={theme}
-      databaseError={databaseError}
+      databaseConfigured={databaseConfigured}
       onToggleTheme={toggleTheme}
       onAuthenticated={(account, draftState) => {
         void onAuthenticated(account, draftState);
