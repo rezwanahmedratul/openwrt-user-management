@@ -419,9 +419,15 @@ test('config versions list, inspect, and ADMIN-only apply previous version flow'
     );
     expect(draftSetting.status).toBe(200);
 
-    // 4. List & inspect versions
-    const listRes = await handleApiRequest(
+    // 4. List & inspect versions (ADMIN-only per Q1)
+    const memberListRes = await handleApiRequest(
       makeAuthReq('/api/config/versions', 'acc_member_manager'),
+      db
+    );
+    expect(memberListRes.status).toBe(403);
+
+    const listRes = await handleApiRequest(
+      makeAuthReq('/api/config/versions', 'acc_admin_primary'),
       db
     );
     expect(listRes.status).toBe(200);
@@ -435,7 +441,7 @@ test('config versions list, inspect, and ADMIN-only apply previous version flow'
       ]);
 
     const inspectV2 = await handleApiRequest(
-      makeAuthReq('/api/config/versions/2', 'acc_member_manager'),
+      makeAuthReq('/api/config/versions/2', 'acc_admin_primary'),
       db
     );
     expect(inspectV2.status).toBe(200);
@@ -705,6 +711,136 @@ test('internal database, router secret, Firebase verification, and unexpected er
     else process.env.DATABASE_URL = prevDbUrl;
     if (prevRouterSecret === undefined) delete process.env.ROUTER_SECRET;
     else process.env.ROUTER_SECRET = prevRouterSecret;
+    await db.close();
+  }
+});
+
+test('3-role RBAC (ADMIN/MANAGER/MEMBER), ADMIN-only preview, heartbeat access, and token_version revocation', async () => {
+  const db = createInMemoryTestDb();
+  try {
+    // 1. Invite a MANAGER and a MEMBER with MANAGE permission on grp_family
+    const mgrRes = await handleApiRequest(
+      makeAuthReq('/api/admin/accounts', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          email: 'manager@example.com',
+          name: 'Family Manager',
+          role: 'MANAGER',
+          permissions: [{ groupId: 'grp_family', permission: 'MANAGE' }],
+        },
+      }),
+      db
+    );
+    expect(mgrRes.status).toBe(201);
+    const mgrJson = (await mgrRes.json()) as { account: { id: string; role: string } };
+    expect(mgrJson.account.role).toBe('MANAGER');
+
+    const memRes = await handleApiRequest(
+      makeAuthReq('/api/admin/accounts', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          email: 'member@example.com',
+          name: 'Family Member',
+          role: 'MEMBER',
+          permissions: [{ groupId: 'grp_family', permission: 'MANAGE' }],
+        },
+      }),
+      db
+    );
+    expect(memRes.status).toBe(201);
+    const memJson = (await memRes.json()) as { account: { id: string; role: string } };
+    expect(memJson.account.role).toBe('MEMBER');
+
+    const managerId = mgrJson.account.id;
+    const memberId = memJson.account.id;
+
+    // 2. /api/config/preview and /api/config/versions are ADMIN-only
+    for (const actorId of [managerId, memberId]) {
+      const prevRes = await handleApiRequest(makeAuthReq('/api/config/preview', actorId), db);
+      expect(prevRes.status).toBe(403);
+      const versRes = await handleApiRequest(makeAuthReq('/api/config/versions', actorId), db);
+      expect(versRes.status).toBe(403);
+    }
+    const adminPrevRes = await handleApiRequest(
+      makeAuthReq('/api/config/preview', 'acc_admin_primary'),
+      db
+    );
+    expect(adminPrevRes.status).toBe(200);
+
+    // 3. MANAGER can edit assigned group (PATCH /api/groups/:id), MEMBER cannot
+    const mgrGroupPatch = await handleApiRequest(
+      makeAuthReq('/api/groups/grp_family', managerId, {
+        method: 'PATCH',
+        body: { description: 'Managed by manager' },
+      }),
+      db
+    );
+    expect(mgrGroupPatch.status).toBe(200);
+
+    const memGroupPatch = await handleApiRequest(
+      makeAuthReq('/api/groups/grp_family', memberId, {
+        method: 'PATCH',
+        body: { description: 'Blocked for member' },
+      }),
+      db
+    );
+    expect(memGroupPatch.status).toBe(403);
+
+    // 4. Router Heartbeat on /api/dashboard is accessible to ADMIN, MANAGER, and MEMBER
+    for (const actorId of ['acc_admin_primary', managerId, memberId]) {
+      const dashRes = await handleApiRequest(makeAuthReq('/api/dashboard', actorId), db);
+      expect(dashRes.status).toBe(200);
+      const dashJson = (await dashRes.json()) as { heartbeat?: unknown };
+      expect('heartbeat' in dashJson).toBe(true);
+    }
+
+    // 5. Logout increments token_version and immediately revokes the previous token
+    const memberToken = signSessionToken(memberId, 1);
+    const logoutRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      }),
+      db
+    );
+    expect(logoutRes.status).toBe(200);
+    const afterLogout = await handleApiRequest(
+      new Request('http://localhost:3000/api/devices', {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      }),
+      db
+    );
+    expect(afterLogout.status).toBe(401);
+
+    // 6. Renaming a disabled secondary ADMIN succeeds even when only 1 active ADMIN exists
+    const secAdminRes = await handleApiRequest(
+      makeAuthReq('/api/admin/accounts', 'acc_admin_primary', {
+        method: 'POST',
+        body: { email: 'sec-admin@example.com', name: 'Secondary Admin', role: 'ADMIN' },
+      }),
+      db
+    );
+    expect(secAdminRes.status).toBe(201);
+    const secAdmin = ((await secAdminRes.json()) as { account: { id: string } }).account;
+
+    const disableSec = await handleApiRequest(
+      makeAuthReq(`/api/admin/accounts/${secAdmin.id}`, 'acc_admin_primary', {
+        method: 'PATCH',
+        body: { status: 'DISABLED' },
+      }),
+      db
+    );
+    expect(disableSec.status).toBe(200);
+
+    const renameDisabledSec = await handleApiRequest(
+      makeAuthReq(`/api/admin/accounts/${secAdmin.id}`, 'acc_admin_primary', {
+        method: 'PATCH',
+        body: { name: 'Renamed Disabled Admin' },
+      }),
+      db
+    );
+    expect(renameDisabledSec.status).toBe(200);
+  } finally {
     await db.close();
   }
 });

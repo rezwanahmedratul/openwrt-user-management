@@ -34,10 +34,18 @@ function makeAuthReq(path: string, accountId: string, options: { method?: string
 test('server warm micro-cache eliminates repeated DB queries and invalidates on writes', async () => {
   const db = createInMemoryTestDb();
   try {
-    // 1. First dashboard load warms auth, groups, devices, settings, draft actions, published meta, heartbeat, sync logs, audit logs
+    const countEntityQueries = () =>
+      db.queryLog.filter(
+        (sql) =>
+          !sql.includes('FROM accounts') &&
+          !sql.includes('FROM group_permissions') &&
+          !sql.includes('rate_limits')
+      ).length;
+
+    // 1. First dashboard load warms groups, devices, settings, draft actions, published meta, heartbeat, sync logs, audit logs
     const firstDash = await handleApiRequest(makeAuthReq('/api/dashboard', 'acc_admin_primary'), db);
     expect(firstDash.status).toBe(200);
-    const queriesAfterFirst = db.queryLog.length;
+    const queriesAfterFirst = countEntityQueries();
     expect(queriesAfterFirst > 0).toBeTruthy();
 
     // 2. Second dashboard load + combined devices+groups load + duplicate check should execute ZERO additional DB queries
@@ -59,7 +67,7 @@ test('server warm micro-cache eliminates repeated DB queries and invalidates on 
       db
     );
     expect(dupCheck.status).toBe(200);
-    expect(db.queryLog.length).toBe(queriesAfterFirst);
+    expect(countEntityQueries()).toBe(queriesAfterFirst);
 
     // 3. Creating a device invalidates devices/groups/drafts and subsequent reads see the new device
     const createRes = await handleApiRequest(
@@ -88,14 +96,16 @@ test('server warm micro-cache eliminates repeated DB queries and invalidates on 
 test('historical config version responses are immutable in HTTP headers and warm server cache', async () => {
   const db = createInMemoryTestDb();
   try {
+    const countVersionQueries = () =>
+      db.queryLog.filter((sql) => sql.includes('published_configs')).length;
     const first = await handleApiRequest(makeAuthReq('/api/config/versions/1', 'acc_admin_primary'), db);
     expect(first.status).toBe(200);
     expect(first.headers.get('Cache-Control')).toBe('private, max-age=3600, immutable');
-    const countAfterFirst = db.queryLog.length;
+    const countAfterFirst = countVersionQueries();
 
     const second = await handleApiRequest(makeAuthReq('/api/config/versions/1', 'acc_admin_primary'), db);
     expect(second.status).toBe(200);
-    expect(db.queryLog.length).toBe(countAfterFirst);
+    expect(countVersionQueries()).toBe(countAfterFirst);
   } finally {
     await db.close();
   }

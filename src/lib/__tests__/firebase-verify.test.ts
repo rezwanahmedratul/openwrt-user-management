@@ -29,6 +29,7 @@ function mintJwt(
     sub: 'firebase-uid-123',
     email: 'admin@example.com',
     email_verified: true,
+    firebase: { sign_in_provider: 'google.com' },
     name: 'OpenWrt Admin',
     picture: 'https://lh3.googleusercontent.com/avatar',
     ...payloadOverrides,

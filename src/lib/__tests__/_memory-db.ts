@@ -58,6 +58,7 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         avatar_url: null,
         role: 'ADMIN',
         status: 'ACTIVE',
+        token_version: 1,
         created_at: now,
         updated_at: now,
       },
@@ -69,6 +70,7 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         avatar_url: null,
         role: 'MEMBER',
         status: 'ACTIVE',
+        token_version: 1,
         created_at: now,
         updated_at: now,
       },
@@ -161,6 +163,20 @@ export function createInMemoryTestDb(): InMemoryTestDb {
       if (norm === "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'") {
         const cnt = s.accounts.filter((a) => a.role === 'ADMIN' && a.status === 'ACTIVE').length;
         return [{ cnt }] as T[];
+      }
+      if (norm === 'UPDATE draft_actions SET undone = TRUE, undone_by_admin = ? WHERE id = ? AND undone = FALSE RETURNING id') {
+        const item = s.draft_actions.find((d) => d.id === params[1] && !d.undone);
+        if (!item) return [] as T[];
+        item.undone = true;
+        item.undone_by_admin = Boolean(params[0]);
+        return [{ id: item.id }] as T[];
+      }
+      if (norm === 'UPDATE draft_actions SET undone = FALSE, undone_by_admin = FALSE WHERE id = ? AND undone = TRUE RETURNING id') {
+        const item = s.draft_actions.find((d) => d.id === params[0] && Boolean(d.undone));
+        if (!item) return [] as T[];
+        item.undone = false;
+        item.undone_by_admin = false;
+        return [{ id: item.id }] as T[];
       }
       if (norm === 'SELECT * FROM accounts WHERE id = ?' || norm === 'SELECT id FROM accounts WHERE id = ?') {
         return s.accounts.filter((a) => a.id === params[0]) as T[];
@@ -393,6 +409,18 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         });
         return;
       }
+      if (norm.startsWith('UPDATE accounts SET name = ?, role = ?, status = ?, token_version =')) {
+        const [name, role, status, bump, updatedAt, id] = params;
+        const acc = s.accounts.find((a) => a.id === id);
+        if (acc) {
+          acc.name = name;
+          acc.role = role;
+          acc.status = status;
+          if (bump) acc.token_version = Number(acc.token_version ?? 1) + 1;
+          acc.updated_at = updatedAt;
+        }
+        return;
+      }
       if (norm.startsWith('UPDATE accounts SET name = ?, role = ?, status = ?')) {
         const [name, role, status, updatedAt, id] = params;
         const acc = s.accounts.find((a) => a.id === id);
@@ -400,6 +428,15 @@ export function createInMemoryTestDb(): InMemoryTestDb {
           acc.name = name;
           acc.role = role;
           acc.status = status;
+          acc.updated_at = updatedAt;
+        }
+        return;
+      }
+      if (norm.startsWith('UPDATE accounts SET token_version =')) {
+        const [updatedAt, id] = params;
+        const acc = s.accounts.find((a) => a.id === id);
+        if (acc) {
+          acc.token_version = Number(acc.token_version ?? 1) + 1;
           acc.updated_at = updatedAt;
         }
         return;
@@ -877,6 +914,10 @@ function filterAuditLogs(
 ): Array<Record<string, unknown>> {
   let idx = 0;
   let rows = s.audit_logs;
+  if (norm.includes('al.actor_id = ?')) {
+    const actorId = String(params[idx++] ?? '');
+    rows = rows.filter((al) => al.actor_id === actorId);
+  }
   if (norm.includes('al.target_type = ?')) {
     const targetType = String(params[idx++] ?? '');
     rows = rows.filter((al) => al.target_type === targetType);

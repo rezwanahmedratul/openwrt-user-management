@@ -53,21 +53,15 @@ test('warmup route selection respects ADMIN vs MEMBER RBAC', () => {
   const member = makeAccount('MEMBER');
 
   expect(getWarmupRoutes(null)).toEqual([]);
-  expect(getWarmupRoutes(member)).toEqual(['/devices', '/preview', '/', '/profile']);
-  expect(getWarmupRoutes(admin)).toEqual([
-    '/devices',
-    '/preview',
-    '/',
-    '/profile',
-    '/router',
-    '/logs',
-    '/settings',
-  ]);
+  expect(getWarmupRoutes(member)).toEqual(['/devices', '/']);
+  expect(getWarmupRoutes(admin)).toEqual(['/devices', '/preview', '/']);
 
+  expect(isRouteAllowedForAccount(member, '/preview')).toBe(false);
   expect(isRouteAllowedForAccount(member, '/settings')).toBe(false);
   expect(isRouteAllowedForAccount(member, '/logs')).toBe(false);
   expect(isRouteAllowedForAccount(member, '/router')).toBe(false);
   expect(isRouteAllowedForAccount(member, '/devices')).toBe(true);
+  expect(isRouteAllowedForAccount(admin, '/preview')).toBe(true);
   expect(isRouteAllowedForAccount(admin, '/settings')).toBe(true);
 });
 
@@ -208,7 +202,7 @@ test('startIdleWarmup skips current path, runs secondary preloads, and cancels o
     cancel();
 
     expect(preloadedRoutes.includes('/')).toBe(false);
-    expect(preloadedRoutes.sort()).toEqual(['/devices', '/preview', '/profile']);
+    expect(preloadedRoutes.sort()).toEqual(['/devices']);
     expect(fetchedUrls.includes('/api/config/draft-actions')).toBe(true);
     expect(fetchedUrls.includes('/api/config/versions/2')).toBe(true);
     expect(getClientCacheEntry(CACHE_KEYS.configVersion(2))).toBeTruthy();
