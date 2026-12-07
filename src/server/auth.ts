@@ -20,6 +20,9 @@ function getSessionSecret(): Buffer {
 }
 
 export const SESSION_COOKIE_NAME = 'owrt_session';
+export const WEB_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+export const MOBILE_SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+export const MOBILE_PKCE_CODE_TTL_SECONDS = 60;
 
 export interface SessionPayload {
   accountId: string;
@@ -27,22 +30,59 @@ export interface SessionPayload {
   exp: number;
 }
 
-export function signSessionToken(
+export interface MobilePkceCodePayload {
+  purpose: 'mobile_pkce';
+  accountId: string;
+  tv: number;
+  challenge: string;
+  exp: number;
+}
+
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+const MOBILE_PKCE_PREFIX = 'mpkce.';
+
+export function isValidPkceChallenge(challenge: string): boolean {
+  return PKCE_CHALLENGE_RE.test(challenge);
+}
+
+export function isValidPkceVerifier(verifier: string): boolean {
+  return PKCE_VERIFIER_RE.test(verifier);
+}
+
+export function computePkceS256Challenge(verifier: string): string {
+  return crypto.createHash('sha256').update(verifier, 'ascii').digest('base64url');
+}
+
+export function signSessionTokenWithExpiry(
   accountId: string,
   tokenVersion = 1,
-  ttlSeconds = 60 * 60 * 24 * 7
-): string {
+  ttlSeconds = WEB_SESSION_TTL_SECONDS
+): { token: string; expiresAt: string; exp: number } {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
   const payload: SessionPayload = {
     accountId,
     tv: tokenVersion,
-    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+    exp,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
     .createHmac('sha256', getSessionSecret())
     .update(encoded)
     .digest('base64url');
-  return `${encoded}.${sig}`;
+  return {
+    token: `${encoded}.${sig}`,
+    expiresAt: new Date(exp * 1000).toISOString(),
+    exp,
+  };
+}
+
+export function signSessionToken(
+  accountId: string,
+  tokenVersion = 1,
+  ttlSeconds = WEB_SESSION_TTL_SECONDS
+): string {
+  return signSessionTokenWithExpiry(accountId, tokenVersion, ttlSeconds).token;
 }
 
 export function verifySessionToken(token: string): SessionPayload | null {
@@ -63,11 +103,85 @@ export function verifySessionToken(token: string): SessionPayload | null {
   }
 
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload & {
+      purpose?: unknown;
+    };
+    if (parsed.purpose !== undefined) return null;
     if (!parsed.accountId || typeof parsed.exp !== 'number' || typeof parsed.tv !== 'number') {
       return null;
     }
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function signMobilePkceCode(
+  accountId: string,
+  tokenVersion: number,
+  challenge: string,
+  ttlSeconds = MOBILE_PKCE_CODE_TTL_SECONDS
+): string {
+  const payload: MobilePkceCodePayload = {
+    purpose: 'mobile_pkce',
+    accountId,
+    tv: tokenVersion,
+    challenge,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`mobile_pkce:${encoded}`)
+    .digest('base64url');
+  return `${MOBILE_PKCE_PREFIX}${encoded}.${sig}`;
+}
+
+export function verifyMobilePkceCode(code: string, verifier: string): MobilePkceCodePayload | null {
+  if (!code.startsWith(MOBILE_PKCE_PREFIX)) return null;
+  if (!isValidPkceVerifier(verifier)) return null;
+
+  const body = code.slice(MOBILE_PKCE_PREFIX.length);
+  const parts = body.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`mobile_pkce:${encoded}`)
+    .digest('base64url');
+
+  const sigA = Buffer.from(providedSig, 'utf8');
+  const sigB = Buffer.from(expectedSig, 'utf8');
+  if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as MobilePkceCodePayload;
+    if (
+      parsed.purpose !== 'mobile_pkce' ||
+      !parsed.accountId ||
+      typeof parsed.tv !== 'number' ||
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.challenge !== 'string' ||
+      !isValidPkceChallenge(parsed.challenge)
+    ) {
+      return null;
+    }
+    if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
+
+    const computedChallenge = computePkceS256Challenge(verifier);
+    const chA = Buffer.from(computedChallenge, 'utf8');
+    const chB = Buffer.from(parsed.challenge, 'utf8');
+    if (chA.length !== chB.length || !crypto.timingSafeEqual(chA, chB)) {
+      return null;
+    }
+
     return parsed;
   } catch {
     return null;

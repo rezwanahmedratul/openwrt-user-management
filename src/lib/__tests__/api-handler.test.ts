@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 import { handleApiRequest } from '../../server/api-handler';
-import { signSessionToken } from '../../server/auth';
+import {
+  computePkceS256Challenge,
+  signMobilePkceCode,
+  signSessionToken,
+  verifySessionToken,
+} from '../../server/auth';
 import { clearPublishedConfigCache } from '../../server/db';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
 import { computeConfigHash } from '../config-generator';
@@ -794,23 +799,40 @@ test('3-role RBAC (ADMIN/MANAGER/MEMBER), ADMIN-only preview, heartbeat access, 
       expect('heartbeat' in dashJson).toBe(true);
     }
 
-    // 5. Logout increments token_version and immediately revokes the previous token
+    // 5. Split logout: POST /api/auth/logout clears local session without revoking other devices,
+    //    while POST /api/auth/logout-all increments token_version and immediately revokes all tokens
     const memberToken = signSessionToken(memberId, 1);
-    const logoutRes = await handleApiRequest(
+    const localLogoutRes = await handleApiRequest(
       new Request('http://localhost:3000/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${memberToken}` },
       }),
       db
     );
-    expect(logoutRes.status).toBe(200);
-    const afterLogout = await handleApiRequest(
+    expect(localLogoutRes.status).toBe(200);
+    const stillValidOnOtherDevice = await handleApiRequest(
       new Request('http://localhost:3000/api/devices', {
         headers: { Authorization: `Bearer ${memberToken}` },
       }),
       db
     );
-    expect(afterLogout.status).toBe(401);
+    expect(stillValidOnOtherDevice.status).toBe(200);
+
+    const logoutAllRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/logout-all', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      }),
+      db
+    );
+    expect(logoutAllRes.status).toBe(200);
+    const afterLogoutAll = await handleApiRequest(
+      new Request('http://localhost:3000/api/devices', {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      }),
+      db
+    );
+    expect(afterLogoutAll.status).toBe(401);
 
     // 6. Renaming a disabled secondary ADMIN succeeds even when only 1 active ADMIN exists
     const secAdminRes = await handleApiRequest(
@@ -841,6 +863,159 @@ test('3-role RBAC (ADMIN/MANAGER/MEMBER), ADMIN-only preview, heartbeat access, 
     );
     expect(renameDisabledSec.status).toBe(200);
   } finally {
+    await db.close();
+  }
+});
+
+test('BYO-Server discovery, PKCE mobile auth exchange, and 30-day sliding refresh work end-to-end', async () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevDevAuth = process.env.ENABLE_DEV_AUTH;
+  process.env.NODE_ENV = 'development';
+  process.env.ENABLE_DEV_AUTH = 'true';
+  const db = createInMemoryTestDb();
+
+  try {
+    // 1. Discovery endpoint advertises app identity and mobile capabilities
+    const cfgRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/config'),
+      db
+    );
+    expect(cfgRes.status).toBe(200);
+    const cfgJson = (await cfgRes.json()) as {
+      app: string;
+      apiVersion: number;
+      capabilities: { mobilePkceAuth: boolean; slidingRefresh: boolean; splitLogout: boolean };
+    };
+    expect(cfgJson.app).toBe('openwrt-access-manager');
+    expect(cfgJson.apiVersion).toBe(1);
+    expect(cfgJson.capabilities.mobilePkceAuth).toBe(true);
+    expect(cfgJson.capabilities.slidingRefresh).toBe(true);
+    expect(cfgJson.capabilities.splitLogout).toBe(true);
+
+    // 2. Mint 60-second PKCE code with valid S256 challenge
+    const verifier = 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6';
+    const challenge = computePkceS256Challenge(verifier);
+
+    const badChallengeRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/mobile-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'dev-token', codeChallenge: 'short' }),
+      }),
+      db
+    );
+    expect(badChallengeRes.status).toBe(400);
+
+    const codeRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/mobile-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'dev-token', codeChallenge: challenge }),
+      }),
+      db
+    );
+    expect(codeRes.status).toBe(200);
+    const codeJson = (await codeRes.json()) as { code: string; expiresIn: number };
+    expect(codeJson.code.startsWith('mpkce.')).toBe(true);
+    expect(codeJson.expiresIn).toBe(60);
+
+    // Domain separation: PKCE code must NEVER work as a Bearer session token
+    expect(verifySessionToken(codeJson.code)).toBeNull();
+    const asBearer = await handleApiRequest(
+      new Request('http://localhost:3000/api/me', {
+        headers: { Authorization: `Bearer ${codeJson.code}` },
+      }),
+      db
+    );
+    expect(asBearer.status).toBe(401);
+
+    // 3. Exchange rejects wrong verifier and expired codes
+    const wrongVerifier = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/mobile-exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: codeJson.code,
+          codeVerifier: 'z9y8x7w6v5u4t3s2r1q0p9o8n7m6l5k4j3i2h1g0f9e8d7c6b5a4',
+        }),
+      }),
+      db
+    );
+    expect(wrongVerifier.status).toBe(401);
+
+    const expiredCode = signMobilePkceCode('acc_admin_primary', 1, challenge, -10);
+    const expiredRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/mobile-exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: expiredCode, codeVerifier: verifier }),
+      }),
+      db
+    );
+    expect(expiredRes.status).toBe(401);
+
+    // 4. Valid PKCE exchange returns 30-day Bearer token + expiresAt + account + draftState
+    const exchangeRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/mobile-exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: codeJson.code, codeVerifier: verifier }),
+      }),
+      db
+    );
+    expect(exchangeRes.status).toBe(200);
+    expect(exchangeRes.headers.get('Set-Cookie')).toBeNull();
+    const exchangeJson = (await exchangeRes.json()) as {
+      token: string;
+      expiresAt: string;
+      account: { id: string; role: string };
+    };
+    expect(exchangeJson.account.id).toBe('acc_admin_primary');
+    const parsedSession = verifySessionToken(exchangeJson.token);
+    expect(parsedSession).not.toBeNull();
+    const ttlSeconds = (parsedSession?.exp ?? 0) - Math.floor(Date.now() / 1000);
+    expect(ttlSeconds).toBeGreaterThan(60 * 60 * 24 * 29);
+
+    // 5. Sliding refresh issues a valid new 30-day token and fails after logout-all
+    const refreshRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/refresh', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${exchangeJson.token}` },
+      }),
+      db
+    );
+    expect(refreshRes.status).toBe(200);
+    const refreshJson = (await refreshRes.json()) as { token: string; expiresAt: string };
+    expect(verifySessionToken(refreshJson.token)).not.toBeNull();
+
+    const revokeAll = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/logout-all', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${refreshJson.token}` },
+      }),
+      db
+    );
+    expect(revokeAll.status).toBe(200);
+
+    const refreshAfterRevoke = await handleApiRequest(
+      new Request('http://localhost:3000/api/auth/refresh', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${refreshJson.token}` },
+      }),
+      db
+    );
+    expect(refreshAfterRevoke.status).toBe(401);
+  } finally {
+    if (prevNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+    if (prevDevAuth === undefined) {
+      delete process.env.ENABLE_DEV_AUTH;
+    } else {
+      process.env.ENABLE_DEV_AUTH = prevDevAuth;
+    }
     await db.close();
   }
 });

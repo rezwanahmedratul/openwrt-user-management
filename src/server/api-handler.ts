@@ -24,12 +24,20 @@ import {
 import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
+  extractBearerToken,
+  isValidPkceChallenge,
+  isValidPkceVerifier,
+  MOBILE_PKCE_CODE_TTL_SECONDS,
+  MOBILE_SESSION_TTL_SECONDS,
   parseCookies,
   resolveAuthenticatedAccount,
   SESSION_COOKIE_NAME,
-  signSessionToken,
+  signMobilePkceCode,
+  signSessionTokenWithExpiry,
   verifyCsrfForCookieAuth,
+  verifyMobilePkceCode,
   verifyRouterSecret,
+  verifySessionToken,
 } from './auth.js';
 import {
   type DbClient,
@@ -85,6 +93,16 @@ import {
   readJsonBody,
   textWithEtag,
 } from './http-utils.js';
+
+const AUTH_DISCOVERY_METADATA = {
+  app: 'openwrt-access-manager',
+  apiVersion: 1,
+  capabilities: {
+    mobilePkceAuth: true,
+    slidingRefresh: true,
+    splitLogout: true,
+  },
+} as const;
 
 function safeGetFirebaseProjectId(): string | null {
   try {
@@ -249,9 +267,11 @@ export async function handleApiRequest(
       );
 
       if (method === 'GET' && path === '/auth/config') {
+        const projectId = safeGetFirebaseProjectId();
         return jsonResponse({
-          firebaseConfigured: true,
-          projectId: getFirebaseProjectId(),
+          ...AUTH_DISCOVERY_METADATA,
+          firebaseConfigured: Boolean(projectId),
+          projectId: projectId ?? '',
           databaseConfigured: false,
         });
       }
@@ -323,14 +343,17 @@ async function dispatchApiRoute(
   // =========================================================================
 
   if (method === 'GET' && path === '/auth/config') {
+    const projectId = safeGetFirebaseProjectId();
     return jsonResponse({
-      firebaseConfigured: true,
-      projectId: getFirebaseProjectId(),
+      ...AUTH_DISCOVERY_METADATA,
+      firebaseConfigured: Boolean(projectId),
+      projectId: projectId ?? '',
       databaseConfigured: true,
     });
   }
 
   if (method === 'GET' && path === '/auth/session-status') {
+    const projectId = safeGetFirebaseProjectId();
     try {
       const resolved = await resolveAuthenticatedAccount(db, req);
       if (resolved) {
@@ -338,8 +361,8 @@ async function dispatchApiRoute(
           authenticated: true,
           account: resolved.account,
           draftState: await getDraftStateSummary(db, resolved.account),
-          firebaseConfigured: true,
-          projectId: getFirebaseProjectId(),
+          firebaseConfigured: Boolean(projectId),
+          projectId: projectId ?? '',
           databaseConfigured: true,
         });
       }
@@ -351,11 +374,111 @@ async function dispatchApiRoute(
       authenticated: false,
       account: null,
       draftState: null,
-      firebaseConfigured: true,
-      projectId: getFirebaseProjectId(),
+      firebaseConfigured: Boolean(projectId),
+      projectId: projectId ?? '',
       databaseConfigured: true,
     });
   }
+
+  const authenticateFromIdToken = async (
+    idToken: string,
+    devAuth: unknown
+  ): Promise<{ account: Account } | { response: Response }> => {
+    if (!idToken) {
+      return {
+        response: jsonResponse({ error: 'A valid Firebase ID token is required' }, { status: 401 }),
+      };
+    }
+
+    // Only allow dev-token sign-in when explicitly opted in under local development
+    if (idToken === 'dev-token' || devAuth) {
+      const isDevEnabled =
+        process.env.NODE_ENV === 'development' &&
+        process.env.ENABLE_DEV_AUTH === 'true';
+      if (isDevEnabled) {
+        const accounts = await listAllAccounts(db);
+        const fullAccount = accounts.find(
+          (a) => a.role === 'ADMIN' && a.status === 'ACTIVE'
+        );
+        if (fullAccount) {
+          return { account: fullAccount };
+        }
+      }
+    }
+
+    let verification;
+    try {
+      verification = await verifyFirebaseIdTokenDetailed(idToken);
+    } catch (err) {
+      return {
+        response: sanitizedServerError(
+          503,
+          'Service temporarily unavailable. Please try again later.',
+          'Firebase verification error',
+          err
+        ),
+      };
+    }
+
+    if (!verification.ok) {
+      console.warn('Firebase token rejected:', verification.code, verification.reason);
+      return {
+        response: jsonResponse({ error: 'Authentication failed. Please try again.' }, { status: 401 }),
+      };
+    }
+
+    const verified = verification.token;
+    const account = await ensureBootstrapAdminForLogin(db, verified.email, {
+      uid: verified.uid,
+      name: verified.name,
+      picture: verified.picture,
+    });
+    if (!account) {
+      return {
+        response: jsonResponse(
+          {
+            error: `Access denied for ${verified.email}. This Google account is not on the invite-only allowlist. Ask an ADMIN to invite you.`,
+          },
+          { status: 403 }
+        ),
+      };
+    }
+
+    if (account.status !== 'ACTIVE') {
+      return {
+        response: jsonResponse(
+          { error: 'Account disabled. Contact an ADMIN to restore access.' },
+          { status: 403 }
+        ),
+      };
+    }
+
+    const now = new Date().toISOString();
+    const nextName =
+      verified.name && (!account.firebaseUid || account.name === account.email.split('@')[0])
+        ? verified.name
+        : account.name;
+    const nextAvatar = verified.picture ?? account.avatarUrl;
+
+    if (account.firebaseUid && account.firebaseUid !== verified.uid) {
+      return {
+        response: jsonResponse(
+          { error: 'This account is bound to a different Google identity. Contact an ADMIN.' },
+          { status: 403 }
+        ),
+      };
+    }
+
+    await db.execute(
+      `UPDATE accounts
+       SET firebase_uid = ?, name = ?, avatar_url = ?, updated_at = ?
+       WHERE id = ?`,
+      [verified.uid, nextName, nextAvatar, now, account.id]
+    );
+
+    const updatedAccount = (await getAccountWithPermissions(db, account.id))!;
+    return { account: updatedAccount };
+  };
 
   if (method === 'POST' && path === '/auth/session') {
     const rl = await checkRateLimit(db, `rl:auth:${getClientIp(req)}`, 20, 60);
@@ -368,98 +491,18 @@ async function dispatchApiRoute(
 
     const body = await readJsonBody(req);
     const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
-    if (!idToken) {
-      return jsonResponse({ error: 'A valid Firebase ID token is required' }, { status: 401 });
-    }
+    const resolved = await authenticateFromIdToken(idToken, body.devAuth);
+    if ('response' in resolved) return resolved.response;
 
-    // Only allow dev-token sign-in when explicitly opted in under local development
-    if (idToken === 'dev-token' || body.devAuth) {
-      const isDevEnabled =
-        process.env.NODE_ENV === 'development' &&
-        process.env.ENABLE_DEV_AUTH === 'true';
-      if (isDevEnabled) {
-        const accounts = await listAllAccounts(db);
-        const fullAccount = accounts.find(
-          (a) => a.role === 'ADMIN' && a.status === 'ACTIVE'
-        );
-        if (fullAccount) {
-          const draftState = await getDraftStateSummary(db, fullAccount);
-          const token = signSessionToken(fullAccount.id, fullAccount.tokenVersion ?? 1);
-          return jsonResponse(
-            { account: fullAccount, draftState },
-            { headers: { 'Set-Cookie': buildSessionCookieHeader(token) } }
-          );
-        }
-      }
-    }
-
-    let verification;
-    try {
-      verification = await verifyFirebaseIdTokenDetailed(idToken);
-    } catch (err) {
-      return sanitizedServerError(
-        503,
-        'Service temporarily unavailable. Please try again later.',
-        'Firebase verification error',
-        err
-      );
-    }
-
-    if (!verification.ok) {
-      console.warn('Firebase token rejected:', verification.code, verification.reason);
-      return jsonResponse({ error: 'Authentication failed. Please try again.' }, { status: 401 });
-    }
-
-    const verified = verification.token;
-    const account = await ensureBootstrapAdminForLogin(db, verified.email, {
-      uid: verified.uid,
-      name: verified.name,
-      picture: verified.picture,
-    });
-    if (!account) {
-      return jsonResponse(
-        {
-          error: `Access denied for ${verified.email}. This Google account is not on the invite-only allowlist. Ask an ADMIN to invite you.`,
-        },
-        { status: 403 }
-      );
-    }
-
-    if (account.status !== 'ACTIVE') {
-      return jsonResponse(
-        { error: 'Account disabled. Contact an ADMIN to restore access.' },
-        { status: 403 }
-      );
-    }
-
-    const now = new Date().toISOString();
-    const nextName =
-      verified.name && (!account.firebaseUid || account.name === account.email.split('@')[0])
-        ? verified.name
-        : account.name;
-    const nextAvatar = verified.picture ?? account.avatarUrl;
-
-    if (account.firebaseUid && account.firebaseUid !== verified.uid) {
-      return jsonResponse(
-        { error: 'This account is bound to a different Google identity. Contact an ADMIN.' },
-        { status: 403 }
-      );
-    }
-
-    await db.execute(
-      `UPDATE accounts
-       SET firebase_uid = ?, name = ?, avatar_url = ?, updated_at = ?
-       WHERE id = ?`,
-      [verified.uid, nextName, nextAvatar, now, account.id]
+    const { token } = signSessionTokenWithExpiry(
+      resolved.account.id,
+      resolved.account.tokenVersion ?? 1
     );
-
-    const updatedAccount = (await getAccountWithPermissions(db, account.id))!;
-    const token = signSessionToken(updatedAccount.id, updatedAccount.tokenVersion ?? 1);
 
     return jsonResponse(
       {
-        account: updatedAccount,
-        draftState: await getDraftStateSummary(db, updatedAccount),
+        account: resolved.account,
+        draftState: await getDraftStateSummary(db, resolved.account),
       },
       {
         headers: {
@@ -469,15 +512,144 @@ async function dispatchApiRoute(
     );
   }
 
+  if (method === 'POST' && path === '/auth/mobile-code') {
+    const rl = await checkRateLimit(db, `rl:auth:${getClientIp(req)}`, 20, 60);
+    if (!rl.allowed) {
+      return jsonResponse(
+        { error: 'Too many sign-in attempts. Please wait a moment and try again.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const body = await readJsonBody(req);
+    const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+    const codeChallenge =
+      typeof body.codeChallenge === 'string' ? body.codeChallenge.trim() : '';
+    if (!isValidPkceChallenge(codeChallenge)) {
+      return jsonResponse({ error: 'Invalid PKCE code challenge.' }, { status: 400 });
+    }
+
+    const resolved = await authenticateFromIdToken(idToken, body.devAuth);
+    if ('response' in resolved) return resolved.response;
+
+    const code = signMobilePkceCode(
+      resolved.account.id,
+      resolved.account.tokenVersion ?? 1,
+      codeChallenge
+    );
+    return jsonResponse({
+      code,
+      expiresIn: MOBILE_PKCE_CODE_TTL_SECONDS,
+    });
+  }
+
+  if (method === 'POST' && path === '/auth/mobile-exchange') {
+    const rl = await checkRateLimit(db, `rl:auth:${getClientIp(req)}`, 20, 60);
+    if (!rl.allowed) {
+      return jsonResponse(
+        { error: 'Too many sign-in attempts. Please wait a moment and try again.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const body = await readJsonBody(req);
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
+    if (!code || !isValidPkceVerifier(codeVerifier)) {
+      return jsonResponse(
+        { error: 'Invalid or expired mobile authorization code.' },
+        { status: 401 }
+      );
+    }
+
+    const verifiedCode = verifyMobilePkceCode(code, codeVerifier);
+    if (!verifiedCode) {
+      return jsonResponse(
+        { error: 'Invalid or expired mobile authorization code.' },
+        { status: 401 }
+      );
+    }
+
+    const account = await getAccountWithPermissions(db, verifiedCode.accountId);
+    if (!account || account.status !== 'ACTIVE') {
+      return jsonResponse(
+        { error: 'Account disabled. Contact an ADMIN to restore access.' },
+        { status: 403 }
+      );
+    }
+    if ((account.tokenVersion ?? 1) !== verifiedCode.tv) {
+      return jsonResponse(
+        { error: 'Authorization code was revoked. Please sign in again.' },
+        { status: 401 }
+      );
+    }
+
+    const { token, expiresAt } = signSessionTokenWithExpiry(
+      account.id,
+      account.tokenVersion ?? 1,
+      MOBILE_SESSION_TTL_SECONDS
+    );
+    return jsonResponse({
+      token,
+      expiresAt,
+      account,
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
+  if (method === 'POST' && path === '/auth/refresh') {
+    const rl = await checkRateLimit(db, `rl:refresh:${getClientIp(req)}`, 30, 60);
+    if (!rl.allowed) {
+      return jsonResponse(
+        { error: 'Too many refresh attempts. Please wait a moment and try again.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const bearer = extractBearerToken(req);
+    if (!bearer) {
+      return jsonResponse({ error: 'Bearer session token is required.' }, { status: 401 });
+    }
+    const payload = verifySessionToken(bearer);
+    if (!payload) {
+      return jsonResponse({ error: 'Session expired or invalid.' }, { status: 401 });
+    }
+    const account = await getAccountWithPermissions(db, payload.accountId);
+    if (!account || account.status !== 'ACTIVE') {
+      return jsonResponse({ error: 'Account is disabled or unavailable.' }, { status: 401 });
+    }
+    if ((account.tokenVersion ?? 1) !== payload.tv) {
+      return jsonResponse({ error: 'Session has been revoked.' }, { status: 401 });
+    }
+
+    const { token, expiresAt } = signSessionTokenWithExpiry(
+      account.id,
+      account.tokenVersion ?? 1,
+      MOBILE_SESSION_TTL_SECONDS
+    );
+    return jsonResponse({
+      token,
+      expiresAt,
+      account,
+      draftState: await getDraftStateSummary(db, account),
+    });
+  }
+
   if (method === 'POST' && path === '/auth/logout') {
     const cookies = parseCookies(req.headers.get('cookie'));
     if (cookies[SESSION_COOKIE_NAME] && !verifyCsrfForCookieAuth(req)) {
       return jsonResponse({ error: 'CSRF check failed' }, { status: 403 });
     }
-    const resolved = await resolveAuthenticatedAccount(db, req).catch(() => null);
-    if (resolved) {
-      await incrementAccountTokenVersion(db, resolved.account.id).catch(() => undefined);
-    }
+    return jsonResponse(
+      { ok: true },
+      { headers: { 'Set-Cookie': buildClearSessionCookieHeader() } }
+    );
+  }
+
+  if (method === 'POST' && path === '/auth/logout-all') {
+    const auth = await requireAuth(db, req);
+    if ('response' in auth) return auth.response;
+    await incrementAccountTokenVersion(db, auth.account.id);
     return jsonResponse(
       { ok: true },
       { headers: { 'Set-Cookie': buildClearSessionCookieHeader() } }
