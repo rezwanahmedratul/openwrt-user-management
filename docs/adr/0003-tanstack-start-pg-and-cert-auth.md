@@ -7,7 +7,7 @@ We use **TanStack Start** (React 19 + TanStack Router + Vite 8 + Nitro/Vercel) w
 - **Plain Vite SPA + Express 4 (`src/server/api.ts`)** *(superseded)*: Worked on Node and Vercel Serverless, but relied on manual `window.history.pushState` routing and lacked built-in loader-level SWR caching, intent preloading, and request deduplication.
 - **TanStack Start with Server Functions (`createServerFn`) for Web UI + Separate `/api/*` Routes**: Rejected to avoid maintaining duplicate auth, RBAC, and validation pipelines between web RPC calls and Bearer-authed mobile/OpenWrt HTTP clients.
 - **Next.js (App Router) + Prisma + `firebase-admin`** *(previously adopted in superseded ADR-0001; dropped)*: Rejected because an invite-only admin panel gains no benefit from Next.js SSR/RSC/ISR complexity, Prisma adds serverless cold-start friction under Supavisor Transaction Mode (port `6543`), and `firebase-admin` requires provisioning a Firebase service account private key.
-- **Supabase Auth**: Rejected in favor of Firebase Auth because the team prefers Google OAuth via Firebase's web and native Android SDKs.
+- **Supabase Auth**: Rejected in favor of Firebase Auth because the team prefers Google OAuth via Firebase's web SDK *(the native Firebase Android SDK assumption was later superseded by Chrome Custom Tab + PKCE handoff for BYO-Server Android distribution; see [ADR-0007](./0007-kotlin-android-byo-server-and-pkce-auth.md))*.
 
 ## Consequences
 

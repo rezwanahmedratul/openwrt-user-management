@@ -63,3 +63,7 @@ _Avoid_: Ping, health check, status poll
 **Audit Log**:
 An immutable historical record of operator mutations, undo/redo steps, account changes, and config publishes, preserving the author's display label even after an **Account** is deleted.
 _Avoid_: Activity feed, system log, event stream
+
+**Server Instance**:
+A self-hosted deployment of OpenWrt User Management identified by its HTTPS URL that an **Account** connects to for managing **DEVICE**s, **Group**s, and **Published Config**s.
+_Avoid_: Backend URL, host server, endpoint, tenant
