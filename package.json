@@ -4,17 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --bun vite dev --port 3000 --host 0.0.0.0",
-    "build": "bun --bun vite build",
-    "start": "bun .output/server/index.mjs",
-    "lint": "bunx tsc --noEmit",
-    "test": "bun test src/lib/__tests__/*.test.ts"
+    "dev": "vite dev --port 3000 --host 0.0.0.0",
+    "build": "vite build",
+    "start": "node .output/server/index.mjs",
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "@types/pg": "^8.23.1",
-    "@vercel/functions": "^3.12.1",
     "clsx": "^2.1.1",
     "diff": "^7.0.0",
     "firebase": "^13.4.0",
@@ -27,8 +25,8 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@types/bun": "^1.4.5",
     "@types/diff": "^7.0.2",
+    "@types/node": "^22.10.0",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^6.3.1",

@@ -36,11 +36,33 @@ import type {
   RouterSyncLog,
 } from './types.js';
 
-let inMemoryAuthToken: string | null = null;
+const AUTH_TOKEN_STORAGE_KEY = 'openwrt_auth_token';
+
+function readStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryAuthToken: string | null = readStoredAuthToken();
 let lastMutationTimestamp = 0;
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  if (typeof window !== 'undefined') {
+    try {
+      if (token) {
+        window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore restricted storage environments
+    }
+  }
 }
 
 export function getAuthToken(): string | null {
