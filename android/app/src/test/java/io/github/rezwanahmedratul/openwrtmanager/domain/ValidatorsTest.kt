@@ -125,6 +125,14 @@ class ValidatorsTest {
             "https://panel.example.com:8443/sub",
             Validators.normalizeServerUrl("https://PANEL.EXAMPLE.COM:8443/sub/", allowLocalHttp = false).getOrThrow()
         )
+        assertEquals(
+            "https://panel.example.com",
+            Validators.normalizeServerUrl("https://panel.example.com/login?mobile=1", allowLocalHttp = false).getOrThrow()
+        )
+        assertEquals(
+            "https://panel.example.com",
+            Validators.normalizeServerUrl("https://panel.example.com/devices/", allowLocalHttp = false).getOrThrow()
+        )
         assertTrue(
             Validators.normalizeServerUrl("http://panel.example.com", allowLocalHttp = false).isFailure
         )

@@ -101,6 +101,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         ignoreUnknownKeys = true
         isLenient = true
         explicitNulls = true
+        coerceInputValues = true
     }
 
     private val httpClient = OkHttpClient.Builder().apply {
@@ -608,6 +609,12 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         deserializer: DeserializationStrategy<T>,
     ): T = withContext(Dispatchers.IO) {
         val text = executeRaw(serverUrl, token, method, path, body)
+        if (text.trimStart().startsWith("<")) {
+            throw ApiException(
+                502,
+                "Server returned HTML instead of JSON. Use the base Vercel URL (e.g. https://your-app.vercel.app) and ensure Vercel Deployment Protection is disabled.",
+            )
+        }
         try {
             json.decodeFromString(deserializer, text)
         } catch (e: Exception) {

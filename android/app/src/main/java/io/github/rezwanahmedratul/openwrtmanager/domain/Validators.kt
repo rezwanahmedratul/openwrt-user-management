@@ -11,6 +11,15 @@ object Validators {
     private val DATE_RE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     private val TIME_RE = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
     private val LOCAL_DEV_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")
+    private val WEB_UI_ROUTE_SUFFIXES = setOf(
+        "/login",
+        "/devices",
+        "/preview",
+        "/router",
+        "/logs",
+        "/settings",
+        "/profile",
+    )
 
     fun normalizeMac(input: String): String? {
         val trimmed = input.trim()
@@ -254,7 +263,8 @@ object Validators {
         } else {
             ""
         }
-        val cleanPath = (uri.rawPath ?: "").trimEnd('/')
+        val rawPath = (uri.rawPath ?: "").trimEnd('/')
+        val cleanPath = if (rawPath.lowercase() in WEB_UI_ROUTE_SUFFIXES) "" else rawPath
         return Result.success("$scheme://$host$portPart$cleanPath")
     }
 }
