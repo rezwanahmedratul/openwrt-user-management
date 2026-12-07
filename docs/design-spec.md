@@ -7,12 +7,12 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 
 ## 2. Tech Stack & Architecture
 - **Framework (see [ADR-0003](adr/0003-tanstack-start-pg-and-cert-auth.md))**: **TanStack Start** (React 19, TypeScript, TanStack Router file-based routes with `defaultSsr: false`, Vite 8, Tailwind CSS v4, Lucide Icons) deployed via Nitro/Vercel, with unified Web-standard `/api/*` server routes (`src/routes/api/$.ts` → `src/server/api-handler.ts`) serving both the web panel and Bearer-authed mobile/OpenWrt clients.
-- **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_account_deletion_preserve_history.sql`, and `supabase/migrations/0003_draft_safety_and_config_snapshots.sql`, with boot-time fallback DDL guards).
+- **Database**: PostgreSQL on Supabase via `pg.Pool` (`src/server/db.ts`) using raw parameterized SQL (`translatePlaceholders`) compatible with Supavisor Transaction Mode (port `6543`) and RLS lockdown (`supabase/migrations/0001_initial_schema.sql`, with dev/opt-in boot-time DDL guards via `RUN_DB_BOOT_CHECKS`).
 - **User Auth**: Firebase Auth (Google OAuth on client via `src/lib/firebase.ts`, with built-in default fallback keys for `REDACTED_FIREBASE_PROJECT_ID` when `VITE_FIREBASE_*` env vars are omitted). Server verifies RS256 Firebase ID tokens against Google's public X.509 certificates (`src/server/firebase-verify.ts`) and issues `HttpOnly`, `Secure`, `SameSite=None`, `Partitioned` HMAC-SHA256 `owrt_session` cookies (`src/server/auth.ts`). Protected routes also accept `Authorization: Bearer <token>` (both server HMAC session tokens and 3-segment RS256 Firebase ID tokens) for mobile/API clients.
 - **Router Auth**: Static `Authorization: Bearer <ROUTER_SECRET>` for `/api/config/*` router sync endpoints.
 
 ## 3. Accounts, RBAC & Account Deletion
-- **Invite-only & Bootstrap Admins**: Unknown Google emails not pre-added by an `ADMIN` are rejected on login (`403`). On startup, `ensureBootstrapAdmin` ensures any email configured in `ADMIN_EMAIL` (supports comma-separated addresses) exists as an active `ADMIN` account.
+- **Invite-only & Bootstrap Admins**: Unknown Google emails not pre-added by an `ADMIN` are rejected on login (`403`). Emails configured in `ADMIN_EMAIL` (supports comma-separated addresses) are automatically provisioned or promoted to an active `ADMIN` account on sign-in (`ensureBootstrapAdminForLogin` in `POST /api/auth/session`) as well as on dev boot (`ensureBootstrapAdmin`).
 - **`ADMIN`**:
   - Full access to all `Group`s and `Ungrouped` `DEVICE`s.
   - Manage `Account` invites, roles, status (`ACTIVE`/`DISABLED`), and per-`Group` `Group Permission`s (`VIEW` / `MANAGE`).
@@ -24,7 +24,7 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 - **Account Deletion (`DELETE /api/admin/accounts/:id`)**:
   - Requires explicit confirmation in the Settings UI modal before deletion.
   - Blocks self-deletion (`400`) and enforces the last-active-`ADMIN` guard (`400`) on `DELETE` as well as `PATCH`.
-  - Allows deleting any non-self `Account` (both `MEMBER` and secondary `ADMIN`, including accounts that authored `Published Config`s) while preserving history via `ON DELETE SET NULL` and author label snapshots (`actor_label` / `published_by_label`) on `audit_logs`, `published_configs`, and `draft_actions` (`0002_account_deletion_preserve_history.sql`). `ADMIN` accounts can undo/redo orphaned `Draft Action`s (`actor_id IS NULL`), while `MEMBER` accounts cannot.
+  - Allows deleting any non-self `Account` (both `MEMBER` and secondary `ADMIN`, including accounts that authored `Published Config`s) while preserving history via `ON DELETE SET NULL` and author label snapshots (`actor_label` / `published_by_label`) on `audit_logs`, `published_configs`, and `draft_actions`. `ADMIN` accounts can undo/redo orphaned `Draft Action`s (`actor_id IS NULL`), while `MEMBER` accounts cannot.
 
 ## 4. Domain Rules & Config Generation
 - **`DEVICE`**:
@@ -83,9 +83,11 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
 
 ## 8. Caching & Performance Architecture
 Designed to keep Vercel Serverless and Supabase PostgreSQL fast with **zero external cache infrastructure**:
-- **Frontend In-Memory Client Cache & Idle Prefetching (`src/lib/client-cache.ts`, `src/lib/prefetch.ts`, `src/router.tsx`)**:
-  - `src/router.tsx` configures TanStack Router with `defaultPreload: 'intent'`, `defaultPreloadDelay: 40`, `defaultPreloadStaleTime: 5_000`, `defaultStaleTime: 0`, and `defaultGcTime: 10m` (cleared on sign-out via `router.clearCache()` and `clearClientCache()` so sensitive MAC addresses and account emails are never stored in `localStorage`/`sessionStorage`).
-  - `src/lib/client-cache.ts` provides a browser-only in-memory TTL store (`20s` dashboard, `45s` groups/devices, `30s` config preview, `60s` published versions, `10s` router telemetry, `15s` audit logs & duplicate checks), request deduplication, generation-guarded cache writes, and mutation-aware in-place slice patching.
+- **Frontend Client Cache (`localStorage` SWR + In-Memory TTL) & Idle Prefetching (`src/lib/client-cache.ts`, `src/lib/app-context.tsx`, `src/lib/prefetch.ts`, `src/router.tsx`)**:
+  - `src/router.tsx` configures TanStack Router with `defaultPreload: 'intent'`, `defaultPreloadDelay: 40`, `defaultPreloadStaleTime: 5_000`, `defaultStaleTime: 0`, and `defaultGcTime: 10m` (cleared on sign-out and `401` via `router.clearCache()` and `clearClientCache()`).
+  - `src/lib/app-context.tsx` caches the non-sensitive `{ account, draftState }` session snapshot in `localStorage` (`openwrt_session_cache`, 7-day TTL) so reloads render `AppShell` immediately and run child route loaders in parallel with background `/api/auth/session-status` revalidation.
+  - `src/lib/client-cache.ts` pairs an in-memory TTL store (`20s` dashboard, `45s` groups/devices, `30s` config preview, `60s` published versions, `10s` router telemetry, `15s` audit logs & duplicate checks) with `localStorage` persistence (`openwrt_cc:*`, 24h max age) for stale-while-revalidate on page reload, request deduplication, generation-guarded cache writes, and mutation-aware in-place slice patching.
+  - `src/lib/firebase.ts` dynamically imports `firebase/app` and `firebase/auth` only during Google sign-in / sign-out to keep the initial client bundle lean, and `src/routes/__root.tsx` loads Google Fonts non-blocking.
   - `src/lib/prefetch.ts` warms role-allowed routes and secondary views during browser idle time (`startIdleWarmup`), pauses briefly after mutations, and prefetches next pagination pages and version snapshots on hover/focus.
 - **Optimistic UI**:
   - Instant switch updates and local count adjustments on `DEVICE` and `Group` toggles without triggering blocking full-page refetches, rolling back with an error toast if the API request fails.

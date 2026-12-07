@@ -6,6 +6,7 @@ import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
 import {
   buildPgPoolConfig,
   createDatabase,
+  ensureBootstrapAdminForLogin,
   listAuditLogs,
   shouldRunDbBootChecks,
   syncMemberGroupPermissions,
@@ -160,5 +161,42 @@ test('shouldRunDbBootChecks skips checks in production unless RUN_DB_BOOT_CHECKS
     else process.env.VERCEL = prevVercel;
     if (prevBoot === undefined) delete process.env.RUN_DB_BOOT_CHECKS;
     else process.env.RUN_DB_BOOT_CHECKS = prevBoot;
+  }
+});
+
+test('ensureBootstrapAdminForLogin auto-provisions and promotes ADMIN_EMAIL on login', async () => {
+  const prevAdminEmail = process.env.ADMIN_EMAIL;
+  const db = createInMemoryTestDb();
+  try {
+    process.env.ADMIN_EMAIL = 'new-owner@example.com';
+
+    // Unknown non-bootstrap email returns null
+    const unknown = await ensureBootstrapAdminForLogin(db, 'stranger@example.com');
+    expect(unknown).toBeNull();
+
+    // Unknown bootstrap email is auto-created as ACTIVE ADMIN
+    const created = await ensureBootstrapAdminForLogin(db, 'new-owner@example.com', {
+      uid: 'uid_owner',
+      name: 'New Owner',
+    });
+    expect(created).not.toBeNull();
+    expect(created?.role).toBe('ADMIN');
+    expect(created?.status).toBe('ACTIVE');
+    expect(created?.name).toBe('New Owner');
+
+    // Existing DISABLED MEMBER listed in ADMIN_EMAIL is promoted to ACTIVE ADMIN
+    await db.execute(
+      `INSERT INTO accounts (id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, NULL, 'MEMBER', 'DISABLED', ?, ?)`,
+      ['acc_promoted', 'promoted@example.com', 'Promoted', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z']
+    );
+    process.env.ADMIN_EMAIL = 'new-owner@example.com, promoted@example.com';
+    const promoted = await ensureBootstrapAdminForLogin(db, 'promoted@example.com');
+    expect(promoted?.role).toBe('ADMIN');
+    expect(promoted?.status).toBe('ACTIVE');
+  } finally {
+    if (prevAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = prevAdminEmail;
+    await db.close();
   }
 });

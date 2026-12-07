@@ -61,7 +61,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 | --- | --- |
 | **Frontend** | **TanStack Start** (React 19, TanStack Router `defaultSsr: false`, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons) |
 | **Backend API** | Web-standard `/api/*` server routes ([`src/routes/api/$.ts`](src/routes/api/$.ts) → [`src/server/api-handler.ts`](src/server/api-handler.ts)) powered by Nitro |
-| **Caching** | Client in-memory TTL cache + idle warmup ([`client-cache.ts`](src/lib/client-cache.ts), [`prefetch.ts`](src/lib/prefetch.ts)), server `DbClient` micro-cache ([`cache.ts`](src/server/cache.ts)), and strong `ETag` (`304 Not Modified`) |
+| **Caching** | Client `localStorage` SWR + in-memory TTL cache & idle warmup ([`client-cache.ts`](src/lib/client-cache.ts), [`prefetch.ts`](src/lib/prefetch.ts)), server `DbClient` micro-cache ([`cache.ts`](src/server/cache.ts)), and strong `ETag` (`304 Not Modified`) |
 | **Database** | PostgreSQL on **Supabase** via `pg.Pool` ([`src/server/db.ts`](src/server/db.ts)) with raw parameterized SQL & RLS in [`supabase/migrations/`](supabase/migrations/) |
 | **Authentication** | **Firebase Auth** (Google Sign-In + server-side RS256 X.509 verification) + HMAC-SHA256 `HttpOnly` cookies + Bearer tokens |
 | **Router Client** | POSIX `ash` script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
@@ -83,7 +83,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 │   ├── pages/                      # Dashboard, Devices, Config Preview, Router, Logs, Settings, Profile
 │   ├── routes/                     # TanStack Router file routes + /api/$ Nitro catch-all
 │   └── server/                     # api-handler, auth, cache, db, draft-engine, firebase-verify
-├── supabase/migrations/            # 0001 initial schema, 0002 history preservation, 0003 snapshots
+├── supabase/migrations/            # Consolidated 0001 initial schema, RLS & seed SQL
 ├── GLOSSARY.md                     # Canonical domain terminology
 └── vite.config.ts                  # TanStack Start + Nitro + Tailwind v4 configuration
 ```
@@ -104,13 +104,11 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 bun install
 ```
 
-### 3. Apply Supabase Migrations
+### 3. Apply Supabase Migration
 
-Open your Supabase project → **SQL Editor** → **New query**, and run these idempotent migrations in order:
+Open your Supabase project → **SQL Editor** → **New query**, and run the idempotent schema & RLS migration:
 
-1. [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables, indexes, RLS lockdown policies, default base firewall template, and bootstrap admin seed rows.
-2. [`supabase/migrations/0002_account_deletion_preserve_history.sql`](supabase/migrations/0002_account_deletion_preserve_history.sql) — Adds `actor_label` / `published_by_label` snapshots and `ON DELETE SET NULL` foreign keys for history-preserving account deletion.
-3. [`supabase/migrations/0003_draft_safety_and_config_snapshots.sql`](supabase/migrations/0003_draft_safety_and_config_snapshots.sql) — Adds draft conflict-guard metadata (`entity_keys`, `target_group_ids`, `undone_by_admin`) and `published_configs` restore snapshots (`snapshot_json`, `restored_from_version`).
+1. [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables (including history-preserving `actor_label` / `published_by_label` snapshots, `ON DELETE SET NULL` foreign keys, draft conflict-guard metadata, and config restore snapshots), indexes, RLS lockdown policies, default base firewall template, and initial `pub_initial` config.
 
 ### 4. Configure Environment Variables
 
@@ -150,7 +148,8 @@ All variables are declared in [`.env.example`](.env.example).
 | `DIRECT_URL` | Server / CLI | Recommended | Supabase Direct or Session Pooler URI (`5432`) for manual `psql` / migration tasks. |
 | `SESSION_SECRET` | Server | **Yes (Prod)** | Secret (min 16 chars) signing HMAC-SHA256 `owrt_session` cookies (`openssl rand -hex 32`). Required when `NODE_ENV=production` or `VERCEL=1`. |
 | `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints (`openssl rand -hex 32`). |
-| `ADMIN_EMAIL` | Server | Recommended | Google email automatically granted `ADMIN` role and `ACTIVE` status on boot. |
+| `ADMIN_EMAIL` | Server | Recommended | Google email(s) automatically provisioned/promoted to `ADMIN` + `ACTIVE` on Google sign-in (and on dev boot). |
+| `RUN_DB_BOOT_CHECKS` | Server | Optional | Set to `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
 | `FIREBASE_PROJECT_ID` | Server | **Yes** | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. |
 | `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes\*** | Firebase Web App `apiKey`. |
 | `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes\*** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |

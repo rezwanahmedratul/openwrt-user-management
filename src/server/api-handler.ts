@@ -23,6 +23,7 @@ import {
 import {
   type DbClient,
   deleteAccountPreservingHistory,
+  ensureBootstrapAdminForLogin,
   getAccountByEmail,
   getAccountWithPermissions,
   getDeviceById,
@@ -324,7 +325,11 @@ async function dispatchApiRoute(
     }
 
     const verified = verification.token;
-    const account = await getAccountByEmail(db, verified.email);
+    const account = await ensureBootstrapAdminForLogin(db, verified.email, {
+      uid: verified.uid,
+      name: verified.name,
+      picture: verified.picture,
+    });
     if (!account) {
       return jsonResponse(
         {

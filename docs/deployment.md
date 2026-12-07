@@ -63,11 +63,9 @@ This guide covers everything needed to deploy **OpenWrt Access Manager** to prod
 ### 2.2 Apply Database Migrations & RLS Policies
 
 1. In your Supabase project, open **SQL Editor** → **+ New query**.
-2. Run each migration file in order:
-   1. [`supabase/migrations/0001_initial_schema.sql`](../supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables (`accounts`, `groups`, `group_permissions`, `devices`, `router_settings`, `draft_actions`, `published_configs`, `router_sync_logs`, `router_heartbeats`, `audit_logs`), indexes, RLS lockdown (`deny_public_api_*` + `REVOKE ALL ... FROM anon, authenticated`), default base firewall template, initial `published_configs` v1, and bootstrap admin seed rows.
-   2. [`supabase/migrations/0002_account_deletion_preserve_history.sql`](../supabase/migrations/0002_account_deletion_preserve_history.sql) — Adds `actor_label` / `published_by_label` snapshots and `ON DELETE SET NULL` foreign keys for history-preserving account deletion.
-   3. [`supabase/migrations/0003_draft_safety_and_config_snapshots.sql`](../supabase/migrations/0003_draft_safety_and_config_snapshots.sql) — Adds `entity_keys`, `target_group_ids`, `undone_by_admin` on `draft_actions`, plus `snapshot_json` and `restored_from_version` on `published_configs`.
-3. Confirm each script completes without errors. All three scripts are idempotent (and `src/server/db.ts` also includes boot-time fallback guards for `0002` and `0003` columns).
+2. Run the consolidated migration file:
+   1. [`supabase/migrations/0001_initial_schema.sql`](../supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables (`accounts`, `groups`, `group_permissions`, `devices`, `router_settings`, `draft_actions`, `published_configs`, `router_sync_logs`, `router_heartbeats`, `audit_logs`, including `actor_label` / `published_by_label` snapshots, `ON DELETE SET NULL` foreign keys, draft conflict-guard metadata, and config restore snapshots), indexes, RLS lockdown (`deny_public_api_*` + `REVOKE ALL ... FROM anon, authenticated`), default base firewall template, and initial `published_configs` v1.
+3. Confirm the script completes without errors. It is idempotent (and `src/server/db.ts` also includes boot-time fallback guards in local dev or when `RUN_DB_BOOT_CHECKS=true`).
 
 ### 2.3 Get Connection Strings (`DATABASE_URL` & `DIRECT_URL`)
 
@@ -116,7 +114,7 @@ The app authenticates users via **Firebase Authentication (Google OAuth)** on th
    - Add `your-project.vercel.app` and any custom domain (`panel.yourdomain.com`). Without this, login fails with `Firebase: Error (auth/unauthorized-domain)`.
 5. **Invite-Only Access & Bootstrap Admin**:
    - Unknown Google accounts return `403 Access denied`.
-   - Set `ADMIN_EMAIL` to your primary Google address; `ensureBootstrapAdmin` in `src/server/db.ts` automatically grants it `ADMIN` + `ACTIVE` on startup. Invite additional accounts from **Settings → Accounts & Permissions** in the web UI.
+   - Set `ADMIN_EMAIL` to your primary Google address; `ensureBootstrapAdminForLogin` in `POST /api/auth/session` automatically provisions/promotes it to `ADMIN` + `ACTIVE` when you sign in (with zero cold-start overhead). Invite additional accounts from **Settings → Accounts & Permissions** in the web UI.
 
 ### Part B: Supabase Google OAuth (Optional Reference)
 
@@ -146,7 +144,8 @@ openssl rand -hex 32
 | `DIRECT_URL` | Server Secret | Recommended | Supabase Dashboard → **Connect → URI → Direct / Session pooler (`5432`)**. |
 | `SESSION_SECRET` | Server Secret | **Yes (Prod)** | `openssl rand -hex 32` (≥ 16 chars). Required when `NODE_ENV=production` or `VERCEL=1`. |
 | `ROUTER_SECRET` | Server Secret | **Yes** | `openssl rand -hex 32`. Must match `ROUTER_SECRET` on your OpenWrt router. |
-| `ADMIN_EMAIL` | Server Config | Recommended | Your Google/Gmail address, seeded as `ADMIN` on startup. |
+| `ADMIN_EMAIL` | Server Config | Recommended | Your Google/Gmail address, auto-provisioned/promoted to `ADMIN` on Google sign-in (and on dev boot). |
+| `RUN_DB_BOOT_CHECKS` | Server Config | Optional | Set `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
 | `FIREBASE_PROJECT_ID` | Server Config | **Yes** | Firebase Console → **Project Settings → General → Project ID**. |
 | `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes** | Firebase Web App `apiKey`. |
 | `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes** | Firebase Web App `authDomain`. |
@@ -294,10 +293,10 @@ What `sync-config.sh` performs automatically:
 | Symptom / Error | Cause | Fix |
 | --- | --- | --- |
 | `Firebase: Error (auth/unauthorized-domain)` | Deployment hostname is not authorized in Firebase. | Add `your-app.vercel.app` (and any custom domain) to **Firebase Console → Authentication → Settings → Authorized domains**. |
-| `403 Access denied for <email>` | Invite-only allowlist blocked an uninvited Google account. | Set `ADMIN_EMAIL` in env vars (and reboot/redeploy) or invite the account from **Settings → Accounts**. |
+| `403 Access denied for <email>` | Invite-only allowlist blocked an uninvited Google account. | Add the email to `ADMIN_EMAIL` (and redeploy), or invite the account from **Settings → Accounts**. |
 | `SESSION_SECRET must be configured...` | `SESSION_SECRET` is unset or `< 16` chars in production (`NODE_ENV=production` / `VERCEL=1`). | Set `SESSION_SECRET` (`openssl rand -hex 32`) in Vercel Environment Variables and redeploy. |
 | `/api/auth/config` shows `"databaseConfigured": false` | Missing `DATABASE_URL`, wrong password, or un-encoded special characters. | Verify Transaction Pooler URI (`port 6543`), URL-encode special password characters, and redeploy. |
-| `"schema tables are missing"` | Migrations haven't been executed on Supabase yet. | Run `0001_initial_schema.sql`, `0002_account_deletion_preserve_history.sql`, and `0003_draft_safety_and_config_snapshots.sql` in **Supabase SQL Editor**. |
+| `"schema tables are missing"` | Migration hasn't been executed on Supabase yet. | Run `supabase/migrations/0001_initial_schema.sql` in **Supabase SQL Editor**. |
 | `MaxClientsInSessionMode` / pool exhaustion | Using Session Pooler (`5432`) or Direct DB under serverless concurrency. | Switch `DATABASE_URL` to Supabase **Transaction Pooler (`6543`)**. |
 | Updated `VITE_FIREBASE_*` not taking effect | `VITE_*` variables are inlined at build time. | Trigger a Vercel **Redeploy** with build cache disabled. |
 | Router gets `401` / `403` / `503` on `/api/config/*` | `ROUTER_SECRET` missing or mismatched between Vercel and router. | Ensure `ROUTER_SECRET` in Vercel matches `/root/openwrt-sync-env.sh` character-for-character. |

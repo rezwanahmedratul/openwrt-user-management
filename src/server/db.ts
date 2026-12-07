@@ -455,9 +455,9 @@ export async function getSharedDatabase(): Promise<DbClient> {
   return globalForDb.__openwrtDbPromise;
 }
 
-async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
+export function parseBootstrapAdminEmails(): string[] {
   const rawAdminEmails = process.env.ADMIN_EMAIL ?? '';
-  const candidates = [
+  return [
     ...new Set(
       rawAdminEmails
         .split(',')
@@ -465,6 +465,45 @@ async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
         .filter((v) => v.length > 0)
     ),
   ];
+}
+
+export async function ensureBootstrapAdminForLogin(
+  db: DbQueryClient,
+  email: string,
+  profile?: { uid?: string | null; name?: string | null; picture?: string | null }
+): Promise<Account | null> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!parseBootstrapAdminEmails().includes(normalizedEmail)) {
+    return getAccountByEmail(db, email);
+  }
+
+  const existing = await getAccountByEmail(db, email);
+  const now = new Date().toISOString();
+
+  if (!existing) {
+    const id = newId('acc');
+    const displayName = profile?.name?.trim() || email.split('@')[0];
+    await db.execute(
+      `INSERT INTO accounts (id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, NULL, ?, 'ACTIVE', ?, ?)`,
+      [id, email, displayName, 'ADMIN', now, now]
+    );
+    return getAccountByEmail(db, email);
+  }
+
+  if (existing.role !== 'ADMIN' || existing.status !== 'ACTIVE') {
+    await db.execute(
+      'UPDATE accounts SET name = ?, role = ?, status = ?, updated_at = ? WHERE id = ?',
+      [existing.name, 'ADMIN', 'ACTIVE', now, existing.id]
+    );
+    return getAccountByEmail(db, email);
+  }
+
+  return existing;
+}
+
+async function ensureBootstrapAdmin(db: DbQueryClient): Promise<void> {
+  const candidates = parseBootstrapAdminEmails();
   if (candidates.length === 0) return;
 
   const placeholders = candidates.map(() => '?').join(', ');
@@ -511,7 +550,7 @@ async function ensureHistoryPreserveSchema(db: DbQueryClient): Promise<void> {
     );
   } catch (err) {
     console.warn(
-      'Schema migration 0002 notice (run supabase/migrations/0002_account_deletion_preserve_history.sql in Supabase SQL Editor):',
+      'Schema migration notice (run supabase/migrations/0001_initial_schema.sql in Supabase SQL Editor):',
       err instanceof Error ? err.message : String(err)
     );
   }
@@ -536,7 +575,7 @@ async function ensureDraftAndSnapshotSchema(db: DbQueryClient): Promise<void> {
     );
   } catch (err) {
     console.warn(
-      'Schema migration 0003 notice (run supabase/migrations/0003_draft_safety_and_config_snapshots.sql in Supabase SQL Editor):',
+      'Schema migration notice (run supabase/migrations/0001_initial_schema.sql in Supabase SQL Editor):',
       err instanceof Error ? err.message : String(err)
     );
   }
