@@ -20,11 +20,18 @@ interface CertCache {
 let certCache: CertCache | null = null;
 
 export function getFirebaseProjectId(): string {
-  return (
+  const configured =
     process.env.FIREBASE_PROJECT_ID?.trim() ||
-    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
-    DEFAULT_FIREBASE_PROJECT_ID
-  );
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim();
+  if (configured) return configured;
+
+  const isProduction = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  if (isProduction) {
+    throw new Error(
+      'FIREBASE_PROJECT_ID (or VITE_FIREBASE_PROJECT_ID) must be configured in production.'
+    );
+  }
+  return DEFAULT_FIREBASE_PROJECT_ID;
 }
 
 async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
@@ -33,7 +40,10 @@ async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<stri
     return certCache.certs;
   }
 
-  const res = await fetch(GOOGLE_CERTS_URL, { method: 'GET' });
+  const res = await fetch(GOOGLE_CERTS_URL, {
+    method: 'GET',
+    signal: AbortSignal.timeout(5_000),
+  });
   if (!res.ok) {
     throw new Error(`Failed to fetch Firebase public keys (${res.status})`);
   }
@@ -153,6 +163,15 @@ export async function verifyFirebaseIdTokenDetailed(
       ok: false,
       code: 'unverified_email',
       reason: 'Your Google account must have a verified email address.',
+    };
+  }
+
+  const firebaseClaim = payload.firebase as { sign_in_provider?: unknown } | undefined;
+  if (firebaseClaim?.sign_in_provider !== 'google.com') {
+    return {
+      ok: false,
+      code: 'unsupported_provider',
+      reason: 'Only Google sign-in tokens are accepted.',
     };
   }
 

@@ -18,11 +18,18 @@ export function matchesIfNoneMatch(req: Request, etag: string): boolean {
     .some((tag) => tag === cleanTarget);
 }
 
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
+
 export function jsonResponse(
   body: unknown,
   options?: { status?: number; headers?: Record<string, string> }
 ): Response {
   const headers = new Headers({
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'private, no-store',
     Vary: 'Cookie, Authorization',
@@ -47,6 +54,7 @@ export function jsonWithEtag(
   const serialized = JSON.stringify(body);
   const etag = computeStrongEtag(serialized);
   const headers = new Headers({
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     ETag: etag,
     'Cache-Control': options?.cacheControl ?? 'private, no-cache',
@@ -76,6 +84,7 @@ export function textWithEtag(
 ): Response {
   const etag = computeStrongEtag(text);
   const headers = new Headers({
+    ...SECURITY_HEADERS,
     'Content-Type': 'text/plain; charset=utf-8',
     ETag: etag,
     'Cache-Control': options?.cacheControl ?? 'private, no-cache',
@@ -110,10 +119,34 @@ export async function readJsonBody(req: Request): Promise<Record<string, unknown
   if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
     throw new PayloadTooLargeError();
   }
-  const text = await req.text();
-  if (Buffer.byteLength(text, 'utf8') > MAX_JSON_BODY_BYTES) {
-    throw new PayloadTooLargeError();
+
+  let text = '';
+  if (req.body) {
+    const reader = req.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_JSON_BODY_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new PayloadTooLargeError();
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    text = await req.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_JSON_BODY_BYTES) {
+      throw new PayloadTooLargeError();
+    }
   }
+
   if (!text.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(text);

@@ -210,6 +210,14 @@ export async function buildDraftConfig(db: DbQueryClient): Promise<{
   };
 }
 
+function chunkArray<T>(items: T[], size = 500): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
 export async function refreshUnpublishedFlag(db: DbQueryClient): Promise<boolean> {
   const [draft, publishedMeta] = await Promise.all([
     buildDraftConfig(db),
@@ -276,29 +284,31 @@ export async function applyMutationOp(db: DbQueryClient, op: MutationOp): Promis
 
     case 'devices.bulk_upsert': {
       if (op.devices.length === 0) return;
-      const params: SqlParam[] = [];
-      for (const d of op.devices) {
-        params.push(
-          d.id,
-          d.mac,
-          d.name,
-          db.bool(d.enabled),
-          d.groupId,
-          d.createdAt,
-          now
+      for (const batch of chunkArray(op.devices, 500)) {
+        const params: SqlParam[] = [];
+        for (const d of batch) {
+          params.push(
+            d.id,
+            d.mac,
+            d.name,
+            db.bool(d.enabled),
+            d.groupId,
+            d.createdAt,
+            now
+          );
+        }
+        await db.execute(
+          `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
+           VALUES ${buildMultiRowValues(batch.length, 7)}
+           ON CONFLICT(id) DO UPDATE SET
+             mac = excluded.mac,
+             name = excluded.name,
+             enabled = excluded.enabled,
+             group_id = excluded.group_id,
+             updated_at = excluded.updated_at`,
+          params
         );
       }
-      await db.execute(
-        `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
-         VALUES ${buildMultiRowValues(op.devices.length, 7)}
-         ON CONFLICT(id) DO UPDATE SET
-           mac = excluded.mac,
-           name = excluded.name,
-           enabled = excluded.enabled,
-           group_id = excluded.group_id,
-           updated_at = excluded.updated_at`,
-        params
-      );
       return;
     }
 
@@ -843,36 +853,40 @@ export async function undoDraftAction(
   db: DbClient,
   account: Account
 ): Promise<{ action: DraftAction; draftState: DraftStateSummary } | null> {
-  const actions = await listDraftActions(db);
-  const target = [...actions]
-    .reverse()
-    .find((a) => !a.undone && canUndoRedoAction(account, a, 'undo'));
+  const target = await db.transaction(async (tx) => {
+    await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
+    const actions = await listDraftActions(tx);
+    const candidate = [...actions]
+      .reverse()
+      .find((a) => !a.undone && canUndoRedoAction(account, a, 'undo'));
 
-  if (!target) return null;
+    if (!candidate) return null;
 
-  const blocker = findBlockingNewerAction(target, actions);
-  if (blocker) {
-    throw new DraftConflictError(
-      `Cannot undo "${target.summary}" because a newer unpublished change ("${blocker.summary}") affects the same item. Undo or publish the newer change first.`
-    );
-  }
+    const blocker = findBlockingNewerAction(candidate, actions);
+    if (blocker) {
+      throw new DraftConflictError(
+        `Cannot undo "${candidate.summary}" because a newer unpublished change ("${blocker.summary}") affects the same item. Undo or publish the newer change first.`
+      );
+    }
 
-  const inverseOp = target.inversePayload as unknown as MutationOp;
-  const undoneByAdmin = account.role === 'ADMIN' && target.actorId !== account.id;
+    const inverseOp = candidate.inversePayload as unknown as MutationOp;
+    const undoneByAdmin = account.role === 'ADMIN' && candidate.actorId !== account.id;
 
-  await db.transaction(async (tx) => {
-    await validateMutationPreconditions(tx, inverseOp, target.summary, target.actionType);
+    await validateMutationPreconditions(tx, inverseOp, candidate.summary, candidate.actionType);
     await applyMutationOp(tx, inverseOp);
     await tx.execute(
       'UPDATE draft_actions SET undone = TRUE, undone_by_admin = ? WHERE id = ?',
-      [tx.bool(undoneByAdmin), target.id]
+      [tx.bool(undoneByAdmin), candidate.id]
     );
     await refreshUnpublishedFlag(tx);
-    await writeAuditLog(tx, account, 'draft.undo', 'DraftAction', target.id, {
-      revertedAction: target.actionType,
-      summary: target.summary,
+    await writeAuditLog(tx, account, 'draft.undo', 'DraftAction', candidate.id, {
+      revertedAction: candidate.actionType,
+      summary: candidate.summary,
     });
+    return candidate;
   });
+
+  if (!target) return null;
 
   return {
     action: target,
@@ -884,35 +898,39 @@ export async function redoDraftAction(
   db: DbClient,
   account: Account
 ): Promise<{ action: DraftAction; draftState: DraftStateSummary } | null> {
-  const actions = await listDraftActions(db);
-  const target = actions.find(
-    (a) => a.undone && canUndoRedoAction(account, a, 'redo')
-  );
-
-  if (!target) return null;
-
-  const blocker = findBlockingNewerAction(target, actions);
-  if (blocker) {
-    throw new DraftConflictError(
-      `Cannot redo "${target.summary}" because a newer unpublished change ("${blocker.summary}") affects the same item.`
+  const target = await db.transaction(async (tx) => {
+    await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
+    const actions = await listDraftActions(tx);
+    const candidate = actions.find(
+      (a) => a.undone && canUndoRedoAction(account, a, 'redo')
     );
-  }
 
-  const forwardOp = target.forwardPayload as unknown as MutationOp;
+    if (!candidate) return null;
 
-  await db.transaction(async (tx) => {
-    await validateMutationPreconditions(tx, forwardOp, target.summary, target.actionType);
+    const blocker = findBlockingNewerAction(candidate, actions);
+    if (blocker) {
+      throw new DraftConflictError(
+        `Cannot redo "${candidate.summary}" because a newer unpublished change ("${blocker.summary}") affects the same item.`
+      );
+    }
+
+    const forwardOp = candidate.forwardPayload as unknown as MutationOp;
+
+    await validateMutationPreconditions(tx, forwardOp, candidate.summary, candidate.actionType);
     await applyMutationOp(tx, forwardOp);
     await tx.execute(
       'UPDATE draft_actions SET undone = FALSE, undone_by_admin = FALSE WHERE id = ?',
-      [target.id]
+      [candidate.id]
     );
     await refreshUnpublishedFlag(tx);
-    await writeAuditLog(tx, account, 'draft.redo', 'DraftAction', target.id, {
-      reappliedAction: target.actionType,
-      summary: target.summary,
+    await writeAuditLog(tx, account, 'draft.redo', 'DraftAction', candidate.id, {
+      reappliedAction: candidate.actionType,
+      summary: candidate.summary,
     });
+    return candidate;
   });
+
+  if (!target) return null;
 
   return {
     action: target,
@@ -924,12 +942,14 @@ export async function publishDraftConfig(
   db: DbClient,
   account: Account
 ): Promise<{ published: PublishedConfig; draftState: DraftStateSummary }> {
-  const draft = await buildDraftConfig(db);
   const id = newId('pub');
   const now = new Date().toISOString();
   const authorLabel = formatActorLabel(account);
 
   const published = await db.transaction(async (tx) => {
+    await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
+    const draft = await buildDraftConfig(tx);
+
     await tx.execute(
       `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, snapshot_json, restored_from_version, published_by_id, published_by_label, created_at)
        VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
@@ -1006,6 +1026,7 @@ export async function applyPublishedConfigVersion(
   const id = newId('pub');
 
   const result = await db.transaction(async (tx) => {
+    await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
     const pendingActions = await listDraftActions(tx);
     const discardedActionCount = pendingActions.filter((a) => !a.undone).length;
 
@@ -1025,37 +1046,39 @@ export async function applyPublishedConfigVersion(
     const snapshotGroupIds = new Set(snapshot.groups.map((g) => g.id));
 
     if (snapshot.groups.length > 0) {
-      const groupParams: SqlParam[] = [];
-      for (const g of snapshot.groups) {
-        groupParams.push(
-          g.id,
-          g.name,
-          g.description ?? '',
-          tx.bool(g.enabled),
-          g.startDate ?? null,
-          g.stopDate ?? null,
-          g.startTime ?? null,
-          g.stopTime ?? null,
-          Array.isArray(g.weekdays) ? (g.weekdays as Weekday[]).join(',') : '',
-          g.createdAt || now,
-          now
+      for (const batch of chunkArray(snapshot.groups, 500)) {
+        const groupParams: SqlParam[] = [];
+        for (const g of batch) {
+          groupParams.push(
+            g.id,
+            g.name,
+            g.description ?? '',
+            tx.bool(g.enabled),
+            g.startDate ?? null,
+            g.stopDate ?? null,
+            g.startTime ?? null,
+            g.stopTime ?? null,
+            Array.isArray(g.weekdays) ? (g.weekdays as Weekday[]).join(',') : '',
+            g.createdAt || now,
+            now
+          );
+        }
+        await tx.execute(
+          `INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
+           VALUES ${buildMultiRowValues(batch.length, 11)}
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             description = excluded.description,
+             enabled = excluded.enabled,
+             start_date = excluded.start_date,
+             stop_date = excluded.stop_date,
+             start_time = excluded.start_time,
+             stop_time = excluded.stop_time,
+             weekdays = excluded.weekdays,
+             updated_at = excluded.updated_at`,
+          groupParams
         );
       }
-      await tx.execute(
-        `INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
-         VALUES ${buildMultiRowValues(snapshot.groups.length, 11)}
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           description = excluded.description,
-           enabled = excluded.enabled,
-           start_date = excluded.start_date,
-           stop_date = excluded.stop_date,
-           start_time = excluded.start_time,
-           stop_time = excluded.stop_time,
-           weekdays = excluded.weekdays,
-           updated_at = excluded.updated_at`,
-        groupParams
-      );
     }
 
     const removedGroupIds = currentGroups
@@ -1070,29 +1093,31 @@ export async function applyPublishedConfigVersion(
 
     // 4. Restore devices from snapshot
     if (snapshot.devices.length > 0) {
-      const deviceParams: SqlParam[] = [];
-      for (const d of snapshot.devices) {
-        deviceParams.push(
-          d.id,
-          d.mac,
-          d.name,
-          tx.bool(d.enabled),
-          d.groupId ?? null,
-          d.createdAt || now,
-          now
+      for (const batch of chunkArray(snapshot.devices, 500)) {
+        const deviceParams: SqlParam[] = [];
+        for (const d of batch) {
+          deviceParams.push(
+            d.id,
+            d.mac,
+            d.name,
+            tx.bool(d.enabled),
+            d.groupId ?? null,
+            d.createdAt || now,
+            now
+          );
+        }
+        await tx.execute(
+          `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
+           VALUES ${buildMultiRowValues(batch.length, 7)}
+           ON CONFLICT(id) DO UPDATE SET
+             mac = excluded.mac,
+             name = excluded.name,
+             enabled = excluded.enabled,
+             group_id = excluded.group_id,
+             updated_at = excluded.updated_at`,
+          deviceParams
         );
       }
-      await tx.execute(
-        `INSERT INTO devices (id, mac, name, enabled, group_id, created_at, updated_at)
-         VALUES ${buildMultiRowValues(snapshot.devices.length, 7)}
-         ON CONFLICT(id) DO UPDATE SET
-           mac = excluded.mac,
-           name = excluded.name,
-           enabled = excluded.enabled,
-           group_id = excluded.group_id,
-           updated_at = excluded.updated_at`,
-        deviceParams
-      );
     }
 
     // 5. Build and publish new monotonic version

@@ -23,12 +23,18 @@ export const SESSION_COOKIE_NAME = 'owrt_session';
 
 export interface SessionPayload {
   accountId: string;
+  tv: number;
   exp: number;
 }
 
-export function signSessionToken(accountId: string, ttlSeconds = 60 * 60 * 24 * 7): string {
+export function signSessionToken(
+  accountId: string,
+  tokenVersion = 1,
+  ttlSeconds = 60 * 60 * 24 * 7
+): string {
   const payload: SessionPayload = {
     accountId,
+    tv: tokenVersion,
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -58,7 +64,9 @@ export function verifySessionToken(token: string): SessionPayload | null {
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
-    if (!parsed.accountId || typeof parsed.exp !== 'number') return null;
+    if (!parsed.accountId || typeof parsed.exp !== 'number' || typeof parsed.tv !== 'number') {
+      return null;
+    }
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
     return parsed;
   } catch {
@@ -85,27 +93,29 @@ export function parseCookies(cookieHeader: string | null): Record<string, string
 }
 
 export function buildSessionCookieHeader(token: string): string {
-  return [
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'Secure',
-    'SameSite=None',
-    'Partitioned',
+    'SameSite=Lax',
     'Max-Age=604800',
-  ].join('; ');
+  ];
+  if (isProd) parts.push('Secure');
+  return parts.join('; ');
 }
 
 export function buildClearSessionCookieHeader(): string {
-  return [
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  const parts = [
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
-    'Secure',
-    'SameSite=None',
-    'Partitioned',
+    'SameSite=Lax',
     'Max-Age=0',
-  ].join('; ');
+  ];
+  if (isProd) parts.push('Secure');
+  return parts.join('; ');
 }
 
 export function extractBearerToken(req: Request): string | null {
@@ -126,6 +136,7 @@ export async function resolveAuthenticatedAccount(
     if (payload) {
       const account = await getAccountWithPermissions(db, payload.accountId);
       if (!account || account.status !== 'ACTIVE') return null;
+      if ((account.tokenVersion ?? 1) !== payload.tv) return null;
       return { account, viaCookie: false };
     }
 
@@ -135,6 +146,7 @@ export async function resolveAuthenticatedAccount(
       if (!verified) return null;
       const account = await getAccountByEmail(db, verified.email);
       if (!account || account.status !== 'ACTIVE') return null;
+      if (account.firebaseUid && account.firebaseUid !== verified.uid) return null;
       return { account, viaCookie: false };
     }
 
@@ -148,6 +160,7 @@ export async function resolveAuthenticatedAccount(
     if (!payload) return null;
     const account = await getAccountWithPermissions(db, payload.accountId);
     if (!account || account.status !== 'ACTIVE') return null;
+    if ((account.tokenVersion ?? 1) !== payload.tv) return null;
     return { account, viaCookie: true };
   }
 
@@ -158,10 +171,6 @@ export async function resolveAuthenticatedAccount(
  * Verifies CSRF protection when authenticating via cookie on mutating requests.
  */
 export function verifyCsrfForCookieAuth(req: Request): boolean {
-  if (req.headers.get('x-requested-with') === 'OpenWrtAccessManager') {
-    return true;
-  }
-  const origin = req.headers.get('origin');
   const host =
     req.headers.get('x-forwarded-host') ||
     req.headers.get('host') ||
@@ -172,13 +181,31 @@ export function verifyCsrfForCookieAuth(req: Request): boolean {
         return null;
       }
     })();
-  if (!origin || !host) return false;
-  try {
-    const originHost = new URL(origin).host;
-    return originHost === host;
-  } catch {
-    return false;
+
+  const origin = req.headers.get('origin');
+  if (origin) {
+    if (!host) return false;
+    try {
+      if (new URL(origin).host !== host) return false;
+    } catch {
+      return false;
+    }
+  } else {
+    const referer = req.headers.get('referer');
+    if (referer && host) {
+      try {
+        if (new URL(referer).host !== host) return false;
+      } catch {
+        return false;
+      }
+    }
   }
+
+  if (req.headers.get('x-requested-with') === 'OpenWrtAccessManager') {
+    return true;
+  }
+
+  return Boolean(origin && host);
 }
 
 /**

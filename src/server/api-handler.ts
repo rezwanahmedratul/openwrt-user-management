@@ -1,12 +1,21 @@
 import {
+  canEditGroup,
   canManageGroup,
   canPublish,
+  canViewConfigPreview,
   formatDuplicateResult,
   getAccessibleGroupIds,
   isAdmin,
 } from '../lib/rbac.js';
 import type { Account, AccountRole, AccountStatus, PermissionLevel } from '../lib/types.js';
 import {
+  clampInt32,
+  isValidAccountRole,
+  MAX_GROUP_DESCRIPTION_LENGTH,
+  MAX_GROUP_NAME_LENGTH,
+  MAX_INT32,
+  MAX_SYNC_ERROR_LENGTH,
+  MAX_TEMPLATE_LENGTH,
   normalizeMac,
   parseBulkImportLines,
   sanitizeEthersName,
@@ -15,13 +24,16 @@ import {
 import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
+  parseCookies,
   resolveAuthenticatedAccount,
+  SESSION_COOKIE_NAME,
   signSessionToken,
   verifyCsrfForCookieAuth,
   verifyRouterSecret,
 } from './auth.js';
 import {
   type DbClient,
+  checkRateLimit,
   deleteAccountPreservingHistory,
   ensureBootstrapAdminForLogin,
   getAccountByEmail,
@@ -34,6 +46,7 @@ import {
   getPublishedConfigByVersion,
   getRouterSettings,
   getSharedDatabase,
+  incrementAccountTokenVersion,
   listAllAccounts,
   listAllDevices,
   listAllGroups,
@@ -72,6 +85,39 @@ import {
   readJsonBody,
   textWithEtag,
 } from './http-utils.js';
+
+function safeGetFirebaseProjectId(): string | null {
+  try {
+    return getFirebaseProjectId();
+  } catch {
+    return null;
+  }
+}
+
+function getClientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+function validatePermissionsArray(
+  raw: unknown
+): Array<{ groupId: string; permission: PermissionLevel }> | null {
+  if (!Array.isArray(raw)) return null;
+  const result: Array<{ groupId: string; permission: PermissionLevel }> = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.groupId !== 'string' || !rec.groupId.trim()) return null;
+    const perm = rec.permission === 'MANAGE' ? 'MANAGE' : rec.permission === 'VIEW' ? 'VIEW' : null;
+    if (!perm) return null;
+    result.push({ groupId: rec.groupId.trim(), permission: perm });
+  }
+  return result;
+}
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -211,12 +257,13 @@ export async function handleApiRequest(
       }
 
       if (method === 'GET' && path === '/auth/session-status') {
+        const projectId = safeGetFirebaseProjectId();
         return jsonResponse({
           authenticated: false,
           account: null,
           draftState: null,
-          firebaseConfigured: true,
-          projectId: getFirebaseProjectId(),
+          firebaseConfigured: Boolean(projectId),
+          projectId,
           databaseConfigured: false,
         });
       }
@@ -252,6 +299,13 @@ export async function handleApiRequest(
     }
     if (err instanceof DraftValidationError) {
       return jsonResponse({ error: err.message }, { status: err.status });
+    }
+    const pgCode = (err as { code?: unknown })?.code;
+    if (pgCode === '23505') {
+      return jsonResponse(
+        { error: 'A conflicting record already exists. Please refresh and try again.' },
+        { status: 409 }
+      );
     }
     return sanitizedServerError(500, 'Internal server error.', 'API route error', err);
   }
@@ -304,6 +358,14 @@ async function dispatchApiRoute(
   }
 
   if (method === 'POST' && path === '/auth/session') {
+    const rl = await checkRateLimit(db, `rl:auth:${getClientIp(req)}`, 20, 60);
+    if (!rl.allowed) {
+      return jsonResponse(
+        { error: 'Too many sign-in attempts. Please wait a moment and try again.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const body = await readJsonBody(req);
     const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
     if (!idToken) {
@@ -322,9 +384,9 @@ async function dispatchApiRoute(
         );
         if (fullAccount) {
           const draftState = await getDraftStateSummary(db, fullAccount);
-          const token = signSessionToken(fullAccount.id);
+          const token = signSessionToken(fullAccount.id, fullAccount.tokenVersion ?? 1);
           return jsonResponse(
-            { token, account: fullAccount, draftState },
+            { account: fullAccount, draftState },
             { headers: { 'Set-Cookie': buildSessionCookieHeader(token) } }
           );
         }
@@ -377,6 +439,13 @@ async function dispatchApiRoute(
         : account.name;
     const nextAvatar = verified.picture ?? account.avatarUrl;
 
+    if (account.firebaseUid && account.firebaseUid !== verified.uid) {
+      return jsonResponse(
+        { error: 'This account is bound to a different Google identity. Contact an ADMIN.' },
+        { status: 403 }
+      );
+    }
+
     await db.execute(
       `UPDATE accounts
        SET firebase_uid = ?, name = ?, avatar_url = ?, updated_at = ?
@@ -384,12 +453,11 @@ async function dispatchApiRoute(
       [verified.uid, nextName, nextAvatar, now, account.id]
     );
 
-    const token = signSessionToken(account.id);
     const updatedAccount = (await getAccountWithPermissions(db, account.id))!;
+    const token = signSessionToken(updatedAccount.id, updatedAccount.tokenVersion ?? 1);
 
     return jsonResponse(
       {
-        token,
         account: updatedAccount,
         draftState: await getDraftStateSummary(db, updatedAccount),
       },
@@ -402,6 +470,14 @@ async function dispatchApiRoute(
   }
 
   if (method === 'POST' && path === '/auth/logout') {
+    const cookies = parseCookies(req.headers.get('cookie'));
+    if (cookies[SESSION_COOKIE_NAME] && !verifyCsrfForCookieAuth(req)) {
+      return jsonResponse({ error: 'CSRF check failed' }, { status: 403 });
+    }
+    const resolved = await resolveAuthenticatedAccount(db, req).catch(() => null);
+    if (resolved) {
+      await incrementAccountTokenVersion(db, resolved.account.id).catch(() => undefined);
+    }
     return jsonResponse(
       { ok: true },
       { headers: { 'Set-Cookie': buildClearSessionCookieHeader() } }
@@ -438,8 +514,18 @@ async function dispatchApiRoute(
   if (method === 'GET' && path === '/config/firewall') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
-    const latest = await getLatestPublishedConfig(db, { bypassMetaCache: true });
-    if (!latest) {
+    const versionParam = url.searchParams.get('version');
+    let targetConfig = null;
+    if (versionParam !== null) {
+      const verNum = Number(versionParam);
+      if (!Number.isInteger(verNum) || verNum <= 0 || verNum > MAX_INT32) {
+        return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
+      }
+      targetConfig = await getPublishedConfigByVersion(db, verNum);
+    } else {
+      targetConfig = await getLatestPublishedConfig(db, { bypassMetaCache: true });
+    }
+    if (!targetConfig) {
       return new Response('No published config available', {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -449,14 +535,24 @@ async function dispatchApiRoute(
     if (url.searchParams.get('download') === 'true') {
       headers['Content-Disposition'] = 'attachment; filename="firewall"';
     }
-    return textWithEtag(req, latest.firewallText, { headers });
+    return textWithEtag(req, targetConfig.firewallText, { headers });
   }
 
   if (method === 'GET' && path === '/config/ethers') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
-    const latest = await getLatestPublishedConfig(db, { bypassMetaCache: true });
-    if (!latest) {
+    const versionParam = url.searchParams.get('version');
+    let targetConfig = null;
+    if (versionParam !== null) {
+      const verNum = Number(versionParam);
+      if (!Number.isInteger(verNum) || verNum <= 0 || verNum > MAX_INT32) {
+        return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
+      }
+      targetConfig = await getPublishedConfigByVersion(db, verNum);
+    } else {
+      targetConfig = await getLatestPublishedConfig(db, { bypassMetaCache: true });
+    }
+    if (!targetConfig) {
       return new Response('No published config available', {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -466,17 +562,19 @@ async function dispatchApiRoute(
     if (url.searchParams.get('download') === 'true') {
       headers['Content-Disposition'] = 'attachment; filename="ethers"';
     }
-    return textWithEtag(req, latest.ethersText, { headers });
+    return textWithEtag(req, targetConfig.ethersText, { headers });
   }
 
   if (method === 'POST' && path === '/config/status') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
     const body = await readJsonBody(req);
-    const version = Number(body.version ?? 0);
+    const version = clampInt32(body.version, 0);
     const status = String(body.status ?? '');
     const error =
-      typeof body.error === 'string' && body.error.trim() ? body.error.trim() : null;
+      typeof body.error === 'string' && body.error.trim()
+        ? body.error.trim().slice(0, MAX_SYNC_ERROR_LENGTH)
+        : null;
 
     if (!['applied', 'failed', 'rolled_back'].includes(status)) {
       return jsonResponse(
@@ -491,7 +589,7 @@ async function dispatchApiRoute(
        VALUES (?, ?, ?, ?, ?)`,
       [
         id,
-        Number.isFinite(version) ? Math.trunc(version) : 0,
+        version,
         status,
         error,
         new Date().toISOString(),
@@ -505,29 +603,23 @@ async function dispatchApiRoute(
     const denied = requireRouterAuth(req);
     if (denied) return denied;
     const body = await readJsonBody(req);
-    const uptime = Math.max(0, Math.trunc(Number(body.uptime ?? 0)) || 0);
+    const uptime = clampInt32(body.uptime, 0);
     const openwrtVersion = String(
       body.openwrt_version ?? body.openwrtVersion ?? 'OpenWrt'
     ).slice(0, 120);
-    const configVersion = Math.max(
-      0,
-      Math.trunc(Number(body.config_version ?? body.configVersion ?? 0)) || 0
-    );
+    const configVersion = clampInt32(body.config_version ?? body.configVersion, 0);
     const cpuUsage = Number.isFinite(Number(body.cpu_usage ?? body.cpuUsage))
       ? Number(body.cpu_usage ?? body.cpuUsage)
       : 0;
     const memoryUsage = Number.isFinite(Number(body.memory_usage ?? body.memoryUsage))
       ? Number(body.memory_usage ?? body.memoryUsage)
       : 0;
-    const diskFree = Math.max(
-      0,
-      Math.trunc(Number(body.disk_free ?? body.diskFree ?? 0)) || 0
-    );
+    const diskFree = clampInt32(body.disk_free ?? body.diskFree, 0);
     const wanStatus =
       body.wan_status === 'online' || body.wanStatus === 'online' ? 'online' : 'offline';
-    const clientCount = Math.max(
-      0,
-      Math.trunc(Number(body.client_count ?? body.connected_clients ?? body.clientCount ?? 0)) || 0
+    const clientCount = clampInt32(
+      body.client_count ?? body.connected_clients ?? body.clientCount,
+      0
     );
     const rawError = body.last_error ?? body.last_sync_error ?? body.lastError;
     const lastError =
@@ -573,7 +665,10 @@ async function dispatchApiRoute(
         getDraftStateSummary(db, account),
         getLatestHeartbeat(db),
         isAdmin(account) ? listSyncLogs(db, 5) : Promise.resolve([]),
-        listAuditLogs(db, { limit: 8 }),
+        listAuditLogs(db, {
+          limit: 8,
+          actorId: isAdmin(account) ? undefined : account.id,
+        }),
       ]);
 
     const visibleGroups =
@@ -689,17 +784,20 @@ async function dispatchApiRoute(
 
   const groupIdParam = matchSingleParam(path, '/groups/');
   if (groupIdParam && method === 'PATCH') {
+    if (!canEditGroup(account, groupIdParam)) {
+      return jsonResponse(
+        { error: 'ADMIN or MANAGER role with MANAGE permission required to edit this group' },
+        { status: 403 }
+      );
+    }
     const existing = await getGroupById(db, groupIdParam);
     if (!existing) {
       return jsonResponse({ error: 'Group not found' }, { status: 404 });
     }
-    if (!canManageGroup(account, groupIdParam)) {
-      return jsonResponse({ error: 'MANAGE permission required for this group' }, { status: 403 });
-    }
 
     const body = await readJsonBody(req);
     const nextName = typeof body.name === 'string' ? body.name.trim() : existing.name;
-    if (!nextName || nextName.length > 60) {
+    if (!nextName || nextName.length > MAX_GROUP_NAME_LENGTH) {
       return jsonResponse({ error: 'Group name is required (max 60 characters)' }, { status: 400 });
     }
 
@@ -730,7 +828,9 @@ async function dispatchApiRoute(
     }
 
     const nextDescription =
-      typeof body.description === 'string' ? body.description.trim() : existing.description;
+      typeof body.description === 'string'
+        ? body.description.trim().slice(0, MAX_GROUP_DESCRIPTION_LENGTH)
+        : existing.description;
     const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : existing.enabled;
 
     const inversePatch: Record<string, unknown> = {};
@@ -922,6 +1022,19 @@ async function dispatchApiRoute(
   }
 
   if (method === 'POST' && path === '/devices/check-duplicate') {
+    if (!canPublish(account)) {
+      return jsonResponse(
+        { error: 'MANAGE permission required to check device duplicates' },
+        { status: 403 }
+      );
+    }
+    const rl = await checkRateLimit(db, `rl:dup:${account.id}`, 60, 60);
+    if (!rl.allowed) {
+      return jsonResponse(
+        { error: 'Too many duplicate check requests. Please slow down.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
     const body = await readJsonBody(req);
     const excludeId =
       typeof body.excludeId === 'string' && body.excludeId.trim() ? body.excludeId.trim() : null;
@@ -994,14 +1107,14 @@ async function dispatchApiRoute(
         { status: 400 }
       );
     }
-    if (groupId && !(await getGroupById(db, groupId))) {
-      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
-    }
     if (!canManageGroup(account, groupId)) {
       return jsonResponse(
         { error: 'MANAGE permission required for the target group' },
         { status: 403 }
       );
+    }
+    if (groupId && !(await getGroupById(db, groupId))) {
+      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
     }
 
     const parsedRows = parseBulkImportLines(text);
@@ -1141,9 +1254,6 @@ async function dispatchApiRoute(
     if (!name) {
       return jsonResponse({ error: 'Valid ethers device name is required' }, { status: 400 });
     }
-    if (groupId && !(await getGroupById(db, groupId))) {
-      return jsonResponse({ error: 'Selected group does not exist' }, { status: 400 });
-    }
     if (!canManageGroup(account, groupId)) {
       return jsonResponse(
         {
@@ -1153,6 +1263,9 @@ async function dispatchApiRoute(
         },
         { status: 403 }
       );
+    }
+    if (groupId && !(await getGroupById(db, groupId))) {
+      return jsonResponse({ error: 'Selected group does not exist' }, { status: 400 });
     }
 
     const dupMac = await db.queryOne<Record<string, unknown>>(
@@ -1266,14 +1379,14 @@ async function dispatchApiRoute(
           : String(body.groupId)
         : existing.groupId;
 
-    if (nextGroupId && !(await getGroupById(db, nextGroupId))) {
-      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
-    }
     if (!canManageGroup(account, nextGroupId)) {
       return jsonResponse(
         { error: 'MANAGE permission required for the target group' },
         { status: 403 }
       );
+    }
+    if (nextGroupId && !(await getGroupById(db, nextGroupId))) {
+      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
     }
 
     if (nextMac !== existing.mac) {
@@ -1404,6 +1517,9 @@ async function dispatchApiRoute(
 
   // --- DRAFT, UNDO/REDO, PREVIEW, VERSIONS & PUBLISH ---
   if (method === 'GET' && path === '/config/preview') {
+    if (!canViewConfigPreview(account)) {
+      return jsonResponse({ error: 'ADMIN role required' }, { status: 403 });
+    }
     const [preview, draftState] = await Promise.all([
       getConfigPreview(db),
       getDraftStateSummary(db, account),
@@ -1420,15 +1536,21 @@ async function dispatchApiRoute(
   }
 
   if (method === 'GET' && path === '/config/versions') {
+    if (!canViewConfigPreview(account)) {
+      return jsonResponse({ error: 'ADMIN role required' }, { status: 403 });
+    }
     const versions = await listPublishedConfigVersions(db);
     return jsonWithEtag(req, { versions });
   }
 
   if (method === 'GET' && path.startsWith('/config/versions/')) {
+    if (!canViewConfigPreview(account)) {
+      return jsonResponse({ error: 'ADMIN role required' }, { status: 403 });
+    }
     const versionParam = matchSingleParam(path, '/config/versions/');
     if (versionParam) {
       const verNum = Number(versionParam);
-      if (!Number.isInteger(verNum) || verNum <= 0) {
+      if (!Number.isInteger(verNum) || verNum <= 0 || verNum > MAX_INT32) {
         return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
       }
       const found = await getPublishedConfigByVersion(db, verNum);
@@ -1462,7 +1584,7 @@ async function dispatchApiRoute(
     if (adminDenied) return adminDenied;
     const rawVersion = path.slice('/config/versions/'.length, -'/apply'.length);
     const verNum = Number(rawVersion);
-    if (!Number.isInteger(verNum) || verNum <= 0) {
+    if (!Number.isInteger(verNum) || verNum <= 0 || verNum > MAX_INT32) {
       return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
     }
     const result = await applyPublishedConfigVersion(db, account, verNum);
@@ -1514,10 +1636,12 @@ async function dispatchApiRoute(
     const body = await readJsonBody(req);
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const role: AccountRole = body.role === 'ADMIN' ? 'ADMIN' : 'MEMBER';
-    const permissions = Array.isArray(body.permissions)
-      ? (body.permissions as Array<{ groupId: string; permission: PermissionLevel }>)
-      : [];
+    const role: AccountRole = isValidAccountRole(body.role) ? body.role : 'MEMBER';
+    const permissions =
+      body.permissions === undefined ? [] : validatePermissionsArray(body.permissions);
+    if (permissions === null) {
+      return jsonResponse({ error: 'Invalid permissions payload' }, { status: 400 });
+    }
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return jsonResponse({ error: 'A valid Gmail / email address is required' }, { status: 400 });
@@ -1539,14 +1663,14 @@ async function dispatchApiRoute(
         [id, email, displayName, role, now, now]
       );
 
-      if (role === 'MEMBER') {
+      if (role !== 'ADMIN') {
         await syncMemberGroupPermissions(tx, id, permissions);
       }
 
       await writeAuditLog(tx, account, 'account.invite', 'Account', id, {
         email,
         role,
-        permissionCount: role === 'MEMBER' ? permissions.length : 0,
+        permissionCount: role !== 'ADMIN' ? permissions.length : 0,
       });
     });
 
@@ -1561,14 +1685,22 @@ async function dispatchApiRoute(
     }
 
     const body = await readJsonBody(req);
-    const nextRole: AccountRole =
-      body.role === 'ADMIN' || body.role === 'MEMBER' ? body.role : existing.role;
+    const nextRole: AccountRole = isValidAccountRole(body.role) ? body.role : existing.role;
     const nextStatus: AccountStatus =
       body.status === 'ACTIVE' || body.status === 'DISABLED' ? body.status : existing.status;
     const nextName =
       typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name;
+    const validatedPerms =
+      body.permissions === undefined ? undefined : validatePermissionsArray(body.permissions);
+    if (validatedPerms === null) {
+      return jsonResponse({ error: 'Invalid permissions payload' }, { status: 400 });
+    }
 
-    if (existing.role === 'ADMIN' && (nextRole !== 'ADMIN' || nextStatus !== 'ACTIVE')) {
+    if (
+      existing.role === 'ADMIN' &&
+      existing.status === 'ACTIVE' &&
+      (nextRole !== 'ADMIN' || nextStatus !== 'ACTIVE')
+    ) {
       const guardErr = await ensureAnotherActiveAdminExists(
         db,
         'Cannot remove or disable the last active ADMIN account'
@@ -1576,21 +1708,24 @@ async function dispatchApiRoute(
       if (guardErr) return guardErr;
     }
 
+    const shouldBumpTokenVersion =
+      nextStatus === 'DISABLED' || nextRole !== existing.role;
+
     await db.transaction(async (tx) => {
       await tx.execute(
-        'UPDATE accounts SET name = ?, role = ?, status = ?, updated_at = ? WHERE id = ?',
-        [nextName, nextRole, nextStatus, new Date().toISOString(), accountIdParam]
+        `UPDATE accounts
+         SET name = ?, role = ?, status = ?, token_version = CASE WHEN ? THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END, updated_at = ?
+         WHERE id = ?`,
+        [nextName, nextRole, nextStatus, tx.bool(shouldBumpTokenVersion), new Date().toISOString(), accountIdParam]
       );
 
-      if (Array.isArray(body.permissions)) {
+      if (validatedPerms !== undefined) {
         await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [accountIdParam]);
-        if (nextRole === 'MEMBER') {
-          await syncMemberGroupPermissions(
-            tx,
-            accountIdParam,
-            body.permissions as Array<{ groupId: string; permission: PermissionLevel }>
-          );
+        if (nextRole !== 'ADMIN') {
+          await syncMemberGroupPermissions(tx, accountIdParam, validatedPerms);
         }
+      } else if (nextRole === 'ADMIN' && existing.role !== 'ADMIN') {
+        await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [accountIdParam]);
       }
 
       await writeAuditLog(tx, account, 'account.update', 'Account', accountIdParam, {
@@ -1648,9 +1783,9 @@ async function dispatchApiRoute(
     const nextAllowAll =
       typeof body.allowAllMode === 'boolean' ? body.allowAllMode : prev.allowAllMode;
 
-    if (!nextTemplate.trim() || !nextTemplate.includes('config ')) {
+    if (!nextTemplate.trim() || !nextTemplate.includes('config ') || nextTemplate.length > MAX_TEMPLATE_LENGTH) {
       return jsonResponse(
-        { error: 'Base Firewall Template must contain valid OpenWrt UCI directives' },
+        { error: 'Base Firewall Template must contain valid OpenWrt UCI directives (max 64KB)' },
         { status: 400 }
       );
     }

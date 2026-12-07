@@ -31,7 +31,6 @@ import {
   invalidateCacheForSql,
   markClientNonCaching,
   SERVER_CACHE_TTL,
-  setCachedValue,
 } from './cache.js';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template.js';
 
@@ -283,17 +282,32 @@ export function buildPgPoolConfig(
       parsed.searchParams.delete('sslmode');
       cleanUrl = parsed.toString();
     }
+
+    const rejectUnauthorized =
+      process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false' || sslMode === 'no-verify'
+        ? false
+        : true;
+
+    return {
+      connectionString: cleanUrl,
+      ssl: isLocal || sslDisabled ? false : { rejectUnauthorized },
+      max: serverless ? 3 : 10,
+      idleTimeoutMillis: serverless ? 5_000 : 30_000,
+      connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: serverless,
+      query_timeout: 15_000,
+    };
   } catch {
     // Keep raw connectionString if URL parsing fails
   }
 
   const rejectUnauthorized =
-    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true';
+    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false';
 
   return {
     connectionString: cleanUrl,
     ssl: isLocal || sslDisabled ? false : { rejectUnauthorized },
-    max: serverless ? 5 : 10,
+    max: serverless ? 3 : 10,
     idleTimeoutMillis: serverless ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
     allowExitOnIdle: serverless,
@@ -642,29 +656,19 @@ export async function getAccountWithPermissions(
   db: DbQueryClient,
   id: string
 ): Promise<Account | null> {
-  return cachedRead(db, 'accounts', `account:id:${id}`, SERVER_CACHE_TTL.authMs, async () => {
-    const [row, permRows] = await Promise.all([
-      db.queryOne<Record<string, unknown>>('SELECT * FROM accounts WHERE id = ?', [id]),
-      db.queryAll<Record<string, unknown>>(
-        `SELECT gp.id, gp.account_id, gp.group_id, gp.permission, g.name as group_name
-         FROM group_permissions gp
-         LEFT JOIN groups g ON g.id = gp.group_id
-         WHERE gp.account_id = ?
-         ORDER BY g.name ASC`,
-        [id]
-      ),
-    ]);
-    if (!row) return null;
-    const acc = buildAccountObject(row, permRows.map(mapPermissionRow));
-    setCachedValue(
-      db,
-      'accounts',
-      `account:email:${acc.email.toLowerCase()}`,
-      acc,
-      SERVER_CACHE_TTL.authMs
-    );
-    return acc;
-  });
+  const [row, permRows] = await Promise.all([
+    db.queryOne<Record<string, unknown>>('SELECT * FROM accounts WHERE id = ?', [id]),
+    db.queryAll<Record<string, unknown>>(
+      `SELECT gp.id, gp.account_id, gp.group_id, gp.permission, g.name as group_name
+       FROM group_permissions gp
+       LEFT JOIN groups g ON g.id = gp.group_id
+       WHERE gp.account_id = ?
+       ORDER BY g.name ASC`,
+      [id]
+    ),
+  ]);
+  if (!row) return null;
+  return buildAccountObject(row, permRows.map(mapPermissionRow));
 }
 
 export async function getAccountByEmail(
@@ -672,22 +676,58 @@ export async function getAccountByEmail(
   email: string
 ): Promise<Account | null> {
   const normalized = email.trim().toLowerCase();
-  return cachedRead(
-    db,
-    'accounts',
-    `account:email:${normalized}`,
-    SERVER_CACHE_TTL.authMs,
-    async () => {
-      const row = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM accounts WHERE LOWER(email) = ?',
-        [normalized]
-      );
-      if (!row) return null;
-      const acc = await mapAccountRow(db, row);
-      setCachedValue(db, 'accounts', `account:id:${acc.id}`, acc, SERVER_CACHE_TTL.authMs);
-      return acc;
-    }
+  const row = await db.queryOne<Record<string, unknown>>(
+    'SELECT * FROM accounts WHERE LOWER(email) = ?',
+    [normalized]
   );
+  if (!row) return null;
+  return mapAccountRow(db, row);
+}
+
+export async function incrementAccountTokenVersion(
+  db: DbQueryClient,
+  accountId: string
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db.execute(
+    'UPDATE accounts SET token_version = COALESCE(token_version, 1) + 1, updated_at = ? WHERE id = ?',
+    [now, accountId]
+  );
+}
+
+export async function checkRateLimit(
+  db: DbQueryClient,
+  key: string,
+  limit: number,
+  windowSeconds: number
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const now = new Date();
+  const resetAt = new Date(now.getTime() + windowSeconds * 1000).toISOString();
+  try {
+    const row = await db.queryOne<{ count: number; reset_at: string | Date }>(
+      `INSERT INTO rate_limits (key, count, reset_at)
+       VALUES (?, 1, ?)
+       ON CONFLICT (key) DO UPDATE SET
+         count = CASE
+           WHEN rate_limits.reset_at <= NOW() THEN 1
+           ELSE rate_limits.count + 1
+         END,
+         reset_at = CASE
+           WHEN rate_limits.reset_at <= NOW() THEN EXCLUDED.reset_at
+           ELSE rate_limits.reset_at
+         END
+       RETURNING count, reset_at`,
+      [key, resetAt]
+    );
+    if (!row) return { allowed: true, retryAfterSeconds: 0 };
+    const count = Number(row.count);
+    const rowResetMs = new Date(row.reset_at).getTime();
+    const retryAfterSeconds = Math.max(1, Math.ceil((rowResetMs - now.getTime()) / 1000));
+    return { allowed: count <= limit, retryAfterSeconds };
+  } catch {
+    // Fail open if rate_limits table has not been migrated yet
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
 }
 
 function buildAccountObject(
@@ -702,6 +742,7 @@ function buildAccountObject(
     avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
     role: String(row.role) as AccountRole,
     status: String(row.status) as AccountStatus,
+    tokenVersion: row.token_version !== undefined && row.token_version !== null ? Number(row.token_version) : 1,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
     groupPermissions,
@@ -1184,7 +1225,7 @@ export async function writeAuditLog(
 
 export async function listAuditLogs(
   db: DbQueryClient,
-  options: { limit?: number; offset?: number; targetType?: string; search?: string } = {}
+  options: { limit?: number; offset?: number; targetType?: string; search?: string; actorId?: string } = {}
 ): Promise<{ items: AuditLog[]; total: number }> {
   const rawLimit = options.limit ?? 10;
   const rawOffset = options.offset ?? 0;
@@ -1192,11 +1233,16 @@ export async function listAuditLogs(
   const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0;
   const targetType = options.targetType && options.targetType !== 'ALL' ? options.targetType : 'ALL';
   const search = options.search?.trim() ?? '';
+  const actorId = options.actorId?.trim() || null;
 
   const runQuery = async (): Promise<{ items: AuditLog[]; total: number }> => {
     const conditions: string[] = [];
     const params: SqlParam[] = [];
 
+    if (actorId) {
+      conditions.push('al.actor_id = ?');
+      params.push(actorId);
+    }
     if (targetType !== 'ALL') {
       conditions.push('al.target_type = ?');
       params.push(targetType);
@@ -1251,7 +1297,7 @@ export async function listAuditLogs(
     return cachedRead(
       db,
       'auditLogs',
-      `auditlogs:recent:${limit}`,
+      `auditlogs:recent:${limit}:${actorId ?? 'all'}`,
       SERVER_CACHE_TTL.telemetryMs,
       runQuery
     );
