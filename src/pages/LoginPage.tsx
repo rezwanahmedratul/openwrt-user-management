@@ -94,9 +94,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
               Sign in
             </h1>
-            <p className="text-sm text-ink-muted">
-              Invite-only access control.
-            </p>
           </div>
 
           <button
