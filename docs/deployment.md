@@ -160,7 +160,7 @@ This project builds as **TanStack Start + Nitro** ([`vite.config.ts`](../vite.co
 
 1. Push your repository to **GitHub**, **GitLab**, or **Bitbucket**.
 2. In [vercel.com](https://vercel.com), click **Add New... → Project** and import your repo.
-3. Verify project settings (Nitro's Vercel preset configures `.output/` automatically):
+3. Verify project settings (Nitro's Vercel preset configures `.output/` automatically, and [`vercel.json`](../vercel.json) runs [`scripts/vercel-ignore.sh`](../scripts/vercel-ignore.sh) so Android/docs/CI-only commits skip Vercel builds):
    - **Framework Preset**: `Nitro` / `Other` (auto-detected)
    - **Root Directory**: `./`
    - **Build Command**: `bun run build`
@@ -194,12 +194,20 @@ vercel env add FIREBASE_PROJECT_ID production
 3. Open `https://your-project.vercel.app/api/auth/config` and confirm:
    ```json
    {
+     "app": "openwrt-access-manager",
+     "apiVersion": 1,
+     "capabilities": {
+       "mobilePkceAuth": true,
+       "slidingRefresh": true,
+       "splitLogout": true
+     },
      "firebaseConfigured": true,
      "projectId": "your-firebase-project-id",
      "databaseConfigured": true
    }
    ```
 4. Visit `https://your-project.vercel.app` and sign in with your `ADMIN_EMAIL` Google account.
+5. *(Optional)* Connect the **OpenWrt Access** Android client (see [`android/README.md`](../android/README.md)) directly to `https://your-project.vercel.app` — no separate Firebase Android SDK setup or APK rebuild is required. Android release builds on `android-v*` tags use the GitHub Actions secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) documented in [`android/README.md`](../android/README.md).
 
 > [!TIP]
 > If you update any `VITE_FIREBASE_*` variable after the first deploy, redeploy in Vercel with **Use existing Build Cache** unchecked so Vite rebuilds the client bundle.

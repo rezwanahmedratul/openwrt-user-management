@@ -29,6 +29,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 - **Invite-Only Google Sign-In & RBAC** — Unknown Google accounts are rejected (`403`).
   - **ADMIN**: Full control over **Group**s, **Ungrouped** **DEVICE**s, **Account** invites, **Group Permission**s (`VIEW` / `MANAGE`), **Base Firewall Template**, **Allow All Mode**, **Audit Log**s, **Router Heartbeat** telemetry, and version rollbacks.
   - **MEMBER**: Strictly scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with scoped draft undo/redo and publish).
+- **Native Android Client (`OpenWrt Access`)** — Open-source **Kotlin + Jetpack Compose** app under [`android/`](android/README.md) (`minSdk 30`, `targetSdk 35`, 4 GB+ RAM) with BYO-**Server Instance** Chrome Custom Tab + PKCE sign-in, 30-day sliding encrypted sessions, and split local vs. all-devices sign-out.
 - **Automated Router Sync & WAN Rollback** — [`scripts/sync-config.sh`](scripts/sync-config.sh) polls `/api/config/*`, verifies `uci` syntax and combined SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails.
 
 ---
@@ -63,7 +64,8 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 | **Backend API** | Web-standard `/api/*` server routes ([`src/routes/api/$.ts`](src/routes/api/$.ts) → [`src/server/api-handler.ts`](src/server/api-handler.ts)) powered by Nitro |
 | **Caching** | Client `localStorage` SWR + in-memory TTL cache & idle warmup ([`client-cache.ts`](src/lib/client-cache.ts), [`prefetch.ts`](src/lib/prefetch.ts)), server `DbClient` micro-cache ([`cache.ts`](src/server/cache.ts)), and strong `ETag` (`304 Not Modified`) |
 | **Database** | PostgreSQL on **Supabase** via `pg.Pool` ([`src/server/db.ts`](src/server/db.ts)) with raw parameterized SQL & RLS in [`supabase/migrations/`](supabase/migrations/) |
-| **Authentication** | **Firebase Auth** (Google Sign-In + server-side RS256 X.509 verification) + HMAC-SHA256 `HttpOnly` cookies + Bearer tokens |
+| **Authentication** | **Firebase Auth** (Google Sign-In + server-side RS256 X.509 verification) + HMAC-SHA256 `HttpOnly` cookies + Bearer tokens (including BYO-Server Android PKCE handoff) |
+| **Android Client** | Native **Kotlin + Jetpack Compose (Material 3)** ([`android/`](android/README.md)) using OkHttp, Tink AEAD, DataStore, and Chrome Custom Tabs |
 | **Router Client** | POSIX `ash` script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
 
 ---
@@ -71,12 +73,14 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 ## Project Structure
 
 ```text
+├── android/                        # Native Kotlin + Jetpack Compose Android client (OpenWrt Access)
 ├── docs/
-│   ├── adr/                        # Architecture Decision Records (ADR-0002 to ADR-0006)
+│   ├── adr/                        # Architecture Decision Records (ADR-0002 to ADR-0007)
 │   ├── deployment.md               # Step-by-step production deployment guide
 │   └── design-spec.md              # Product goals, RBAC rules, UI & caching architecture
 ├── scripts/
-│   └── sync-config.sh              # OpenWrt router polling, validation & rollback script
+│   ├── sync-config.sh              # OpenWrt router polling, validation & rollback script
+│   └── vercel-ignore.sh            # Skips Vercel web builds on Android/docs/CI-only commits
 ├── src/
 │   ├── components/                 # AppShell, Modals, MacSegmentInput, ToggleSwitch
 │   ├── lib/                        # API client, client cache, prefetch, RBAC, validators, tests
@@ -186,4 +190,5 @@ All router endpoints require `Authorization: Bearer <ROUTER_SECRET>` and bypass 
 - **[Deployment Guide](docs/deployment.md)** — Production setup for Supabase PostgreSQL, Firebase Auth, Vercel (TanStack Start + Nitro), and OpenWrt `sync-config.sh`.
 - **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety invariants, UI flows, and caching architecture.
 - **[Domain Glossary](GLOSSARY.md)** — Canonical project vocabulary.
-- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md), [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md), [Bun Runtime & Toolchain](docs/adr/0004-bun-runtime-and-toolchain.md), [Optimistic Session Boot & Prod DB Checks](docs/adr/0005-optimistic-session-boot-and-prod-db-checks.md), and [Three-Role RBAC Model](docs/adr/0006-three-role-rbac-model.md).
+- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md), [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md), [Bun Runtime & Toolchain](docs/adr/0004-bun-runtime-and-toolchain.md), [Optimistic Session Boot & Prod DB Checks](docs/adr/0005-optimistic-session-boot-and-prod-db-checks.md), [Three-Role RBAC Model](docs/adr/0006-three-role-rbac-model.md), and [Kotlin Android BYO-Server & PKCE Auth](docs/adr/0007-kotlin-android-byo-server-and-pkce-auth.md).
+- **[Android App Guide](android/README.md)** — Local `./gradlew` builds, emulator/device testing against `bun run dev`, and GitHub Actions APK/AAB release signing.
