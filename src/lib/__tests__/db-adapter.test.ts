@@ -7,6 +7,7 @@ import {
   buildPgPoolConfig,
   createDatabase,
   listAuditLogs,
+  shouldRunDbBootChecks,
   syncMemberGroupPermissions,
   translatePlaceholders,
   writeAuditLog,
@@ -125,4 +126,39 @@ test('syncMemberGroupPermissions batches group validation and multi-row insert',
   // _memory-db records SELECTs in queryLog: 1 batched IN query instead of N per-group SELECTs
   expect(db.queryLog.length).toBe(1);
   expect(db.queryLog[0]).toMatch(/^SELECT id FROM groups WHERE id IN \(/);
+});
+
+test('shouldRunDbBootChecks skips checks in production unless RUN_DB_BOOT_CHECKS=true', () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevVercel = process.env.VERCEL;
+  const prevBoot = process.env.RUN_DB_BOOT_CHECKS;
+
+  try {
+    delete process.env.RUN_DB_BOOT_CHECKS;
+    process.env.NODE_ENV = 'development';
+    delete process.env.VERCEL;
+    expect(shouldRunDbBootChecks()).toBe(true);
+
+    process.env.NODE_ENV = 'production';
+    expect(shouldRunDbBootChecks()).toBe(false);
+
+    process.env.NODE_ENV = 'development';
+    process.env.VERCEL = '1';
+    expect(shouldRunDbBootChecks()).toBe(false);
+
+    process.env.RUN_DB_BOOT_CHECKS = 'true';
+    expect(shouldRunDbBootChecks()).toBe(true);
+
+    process.env.NODE_ENV = 'development';
+    delete process.env.VERCEL;
+    process.env.RUN_DB_BOOT_CHECKS = 'false';
+    expect(shouldRunDbBootChecks()).toBe(false);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    if (prevBoot === undefined) delete process.env.RUN_DB_BOOT_CHECKS;
+    else process.env.RUN_DB_BOOT_CHECKS = prevBoot;
+  }
 });

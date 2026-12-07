@@ -37,6 +37,60 @@ const DEFAULT_DRAFT_STATE: DraftStateSummary = {
   allowAllMode: false,
 };
 
+const SESSION_CACHE_KEY = 'openwrt_session_cache';
+const SESSION_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface CachedSessionPayload {
+  account: Account;
+  draftState: DraftStateSummary;
+  cachedAt: number;
+}
+
+function readCachedSession(): CachedSessionPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedSessionPayload>;
+    if (
+      !parsed ||
+      !parsed.account?.id ||
+      !parsed.draftState ||
+      typeof parsed.cachedAt !== 'number' ||
+      Date.now() - parsed.cachedAt >= SESSION_CACHE_TTL_MS
+    ) {
+      window.localStorage.removeItem(SESSION_CACHE_KEY);
+      return null;
+    }
+    return parsed as CachedSessionPayload;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedSession(account: Account, draftState: DraftStateSummary): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: CachedSessionPayload = {
+      account,
+      draftState,
+      cachedAt: Date.now(),
+    };
+    window.localStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
+function clearCachedSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
 let sessionSnapshot: SessionSnapshot = {
   booted: false,
   account: null,
@@ -45,6 +99,7 @@ let sessionSnapshot: SessionSnapshot = {
 };
 
 let bootPromise: Promise<SessionSnapshot> | null = null;
+let revalidatePromise: Promise<void> | null = null;
 const sessionListeners = new Set<() => void>();
 
 function emitSessionChange(): void {
@@ -68,6 +123,7 @@ export function setAuthenticatedSession(
   account: Account,
   draftState: DraftStateSummary
 ): void {
+  writeCachedSession(account, draftState);
   sessionSnapshot = {
     booted: true,
     account,
@@ -80,6 +136,7 @@ export function setAuthenticatedSession(
 export function clearAuthenticatedSession(databaseError: string | null = null): void {
   cancelIdleWarmup();
   clearClientCache();
+  clearCachedSession();
   sessionSnapshot = {
     booted: true,
     account: null,
@@ -92,6 +149,7 @@ export function clearAuthenticatedSession(databaseError: string | null = null): 
 
 export function updateDraftStateSnapshot(next: DraftStateSummary): void {
   if (!sessionSnapshot.account) return;
+  writeCachedSession(sessionSnapshot.account, next);
   sessionSnapshot = {
     ...sessionSnapshot,
     draftState: next,
@@ -99,8 +157,39 @@ export function updateDraftStateSnapshot(next: DraftStateSummary): void {
   emitSessionChange();
 }
 
+function revalidateSessionInBackground(): void {
+  if (revalidatePromise) return;
+  revalidatePromise = api
+    .getSessionStatus()
+    .then((res) => {
+      if (res.authenticated && res.account && res.draftState) {
+        setAuthenticatedSession(res.account, res.draftState);
+      } else if (res.databaseConfigured !== false) {
+        clearAuthenticatedSession(res.databaseError ?? null);
+      }
+    })
+    .catch(() => {
+      // Keep optimistic session on transient network errors; API 401 still redirects via handleLoaderError
+    })
+    .finally(() => {
+      revalidatePromise = null;
+    });
+}
+
 export async function ensureSessionBooted(): Promise<SessionSnapshot> {
   if (sessionSnapshot.booted) {
+    return sessionSnapshot;
+  }
+  const cached = readCachedSession();
+  if (cached) {
+    sessionSnapshot = {
+      booted: true,
+      account: cached.account,
+      draftState: cached.draftState,
+      databaseError: null,
+    };
+    emitSessionChange();
+    revalidateSessionInBackground();
     return sessionSnapshot;
   }
   if (!bootPromise) {
@@ -108,6 +197,7 @@ export async function ensureSessionBooted(): Promise<SessionSnapshot> {
       .getSessionStatus()
       .then((res) => {
         if (res.authenticated && res.account && res.draftState) {
+          writeCachedSession(res.account, res.draftState);
           sessionSnapshot = {
             booted: true,
             account: res.account,
@@ -115,6 +205,7 @@ export async function ensureSessionBooted(): Promise<SessionSnapshot> {
             databaseError: null,
           };
         } else {
+          clearCachedSession();
           sessionSnapshot = {
             booted: true,
             account: null,
@@ -213,6 +304,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Ignore storage failures
     }
   }, [theme]);
+
+  // Redirect to /login if background session revalidation invalidates an optimistic session
+  useEffect(() => {
+    if (!session.booted || session.account) return;
+    if (router.state.location.pathname === '/login') return;
+    void router.navigate({ to: '/login', replace: true });
+  }, [router, session.account, session.booted]);
 
   // Background revalidation on window focus when authenticated (throttled to 60s, skipped right after local mutations)
   useEffect(() => {

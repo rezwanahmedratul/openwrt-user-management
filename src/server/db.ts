@@ -342,6 +342,14 @@ function createPostgresClient(pool: Pool): DbClient {
   return dbClient;
 }
 
+export function shouldRunDbBootChecks(): boolean {
+  const explicit = process.env.RUN_DB_BOOT_CHECKS?.trim().toLowerCase();
+  if (explicit === 'true' || explicit === '1') return true;
+  if (explicit === 'false' || explicit === '0') return false;
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  return !isProd;
+}
+
 export async function createDatabase(connectionUrl?: string): Promise<DbClient> {
   const pgUrl = (connectionUrl ?? process.env.DATABASE_URL ?? '').trim();
   if (!pgUrl) {
@@ -380,42 +388,44 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
   const client = createPostgresClient(pool);
 
   try {
-    const bootStatus = await client.queryOne<{
-      accounts_table: string | null;
-      has_actor_label: boolean;
-      has_snapshot_json: boolean;
-    }>(
-      `SELECT
-         to_regclass('public.accounts')::text AS accounts_table,
-         EXISTS (
-           SELECT 1 FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name = 'audit_logs' AND column_name = 'actor_label'
-         ) AS has_actor_label,
-         EXISTS (
-           SELECT 1 FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name = 'published_configs' AND column_name = 'snapshot_json'
-         ) AS has_snapshot_json`
-    );
-
-    if (!bootStatus?.accounts_table) {
-      throw new Error(
-        'PostgreSQL connected, but schema tables are missing. Run supabase/migrations/0001_initial_schema.sql in the Supabase SQL Editor first.'
+    if (shouldRunDbBootChecks()) {
+      const bootStatus = await client.queryOne<{
+        accounts_table: string | null;
+        has_actor_label: boolean;
+        has_snapshot_json: boolean;
+      }>(
+        `SELECT
+           to_regclass('public.accounts')::text AS accounts_table,
+           EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'audit_logs' AND column_name = 'actor_label'
+           ) AS has_actor_label,
+           EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'published_configs' AND column_name = 'snapshot_json'
+           ) AS has_snapshot_json`
       );
-    }
 
-    if (!bootStatus.has_actor_label) {
-      await ensureHistoryPreserveSchema(client);
-    }
-    if (!bootStatus.has_snapshot_json) {
-      await ensureDraftAndSnapshotSchema(client);
-    }
+      if (!bootStatus?.accounts_table) {
+        throw new Error(
+          'PostgreSQL connected, but schema tables are missing. Run supabase/migrations/0001_initial_schema.sql in the Supabase SQL Editor first.'
+        );
+      }
 
-    await Promise.all([
-      ensureBootstrapAdmin(client),
-      ensureRouterSettingsRow(client),
-      ensureBaselineConfigIntegrity(client),
-    ]);
-    console.log('Connected to PostgreSQL database');
+      if (!bootStatus.has_actor_label) {
+        await ensureHistoryPreserveSchema(client);
+      }
+      if (!bootStatus.has_snapshot_json) {
+        await ensureDraftAndSnapshotSchema(client);
+      }
+
+      await Promise.all([
+        ensureBootstrapAdmin(client),
+        ensureRouterSettingsRow(client),
+        ensureBaselineConfigIntegrity(client),
+      ]);
+      console.log('Connected to PostgreSQL database');
+    }
     return client;
   } catch (err) {
     await client.close().catch(() => undefined);
