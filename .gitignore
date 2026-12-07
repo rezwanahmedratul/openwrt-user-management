@@ -8,3 +8,12 @@ node_modules/
 .tanstack/
 dist/
 example/
+android/.gradle/
+android/.idea/
+android/local.properties
+android/build/
+android/app/build/
+android/.cxx/
+android/*.iml
+android/*.jks
+android/*.keystore
