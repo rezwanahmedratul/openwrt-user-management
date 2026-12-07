@@ -9,8 +9,7 @@ This guide covers everything needed to deploy **OpenWrt Access Manager** to prod
 1. [Architecture Overview](#1-architecture-overview)
 2. [Step 1 — Set Up Supabase PostgreSQL](#2-step-1--set-up-supabase-postgresql)
 3. [Step 2 — Set Up Google Authentication](#3-step-2--set-up-google-authentication)
-   - [Part A: Active App Auth (Firebase Google Sign-In)](#part-a-active-app-auth-firebase-google-sign-in)
-   - [Part B: Supabase Google OAuth (Optional Reference)](#part-b-supabase-google-oauth-optional-reference)
+   - [Firebase Google Sign-In](#firebase-google-sign-in)
 4. [Step 3 — Environment Secrets & Key Reference](#4-step-3--environment-secrets--key-reference)
 5. [Step 4 — Deploy to Vercel](#5-step-4--deploy-to-vercel)
 6. [Step 5 — Configure OpenWrt Router Sync (`sync-config.sh`)](#6-step-5--configure-openwrt-router-sync-sync-configsh)
@@ -92,7 +91,7 @@ This guide covers everything needed to deploy **OpenWrt Access Manager** to prod
 
 ## 3. Step 2 — Set Up Google Authentication
 
-### Part A: Active App Auth (Firebase Google Sign-In)
+### Firebase Google Sign-In
 
 The app authenticates users via **Firebase Authentication (Google OAuth)** on the client and verifies Firebase ID tokens against Google's public X.509 certificates (`https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com`)—no Firebase Admin service account private key is needed.
 
@@ -115,18 +114,6 @@ The app authenticates users via **Firebase Authentication (Google OAuth)** on th
 5. **Invite-Only Access & Bootstrap Admin**:
    - Unknown Google accounts return `403 Access denied`.
    - Set `ADMIN_EMAIL` to your primary Google address; `ensureBootstrapAdminForLogin` in `POST /api/auth/session` automatically provisions/promotes it to `ADMIN` + `ACTIVE` when you sign in (with zero cold-start overhead). Invite additional accounts from **Settings → Accounts & Permissions** in the web UI.
-
-### Part B: Supabase Google OAuth (Optional Reference)
-
-> [!NOTE]
-> The current codebase uses **Firebase Auth** (Part A) for sign-in and **Supabase** strictly for PostgreSQL. Only follow this section if you later decide to migrate authentication into Supabase Auth.
-
-1. In [console.cloud.google.com](https://console.cloud.google.com), configure **APIs & Services → OAuth consent screen** (add `supabase.co` and your Vercel domain under Authorized domains, and scopes `email`, `profile`, `openid`).
-2. Create an **OAuth client ID** (`Web application`) with:
-   - **Authorized JavaScript origins**: `http://localhost:3000`, `https://your-project.vercel.app`, `https://<YOUR_SUPABASE_PROJECT_REF>.supabase.co`
-   - **Authorized redirect URIs**: `https://<YOUR_SUPABASE_PROJECT_REF>.supabase.co/auth/v1/callback`
-3. In **Supabase Dashboard → Authentication → Providers → Google**, enable Google and paste the Client ID & Secret.
-4. In **Supabase Dashboard → Authentication → URL Configuration**, set **Site URL** to `https://your-project.vercel.app` and add `http://localhost:3000/**` and `https://your-project.vercel.app/**` to **Redirect URLs**.
 
 ---
 
