@@ -278,6 +278,7 @@ export interface AppContextValue {
   setDraftState: (next: DraftStateSummary) => void;
   onAuthenticated: (account: Account, draftState: DraftStateSummary) => Promise<void>;
   onSignOut: () => Promise<void>;
+  onSignOutAll: () => Promise<void>;
   onUndo: () => Promise<void>;
   onRedo: () => Promise<void>;
   onPublish: () => Promise<void>;
@@ -422,18 +423,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [router]
   );
 
-  const onSignOut = useCallback(async () => {
-    try {
-      await api.logout();
-    } catch {
-      // Clear local session regardless of network outcome
-    }
-    void import('./firebase').then((m) => m.signOutFirebase()).catch(() => undefined);
-    setAuthToken(null);
-    clearAuthenticatedSession();
-    router.clearCache();
-    await router.navigate({ to: '/login', replace: true });
-  }, [router]);
+  const finishSignOut = useCallback(
+    async (signOutRequest: () => Promise<void>) => {
+      try {
+        await signOutRequest();
+      } catch {
+        // Clear local session regardless of network outcome
+      }
+      void import('./firebase').then((m) => m.signOutFirebase()).catch(() => undefined);
+      setAuthToken(null);
+      clearAuthenticatedSession();
+      router.clearCache();
+      await router.navigate({ to: '/login', replace: true });
+    },
+    [router]
+  );
+
+  const onSignOut = useCallback(() => finishSignOut(() => api.logout()), [finishSignOut]);
+
+  const onSignOutAll = useCallback(() => finishSignOut(() => api.logoutAll()), [finishSignOut]);
 
   const onUndo = useCallback(async () => {
     setBusyAction('undo');
@@ -557,6 +565,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDraftState,
       onAuthenticated,
       onSignOut,
+      onSignOutAll,
       onUndo,
       onRedo,
       onPublish,
@@ -573,6 +582,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onPublish,
       onRedo,
       onSignOut,
+      onSignOutAll,
       onUndo,
       session.account,
       session.booted,

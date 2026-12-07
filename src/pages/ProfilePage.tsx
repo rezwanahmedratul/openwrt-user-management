@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { LogOut, Moon, Sun } from 'lucide-react';
-import { isAdmin } from '../lib/rbac';
+import { LogOut, Moon, ShieldOff, Sun } from 'lucide-react';
+import { isAdmin, isManager } from '../lib/rbac';
 import type { Account } from '../lib/types';
 
 interface ProfilePageProps {
@@ -8,6 +8,7 @@ interface ProfilePageProps {
   theme: 'dark' | 'light';
   onSetTheme: (next: 'dark' | 'light') => void;
   onSignOut: () => Promise<void>;
+  onSignOutAll: () => Promise<void>;
 }
 
 export const ProfilePage: React.FC<ProfilePageProps> = ({
@@ -15,18 +16,32 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   theme,
   onSetTheme,
   onSignOut,
+  onSignOutAll,
 }) => {
   const admin = isAdmin(account);
-  const [signingOut, setSigningOut] = useState(false);
+  const manager = isManager(account);
+  const [signingOut, setSigningOut] = useState<'local' | 'all' | null>(null);
+  const [confirmSignOutAll, setConfirmSignOutAll] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const handleSignOutClick = async () => {
     if (signingOut) return;
-    setSigningOut(true);
+    setSigningOut('local');
     try {
       await onSignOut();
     } finally {
-      setSigningOut(false);
+      setSigningOut(null);
+    }
+  };
+
+  const handleSignOutAllClick = async () => {
+    if (signingOut) return;
+    setSigningOut('all');
+    try {
+      await onSignOutAll();
+    } finally {
+      setSigningOut(null);
+      setConfirmSignOutAll(false);
     }
   };
 
@@ -68,7 +83,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </div>
           </div>
           <div className="text-xs font-medium text-ink-subtle shrink-0">
-            {admin ? 'Admin' : 'Member'}
+            {admin ? 'Admin' : manager ? 'Manager' : 'Member'}
           </div>
         </div>
 
@@ -124,17 +139,57 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         </div>
 
         {/* Sign Out */}
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-ink">Session</h2>
-          <button
-            type="button"
-            disabled={signingOut}
-            onClick={() => void handleSignOutClick()}
-            className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-45 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-            <span>{signingOut ? 'Signing out…' : 'Sign Out'}</span>
-          </button>
+        <div className="p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-medium text-ink">Session</h2>
+              <p className="text-xs text-ink-muted">
+                Sign out clears this browser only. Sign out all revokes every browser and Android
+                session immediately.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={signingOut !== null}
+                onClick={() => void handleSignOutClick()}
+                className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-45 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                <span>{signingOut === 'local' ? 'Signing out…' : 'Sign Out'}</span>
+              </button>
+              {!confirmSignOutAll ? (
+                <button
+                  type="button"
+                  disabled={signingOut !== null}
+                  onClick={() => setConfirmSignOutAll(true)}
+                  className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-status-err hover:bg-surface-hover disabled:opacity-45 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <ShieldOff className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                  <span>Sign Out All Devices</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={signingOut !== null}
+                    onClick={() => void handleSignOutAllClick()}
+                    className="flex-1 sm:flex-initial h-11 sm:h-9 px-4 rounded-xl bg-status-err text-white text-sm sm:text-xs font-semibold hover:opacity-90 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    {signingOut === 'all' ? 'Revoking…' : 'Confirm Revoke All'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={signingOut !== null}
+                    onClick={() => setConfirmSignOutAll(false)}
+                    className="h-11 sm:h-9 px-3 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-ink"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </section>
     </div>

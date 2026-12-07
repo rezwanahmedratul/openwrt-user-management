@@ -101,6 +101,13 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export interface AuthConfigResponse {
+  app?: string;
+  apiVersion?: number;
+  capabilities?: {
+    mobilePkceAuth?: boolean;
+    slidingRefresh?: boolean;
+    splitLogout?: boolean;
+  };
   firebaseConfigured: boolean;
   projectId: string;
   databaseConfigured?: boolean;
@@ -108,8 +115,14 @@ export interface AuthConfigResponse {
 
 export interface SessionResponse {
   token: string;
+  expiresAt?: string;
   account: Account;
   draftState: DraftStateSummary;
+}
+
+export interface MobileAuthCodeResponse {
+  code: string;
+  expiresIn: number;
 }
 
 export interface DashboardResponse {
@@ -152,9 +165,24 @@ export const api = {
     return res;
   },
 
+  createMobileAuthCode: (idToken: string, codeChallenge: string) =>
+    apiFetch<MobileAuthCodeResponse>('/api/auth/mobile-code', {
+      method: 'POST',
+      body: JSON.stringify({ idToken, codeChallenge }),
+    }),
+
   logout: async () => {
     try {
       await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setAuthToken(null);
+      clearClientCache();
+    }
+  },
+
+  logoutAll: async () => {
+    try {
+      await apiFetch<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' });
     } finally {
       setAuthToken(null);
       clearClientCache();

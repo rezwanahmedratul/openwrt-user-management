@@ -37,6 +37,29 @@ export async function signInWithGoogle(): Promise<{
   };
 }
 
+export async function signInWithGoogleRedirect(): Promise<void> {
+  const { auth, authMod } = await loadFirebaseAuth();
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  await authMod.signInWithRedirect(auth, provider);
+}
+
+export async function consumeGoogleRedirectResult(): Promise<{
+  idToken: string;
+  email: string | null;
+  displayName: string | null;
+} | null> {
+  const { auth, authMod } = await loadFirebaseAuth();
+  const credential = await authMod.getRedirectResult(auth);
+  if (!credential?.user) return null;
+  const idToken = await credential.user.getIdToken(true);
+  return {
+    idToken,
+    email: credential.user.email,
+    displayName: credential.user.displayName,
+  };
+}
+
 export async function signOutFirebase(): Promise<void> {
   if (!firebaseInitialized) return;
   try {
