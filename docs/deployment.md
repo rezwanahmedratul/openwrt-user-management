@@ -132,18 +132,16 @@ openssl rand -hex 32
 | `SESSION_SECRET` | Server Secret | **Yes (Prod)** | `openssl rand -hex 32` (≥ 16 chars). Required when `NODE_ENV=production` or `VERCEL=1`. |
 | `ROUTER_SECRET` | Server Secret | **Yes** | `openssl rand -hex 32`. Must match `ROUTER_SECRET` on your OpenWrt router. |
 | `ADMIN_EMAIL` | Server Config | Recommended | Comma-separated Google/Gmail address(es), auto-provisioned/promoted to `ADMIN` on Google sign-in (and on dev boot). |
-| `VITE_FIREBASE_API_KEY` | Client (Build) | Optional\* | Firebase Web App `apiKey`. |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | Optional\* | Firebase Web App `authDomain`. |
-| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | Optional\* | Firebase Web App `projectId`. |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | Optional\* | Firebase Web App `storageBucket`. |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | Optional\* | Firebase Web App `messagingSenderId`. |
-| `VITE_FIREBASE_APP_ID` | Client (Build) | Optional\* | Firebase Web App `appId`. |
-| `FIREBASE_PROJECT_ID` | Server Config | Optional\* | Firebase Project ID for server-side RS256 token verification. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
+| `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes** | Firebase Web App `apiKey`. |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes** | Firebase Web App `authDomain`. |
+| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes** | Firebase Web App `projectId`. |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | **Yes** | Firebase Web App `storageBucket`. |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | **Yes** | Firebase Web App `messagingSenderId`. |
+| `VITE_FIREBASE_APP_ID` | Client (Build) | **Yes** | Firebase Web App `appId`. |
+| `FIREBASE_PROJECT_ID` | Server Config | Optional | Firebase Project ID for server-side RS256 token verification. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
 | `ENABLE_DEV_AUTH` | Server (Local) | Optional | Local dev only: set `true` with `NODE_ENV=development` to allow `"Sign in as Admin (Dev)"`. Never set in production. |
 | `RUN_DB_BOOT_CHECKS` | Server Config | Optional | Set `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
 | `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server Config | Optional | Set `true` to enforce strict TLS certificate verification for remote PostgreSQL connections. |
-
-> \* [`src/lib/firebase.ts`](../src/lib/firebase.ts) and [`src/server/firebase-verify.ts`](../src/server/firebase-verify.ts) include fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). Override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` for your own Firebase project.
 
 > [!WARNING]
 > **Vite Build-Time Variable Rule:**

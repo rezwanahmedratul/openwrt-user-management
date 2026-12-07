@@ -10,7 +10,7 @@ const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
 });
 
 const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
-const PROJECT_ID = 'REDACTED_FIREBASE_PROJECT_ID';
+const PROJECT_ID = 'test-firebase-project';
 const KID = 'test-key-1';
 
 function mintJwt(
@@ -73,6 +73,6 @@ test('verifyFirebaseIdToken rejects tampered signature, wrong audience, wrong is
   if (!mismatch.ok) {
     expect(mismatch.code).toBe('project_mismatch');
     expect(mismatch.reason).toMatch(/client-proj/);
-    expect(mismatch.reason).toMatch(/REDACTED_FIREBASE_PROJECT_ID/);
+    expect(mismatch.reason).toMatch(/test-firebase-project/);
   }
 });

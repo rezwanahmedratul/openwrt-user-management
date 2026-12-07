@@ -151,19 +151,17 @@ All variables are declared in [`.env.example`](.env.example).
 | `SESSION_SECRET` | Server | **Yes (Prod)** | Secret (min 16 chars) signing HMAC-SHA256 `owrt_session` cookies (`openssl rand -hex 32`). Required when `NODE_ENV=production` or `VERCEL=1`. |
 | `ROUTER_SECRET` | Server + Router | **Yes** | Bearer token protecting `/api/config/*` router sync endpoints (`openssl rand -hex 32`). |
 | `ADMIN_EMAIL` | Server | Recommended | Comma-separated Google email(s) automatically provisioned/promoted to `ADMIN` + `ACTIVE` on Google sign-in (and on dev boot). |
-| `VITE_FIREBASE_API_KEY` | Client (Build) | Optional\* | Firebase Web App `apiKey`. |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | Optional\* | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
-| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | Optional\* | Firebase Web App `projectId`. |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | Optional\* | Firebase Web App `storageBucket`. |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | Optional\* | Firebase Web App `messagingSenderId`. |
-| `VITE_FIREBASE_APP_ID` | Client (Build) | Optional\* | Firebase Web App `appId`. |
-| `FIREBASE_PROJECT_ID` | Server | Optional\* | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
+| `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes** | Firebase Web App `apiKey`. |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes** | Firebase Web App `authDomain` (`<project-id>.firebaseapp.com`). |
+| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes** | Firebase Web App `projectId`. |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | **Yes** | Firebase Web App `storageBucket`. |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | **Yes** | Firebase Web App `messagingSenderId`. |
+| `VITE_FIREBASE_APP_ID` | Client (Build) | **Yes** | Firebase Web App `appId`. |
+| `FIREBASE_PROJECT_ID` | Server | Optional | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
 | `ENABLE_DEV_AUTH` | Server | Optional | Local dev only: set to `true` alongside `NODE_ENV=development` to allow `"Sign in as Admin (Dev)"`. |
 | `RUN_DB_BOOT_CHECKS` | Server | Optional | Set to `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
 | `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server | Optional | Defaults to `true` for non-Supabase remote hosts and `false` for Supabase Pooler hosts unless `DATABASE_CA_CERT`, `sslmode=verify-full`/`verify-ca`, or `true` is set. |
 | `DATABASE_CA_CERT` | Server | Optional | PEM-encoded CA certificate (supports `\n` escapes) for strict TLS verification against Supabase or custom PostgreSQL CAs. |
-
-> \* [`src/lib/firebase.ts`](src/lib/firebase.ts) and [`src/server/firebase-verify.ts`](src/server/firebase-verify.ts) include fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). Override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` for your own deployment.
 
 ---
 

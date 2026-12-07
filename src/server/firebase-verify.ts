@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 
-export const DEFAULT_FIREBASE_PROJECT_ID = 'REDACTED_FIREBASE_PROJECT_ID';
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -25,13 +24,9 @@ export function getFirebaseProjectId(): string {
     process.env.VITE_FIREBASE_PROJECT_ID?.trim();
   if (configured) return configured;
 
-  const isProduction = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
-  if (isProduction) {
-    throw new Error(
-      'FIREBASE_PROJECT_ID (or VITE_FIREBASE_PROJECT_ID) must be configured in production.'
-    );
-  }
-  return DEFAULT_FIREBASE_PROJECT_ID;
+  throw new Error(
+    'FIREBASE_PROJECT_ID (or VITE_FIREBASE_PROJECT_ID) must be configured.'
+  );
 }
 
 async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
