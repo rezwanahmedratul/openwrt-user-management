@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Clock,
@@ -9,15 +9,24 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
-import { BulkImportModal } from '../components/BulkImportModal';
-import { DeviceModal } from '../components/DeviceModal';
-import { GroupModal } from '../components/GroupModal';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { api, ApiError } from '../lib/api-client';
 import { formatScheduleSummary } from '../lib/format';
-import { canManageGroup, isAdmin } from '../lib/rbac';
+import { canEditGroup, canManageGroup, isAdmin } from '../lib/rbac';
 import type { Account, Device, DraftStateSummary, Group } from '../lib/types';
+import { useDialogA11y, useIsMobile } from '../lib/ui-hooks';
+
+const BulkImportModal = lazy(() =>
+  import('../components/BulkImportModal').then((m) => ({ default: m.BulkImportModal }))
+);
+const DeviceModal = lazy(() =>
+  import('../components/DeviceModal').then((m) => ({ default: m.DeviceModal }))
+);
+const GroupModal = lazy(() =>
+  import('../components/GroupModal').then((m) => ({ default: m.GroupModal }))
+);
 
 interface DevicesPageProps {
   account: Account;
@@ -60,9 +69,19 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
+  const [devicePendingDelete, setDevicePendingDelete] = useState<Device | null>(null);
+  const isMobile = useIsMobile();
+  const deferredSearch = useDeferredValue(search);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
   const [groupsExpanded, setGroupsExpanded] = useState(false);
   const [groupQuery, setGroupQuery] = useState('');
   const [busyDeviceIds, setBusyDeviceIds] = useState<Set<string>>(() => new Set());
+  useDialogA11y(
+    Boolean(devicePendingDelete),
+    () => setDevicePendingDelete(null),
+    deleteDialogRef,
+    devicePendingDelete ? busyDeviceIds.has(devicePendingDelete.id) : false
+  );
   const pendingToggleOpsRef = useRef(0);
   const deviceQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const deviceSeqRef = useRef<Map<string, number>>(new Map());
@@ -86,7 +105,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   }, [initialGroupFilter]);
 
   const filteredDevices = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return devices.filter((d) => {
       if (selectedGroup === 'UNGROUPED' && d.groupId !== null) return false;
       if (
@@ -104,7 +123,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
       }
       return true;
     });
-  }, [devices, selectedGroup, statusFilter, search]);
+  }, [devices, selectedGroup, statusFilter, deferredSearch]);
 
   const ungroupedCount = useMemo(
     () => devices.filter((d) => d.groupId === null).length,
@@ -414,7 +433,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                             label={`Enable group ${group.name}`}
                             size="sm"
                           />
-                          {manageable && (
+                          {canEditGroup(account, group.id) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -534,23 +553,36 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         {filteredDevices.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm text-ink-muted">No devices found.</p>
-            {canManageAny && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingDevice(null);
-                  setDeviceModalOpen(true);
-                }}
-                className="h-11 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-xs font-semibold"
-              >
-                Add Device
-              </button>
-            )}
+            <div className="flex items-center justify-center gap-2">
+              {(selectedGroup !== 'ALL' || statusFilter !== 'all' || search.trim() !== '') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedGroup('ALL');
+                    setStatusFilter('all');
+                    setSearch('');
+                  }}
+                  className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
+                >
+                  Clear filters
+                </button>
+              )}
+              {canManageAny && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingDevice(null);
+                    setDeviceModalOpen(true);
+                  }}
+                  className="h-11 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-xs font-semibold"
+                >
+                  Add Device
+                </button>
+              )}
+            </div>
           </div>
-        ) : (
-          <>
-            {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+        ) : !isMobile ? (
+          <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-hairline bg-surface-2/60 text-xs text-ink-muted">
@@ -611,7 +643,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void handleDeleteDevice(device)}
+                                onClick={() => setDevicePendingDelete(device)}
                                 aria-label={`Remove ${device.name}`}
                                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-err hover:bg-surface-hover disabled:opacity-35 transition-colors"
                               >
@@ -627,10 +659,9 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                   })}
                 </tbody>
               </table>
-            </div>
-
-            {/* Mobile Native App Rows */}
-            <div className="md:hidden divide-y divide-hairline">
+          </div>
+        ) : (
+            <div className="divide-y divide-hairline">
               {filteredDevices.map((device) => {
                 const manageable = canManageGroup(account, device.groupId);
                 const busy = busyDeviceIds.has(device.id);
@@ -683,7 +714,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleDeleteDevice(device)}
+                          onClick={() => setDevicePendingDelete(device)}
                           className="h-10 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-status-err active:bg-surface-hover disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -695,46 +726,120 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                 );
               })}
             </div>
-          </>
         )}
       </section>
 
-      <DeviceModal
-        open={deviceModalOpen}
-        device={editingDevice}
-        groups={groups}
-        existingDevices={devices}
-        account={account}
-        defaultGroupId={selectedGroup}
-        onClose={() => setDeviceModalOpen(false)}
-        onSaved={async (msg) => {
-          onNotify(msg);
-          await onInvalidate();
-        }}
-      />
+      {devicePendingDelete && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => {
+              if (!busyDeviceIds.has(devicePendingDelete.id)) {
+                setDevicePendingDelete(null);
+              }
+            }}
+            aria-hidden="true"
+          />
+          <div
+            ref={deleteDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-device-title"
+            className="relative z-10 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl float-surface p-5 sm:p-6 pb-safe-sheet space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="delete-device-title" className="text-base font-semibold text-ink">
+                  Remove device?
+                </h2>
+                <p className="text-xs font-mono text-ink-subtle mt-0.5">
+                  {devicePendingDelete.name} · {devicePendingDelete.mac}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyDeviceIds.has(devicePendingDelete.id)}
+                onClick={() => setDevicePendingDelete(null)}
+                aria-label="Close remove confirmation"
+                className="h-9 w-9 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-surface-hover"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="text-xs text-ink-muted">
+              This removes the device from your draft configuration. You can still undo it from Draft History before publishing.
+            </p>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyDeviceIds.has(devicePendingDelete.id)}
+                onClick={() => setDevicePendingDelete(null)}
+                className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyDeviceIds.has(devicePendingDelete.id)}
+                onClick={() => {
+                  const target = devicePendingDelete;
+                  setDevicePendingDelete(null);
+                  void handleDeleteDevice(target);
+                }}
+                className="h-11 sm:h-9 px-4 rounded-xl bg-status-err text-white text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+              >
+                Remove Device
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-      <BulkImportModal
-        open={bulkModalOpen}
-        groups={groups}
-        account={account}
-        defaultGroupId={selectedGroup}
-        onClose={() => setBulkModalOpen(false)}
-        onImported={async (msg) => {
-          onNotify(msg);
-          await onInvalidate();
-        }}
-      />
+      <Suspense fallback={null}>
+        {deviceModalOpen && (
+          <DeviceModal
+            open={deviceModalOpen}
+            device={editingDevice}
+            groups={groups}
+            existingDevices={devices}
+            account={account}
+            defaultGroupId={selectedGroup}
+            onClose={() => setDeviceModalOpen(false)}
+            onSaved={async (msg) => {
+              onNotify(msg);
+              await onInvalidate();
+            }}
+          />
+        )}
 
-      <GroupModal
-        open={groupModalOpen}
-        group={editingGroup}
-        canDelete={admin}
-        onClose={() => setGroupModalOpen(false)}
-        onSaved={async (msg) => {
-          onNotify(msg);
-          await onInvalidate();
-        }}
-      />
+        {bulkModalOpen && (
+          <BulkImportModal
+            open={bulkModalOpen}
+            groups={groups}
+            account={account}
+            defaultGroupId={selectedGroup}
+            onClose={() => setBulkModalOpen(false)}
+            onImported={async (msg) => {
+              onNotify(msg);
+              await onInvalidate();
+            }}
+          />
+        )}
+
+        {groupModalOpen && (
+          <GroupModal
+            open={groupModalOpen}
+            group={editingGroup}
+            canDelete={admin}
+            onClose={() => setGroupModalOpen(false)}
+            onSaved={async (msg) => {
+              onNotify(msg);
+              await onInvalidate();
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

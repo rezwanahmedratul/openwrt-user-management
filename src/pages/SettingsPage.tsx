@@ -1,9 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Pencil, Plus, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
-import { AccountModal } from '../components/AccountModal';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { api, ApiError } from '../lib/api-client';
 import type { Account, DraftStateSummary, Group, RouterSettings } from '../lib/types';
+import { useDialogA11y, useIsMobile } from '../lib/ui-hooks';
+
+const AccountModal = lazy(() =>
+  import('../components/AccountModal').then((m) => ({ default: m.AccountModal }))
+);
+
+function formatRoleLabel(role: Account['role']): string {
+  if (role === 'ADMIN') return 'Admin';
+  if (role === 'MANAGER') return 'Manager';
+  return 'Member';
+}
 
 interface SettingsPageProps {
   currentAccount: Account;
@@ -18,9 +28,8 @@ interface SettingsPageProps {
   onInvalidate: () => Promise<void>;
 }
 
-function summarizeGroupAccess(acc: Account, groups: Group[]): string {
+function summarizeGroupAccess(acc: Account, groupNameMap: Map<string, string>): string {
   if (acc.role === 'ADMIN') return 'All groups';
-  const groupNameMap = new Map(groups.map((g) => [g.id, g.name]));
   const activePerms = acc.groupPermissions.filter(
     (p) => (p.permission === 'VIEW' || p.permission === 'MANAGE') && groupNameMap.has(p.groupId)
   );
@@ -67,6 +76,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null);
   const [accountPendingDelete, setAccountPendingDelete] = useState<Account | null>(null);
+  const [pendingAllowAll, setPendingAllowAll] = useState<boolean | null>(null);
+  const isMobile = useIsMobile();
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+  const allowAllDialogRef = useRef<HTMLDivElement>(null);
+
+  const groupNameMap = useMemo(
+    () => new Map(groups.map((g) => [g.id, g.name])),
+    [groups]
+  );
 
   useEffect(() => {
     setAccounts(initialData.accounts);
@@ -78,16 +96,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   }, [initialData]);
 
-  useEffect(() => {
-    if (!accountPendingDelete) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && deletingAccountId !== accountPendingDelete.id) {
-        setAccountPendingDelete(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [accountPendingDelete, deletingAccountId]);
+  useDialogA11y(
+    Boolean(accountPendingDelete),
+    () => setAccountPendingDelete(null),
+    deleteDialogRef,
+    Boolean(accountPendingDelete && deletingAccountId === accountPendingDelete.id)
+  );
+  useDialogA11y(
+    pendingAllowAll !== null,
+    () => setPendingAllowAll(null),
+    allowAllDialogRef
+  );
 
   const activeAdminCount = useMemo(
     () => accounts.filter((a) => a.role === 'ADMIN' && a.status === 'ACTIVE').length,
@@ -199,7 +218,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </span>
           <ToggleSwitch
             checked={settings.allowAllMode}
-            onChange={(next) => handleToggleAllowAll(next)}
+            onChange={(next) => setPendingAllowAll(next)}
             label="Toggle Allow All Mode"
           />
         </div>
@@ -247,10 +266,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
         {filteredAccounts.length === 0 ? (
           <div className="p-8 text-center text-xs text-ink-muted">No matching accounts.</div>
-        ) : (
-          <>
-            {/* Desktop Accounts Table */}
-            <div className="hidden md:block overflow-x-auto">
+        ) : !isMobile ? (
+          <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-hairline bg-surface-2/60 text-ink-muted">
@@ -276,7 +293,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           <div className="font-mono text-[11px] text-ink-subtle">{acc.email}</div>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap text-ink">
-                          {acc.role === 'ADMIN' ? 'Admin' : 'Member'}
+                          {formatRoleLabel(acc.role)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span
@@ -288,7 +305,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           </span>
                         </td>
                         <td className="py-3 px-4 text-ink-muted max-w-xs truncate">
-                          {summarizeGroupAccess(acc, groups)}
+                          {summarizeGroupAccess(acc, groupNameMap)}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
@@ -326,10 +343,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   })}
                 </tbody>
               </table>
-            </div>
-
-            {/* Mobile Account Cards */}
-            <div className="md:hidden divide-y divide-hairline">
+          </div>
+        ) : (
+            <div className="divide-y divide-hairline">
               {filteredAccounts.map((acc) => {
                 const isSelf = acc.id === currentAccount.id;
                 const isLastActiveAdmin =
@@ -372,7 +388,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       <span className="font-medium text-ink">
-                        {acc.role === 'ADMIN' ? 'Admin' : 'Member'}
+                        {formatRoleLabel(acc.role)}
                       </span>
                       <span aria-hidden="true" className="text-ink-subtle">
                         ·
@@ -388,14 +404,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         ·
                       </span>
                       <span className="text-ink-muted truncate">
-                        {summarizeGroupAccess(acc, groups)}
+                        {summarizeGroupAccess(acc, groupNameMap)}
                       </span>
                     </div>
                   </div>
                 );
               })}
             </div>
-          </>
         )}
       </section>
 
@@ -441,18 +456,80 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      <AccountModal
-        open={accountModalOpen}
-        account={editingAccount}
-        currentAccountId={currentAccount.id}
-        activeAdminCount={activeAdminCount}
-        groups={groups}
-        onClose={() => setAccountModalOpen(false)}
-        onSaved={async (message) => {
-          onNotify(message);
-          await onInvalidate();
-        }}
-      />
+      <Suspense fallback={null}>
+        {accountModalOpen && (
+          <AccountModal
+            open={accountModalOpen}
+            account={editingAccount}
+            currentAccountId={currentAccount.id}
+            activeAdminCount={activeAdminCount}
+            groups={groups}
+            onClose={() => setAccountModalOpen(false)}
+            onSaved={async (message) => {
+              onNotify(message);
+              await onInvalidate();
+            }}
+          />
+        )}
+      </Suspense>
+
+      {/* Allow All Mode Confirmation Modal */}
+      {pendingAllowAll !== null && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setPendingAllowAll(null)}
+            aria-hidden="true"
+          />
+          <div
+            ref={allowAllDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="allow-all-confirm-title"
+            className="relative z-10 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl float-surface p-5 sm:p-6 pb-safe-sheet space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h2 id="allow-all-confirm-title" className="text-base font-semibold text-ink">
+                {pendingAllowAll ? 'Enable Allow All Mode?' : 'Disable Allow All Mode?'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPendingAllowAll(null)}
+                aria-label="Close confirmation"
+                className="h-9 w-9 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-surface-hover"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              {pendingAllowAll
+                ? 'When published, all LAN devices will bypass allowlists and receive unrestricted internet access.'
+                : 'When published, internet access will return to per-device and group schedule allowlists.'}
+            </p>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingAllowAll(null)}
+                className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = pendingAllowAll;
+                  setPendingAllowAll(null);
+                  handleToggleAllowAll(next);
+                }}
+                className="h-11 sm:h-9 px-4 rounded-xl bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover"
+              >
+                {pendingAllowAll ? 'Enable Allow All' : 'Disable Allow All'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Account Deletion Confirmation Modal */}
       {accountPendingDelete && (
@@ -467,6 +544,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             aria-hidden="true"
           />
           <div
+            ref={deleteDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-account-title"

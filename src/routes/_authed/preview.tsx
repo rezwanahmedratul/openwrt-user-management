@@ -1,13 +1,19 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 import { api } from '../../lib/api-client';
 import {
   handleLoaderError,
   updateDraftStateSnapshot,
   useAppContext,
 } from '../../lib/app-context';
+import { canViewConfigPreview } from '../../lib/rbac';
 import { PreviewPage } from '../../pages/PreviewPage';
 
 export const Route = createFileRoute('/_authed/preview')({
+  beforeLoad: ({ context }) => {
+    if (!canViewConfigPreview(context.account)) {
+      throw redirect({ to: '/', replace: true });
+    }
+  },
   loader: async () => {
     try {
       const [preview, versionsRes] = await Promise.all([

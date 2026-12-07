@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api-client';
 import { CACHE_KEYS, getClientCacheAnyAge } from '../lib/client-cache';
 import { canManageGroup, formatDuplicateResult, isAdmin } from '../lib/rbac';
 import type { Account, Device, DuplicateCheckResponse, Group } from '../lib/types';
+import { useDialogA11y } from '../lib/ui-hooks';
 import { macToOctets, normalizeMac, parseSmartPaste, sanitizeEthersName } from '../lib/validators';
 import { MacSegmentInput, type MacSegmentInputHandle } from './MacSegmentInput';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -43,6 +44,8 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
   const [checkingDup, setCheckingDup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(open, onClose, dialogRef, submitting);
 
   useEffect(() => {
     if (!open) return;
@@ -54,10 +57,14 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     } else {
       setOctets(['', '', '', '', '', '']);
       setRawName('');
-      const initialGroup =
-        defaultGroupId && defaultGroupId !== 'ALL' && defaultGroupId !== 'UNGROUPED'
-          ? defaultGroupId
-          : manageableGroups[0]?.id ?? '';
+      const hasManageableDefault =
+        defaultGroupId &&
+        defaultGroupId !== 'ALL' &&
+        defaultGroupId !== 'UNGROUPED' &&
+        manageableGroups.some((g) => g.id === defaultGroupId);
+      const initialGroup = hasManageableDefault
+        ? defaultGroupId
+        : manageableGroups[0]?.id ?? '';
       setGroupId(initialGroup);
       setEnabled(true);
     }
@@ -289,10 +296,14 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
       <div
         className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
-        onClick={onClose}
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
         aria-hidden="true"
       />
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="device-modal-title"
@@ -383,7 +394,7 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
               autoComplete="off"
               className="w-full h-12 sm:h-10 rounded-xl border border-hairline-strong bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-subtle focus:border-brand transition-colors"
             />
-            {(sanitizedName || (rawName.trim() && sanitizedName && rawName.trim() !== sanitizedName)) && (
+            {(rawName.trim() || sanitizedName) && (
               <div className="min-h-4 flex flex-wrap items-center justify-between gap-2 text-xs">
                 {sanitizedName ? (
                   dupStatus?.name ? (
@@ -402,7 +413,9 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
                     <span className="text-ink-subtle">Checking…</span>
                   )
                 ) : (
-                  <span />
+                  <span className="text-status-err">
+                    Name must include at least one letter or number
+                  </span>
                 )}
                 {rawName.trim() && sanitizedName && rawName.trim() !== sanitizedName && (
                   <span className="font-mono text-ink-subtle">{sanitizedName}</span>

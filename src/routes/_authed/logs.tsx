@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { api } from '../../lib/api-client';
 import { handleLoaderError, useAppContext } from '../../lib/app-context';
@@ -68,6 +69,24 @@ function LogsRouteComponent() {
   const limit = search.limit ?? DEFAULT_LIMIT;
   const page = search.page ?? 1;
 
+  const handleFilterChange = useCallback(
+    (next: { targetType?: string; search?: string; limit?: number; page?: number }) => {
+      const nextLimit = next.limit ?? limit;
+      const nextPage = next.page ?? 1;
+      void navigate({
+        search: {
+          targetType:
+            next.targetType && next.targetType !== 'ALL' ? next.targetType : undefined,
+          search: next.search?.trim() ? next.search : undefined,
+          limit: nextLimit !== DEFAULT_LIMIT ? nextLimit : undefined,
+          page: nextPage > 1 ? nextPage : undefined,
+        },
+        replace: true,
+      });
+    },
+    [limit, navigate]
+  );
+
   return (
     <LogsPage
       data={data}
@@ -75,20 +94,7 @@ function LogsRouteComponent() {
       search={search.search ?? ''}
       limit={limit}
       page={page}
-      onFilterChange={(next) => {
-        const nextLimit = next.limit ?? limit;
-        const nextPage = next.page ?? 1;
-        void navigate({
-          search: {
-            targetType:
-              next.targetType && next.targetType !== 'ALL' ? next.targetType : undefined,
-            search: next.search?.trim() ? next.search : undefined,
-            limit: nextLimit !== DEFAULT_LIMIT ? nextLimit : undefined,
-            page: nextPage > 1 ? nextPage : undefined,
-          },
-          replace: true,
-        });
-      }}
+      onFilterChange={handleFilterChange}
       onNotify={notify}
     />
   );

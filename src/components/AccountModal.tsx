@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, ShieldCheck, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
+import { useDialogA11y } from '../lib/ui-hooks';
 import type {
   Account,
   AccountRole,
@@ -56,6 +57,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [groupFilter, setGroupFilter] = useState<'all' | 'assigned'>('all');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
 
   useEffect(() => {
     if (!open) return;
@@ -64,29 +68,20 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setName(account.name);
       setRole(account.role);
       setStatus(account.status);
-      setPerms(buildInitialPerms(account, groups));
+      setPerms(buildInitialPerms(account, groupsRef.current));
     } else {
       setEmail('');
       setName('');
       setRole('MEMBER');
       setStatus('ACTIVE');
-      setPerms(buildInitialPerms(null, groups));
+      setPerms(buildInitialPerms(null, groupsRef.current));
     }
     setGroupQuery('');
     setGroupFilter('all');
     setError(null);
-  }, [open, account, groups]);
+  }, [open, account]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, submitting, onClose]);
+  useDialogA11y(open, onClose, dialogRef, submitting);
 
   const assignedCount = useMemo(
     () =>
@@ -129,7 +124,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setError(null);
     try {
       const permissions =
-        role === 'MEMBER'
+        role !== 'ADMIN'
           ? Object.entries(perms)
               .filter(([, level]) => level === 'VIEW' || level === 'MANAGE')
               .map(([groupId, permission]) => ({
@@ -181,6 +176,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       />
 
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="account-modal-title"
@@ -269,8 +266,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   onChange={(e) => setRole(e.target.value as AccountRole)}
                   className="w-full h-11 sm:h-9 rounded-xl border border-hairline-strong bg-canvas px-3 text-sm sm:text-xs text-ink disabled:opacity-50"
                 >
-                  <option value="MEMBER">Member</option>
-                  <option value="ADMIN">Admin</option>
+                  <option value="MEMBER">Member (Devices only)</option>
+                  <option value="MANAGER">Manager (Devices &amp; Groups)</option>
+                  <option value="ADMIN">Admin (Full access)</option>
                 </select>
               </div>
 
@@ -426,6 +424,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                                     <button
                                       key={opt.value}
                                       type="button"
+                                      aria-pressed={active}
                                       onClick={() =>
                                         setPerms((prev) => ({ ...prev, [g.id]: opt.value }))
                                       }

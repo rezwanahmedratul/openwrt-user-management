@@ -142,7 +142,11 @@ export const LogsPage: React.FC<LogsPageProps> = ({
                     : 'border-hairline bg-surface text-ink-muted hover:text-ink hover:bg-surface-hover'
                 }`}
               >
-                {filter.value === 'ALL' ? `All (${total})` : filter.label}
+                {filter.value === 'ALL'
+                  ? targetType === 'ALL'
+                    ? `All (${total})`
+                    : 'All'
+                  : filter.label}
               </button>
             );
           })}

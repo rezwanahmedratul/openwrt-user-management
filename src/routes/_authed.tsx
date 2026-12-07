@@ -16,7 +16,11 @@ export const Route = createFileRoute('/_authed')({
 
 function AuthedPendingShell() {
   return (
-    <div className="min-h-screen bg-canvas text-ink flex items-center justify-center">
+    <div
+      role="status"
+      aria-label="Loading application"
+      className="min-h-screen bg-canvas text-ink flex items-center justify-center"
+    >
       <div className="h-5 w-5 rounded-full border-2 border-hairline-strong border-t-ink animate-spin" />
     </div>
   );

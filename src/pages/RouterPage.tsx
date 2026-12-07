@@ -77,12 +77,13 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   };
 
   const setupSnippet = `chmod +x /root/sync-config.sh
+chmod 600 /root/openwrt-sync-env.sh
 
 # /etc/crontabs/root
-*/5 * * * * /root/sync-config.sh >> /tmp/sync-config.log 2>&1
+*/5 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
 
 # Test heartbeat
-/root/sync-config.sh heartbeat`;
+. /root/openwrt-sync-env.sh && /root/sync-config.sh heartbeat`;
 
   const handleCopySnippet = async () => {
     try {

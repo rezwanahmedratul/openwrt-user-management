@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { diffLines } from 'diff';
 import {
   AlertTriangle,
@@ -17,6 +17,7 @@ import {
   prefetchConfigVersionsTab,
   scheduleIdle,
 } from '../lib/prefetch';
+import { useDialogA11y } from '../lib/ui-hooks';
 import { canPublish, isAdmin } from '../lib/rbac';
 import type {
   Account,
@@ -160,6 +161,13 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
   const baselineVersionNumber = inspectedVersion?.version ?? data.published?.version ?? 0;
   const isComparingHistorical =
     inspectedVersion !== null && inspectedVersion.version !== liveVersionNumber;
+  const applyDialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(
+    Boolean(confirmApplyMeta),
+    () => setConfirmApplyMeta(null),
+    applyDialogRef,
+    busyAction === 'apply'
+  );
 
   const activeFile: FileTab = activeTab === 'ethers' ? 'ethers' : lastConfigTab;
 
@@ -249,9 +257,12 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
     previousPublished,
   ]);
 
+  const shouldComputeDiff =
+    activeTab !== 'versions' && (viewMode === 'unified' || viewMode === 'split');
+
   const diffRows = useMemo(
-    () => buildUnifiedRows(compareOldText, compareNewText),
-    [compareOldText, compareNewText]
+    () => (shouldComputeDiff ? buildUnifiedRows(compareOldText, compareNewText) : []),
+    [shouldComputeDiff, compareOldText, compareNewText]
   );
 
   const stats = useMemo(() => {
@@ -721,6 +732,8 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({
             aria-hidden="true"
           />
           <div
+            ref={applyDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={`Apply config v${confirmApplyMeta.version}`}

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import type { Group, Weekday } from '../lib/types';
-import { ALL_WEEKDAYS } from '../lib/validators';
+import { useDialogA11y } from '../lib/ui-hooks';
+import { ALL_WEEKDAYS, validateGroupSchedule } from '../lib/validators';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface GroupModalProps {
@@ -31,6 +32,8 @@ export const GroupModal: React.FC<GroupModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(open, onClose, dialogRef, submitting);
 
   useEffect(() => {
     if (!open) return;
@@ -84,6 +87,17 @@ export const GroupModal: React.FC<GroupModalProps> = ({
       setError('Group name is required.');
       return;
     }
+    const scheduleCheck = validateGroupSchedule({
+      startDate: startDate.trim() || null,
+      stopDate: stopDate.trim() || null,
+      startTime: startTime.trim() || null,
+      stopTime: stopTime.trim() || null,
+      weekdays,
+    });
+    if (!scheduleCheck.valid) {
+      setError(scheduleCheck.error ?? 'Invalid schedule.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -131,10 +145,14 @@ export const GroupModal: React.FC<GroupModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
       <div
         className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
-        onClick={onClose}
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
         aria-hidden="true"
       />
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="group-modal-title"

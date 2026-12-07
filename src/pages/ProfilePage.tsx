@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { LogOut, Moon, Sun } from 'lucide-react';
 import { isAdmin } from '../lib/rbac';
 import type { Account } from '../lib/types';
@@ -17,6 +17,18 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onSignOut,
 }) => {
   const admin = isAdmin(account);
+  const [signingOut, setSigningOut] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const handleSignOutClick = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await onSignOut();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -28,11 +40,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         {/* Identity */}
         <div className="p-5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            {account.avatarUrl ? (
+            {account.avatarUrl && !avatarFailed ? (
               <img
                 src={account.avatarUrl}
                 alt={account.name}
                 referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
                 className="h-12 w-12 rounded-full border border-hairline object-cover shrink-0"
               />
             ) : (
@@ -115,11 +128,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           <h2 className="text-sm font-medium text-ink">Session</h2>
           <button
             type="button"
-            onClick={() => void onSignOut()}
-            className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            disabled={signingOut}
+            onClick={() => void handleSignOutClick()}
+            className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-45 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
             <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-            <span>Sign Out</span>
+            <span>{signingOut ? 'Signing out…' : 'Sign Out'}</span>
           </button>
         </div>
       </section>

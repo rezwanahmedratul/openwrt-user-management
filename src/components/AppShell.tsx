@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Link, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   ChevronRight,
@@ -23,6 +23,7 @@ import { api, ApiError } from '../lib/api-client';
 import { formatRelativeTime } from '../lib/format';
 import { prefetchDraftActions, prefetchMoreRoutes } from '../lib/prefetch';
 import { canPublish, isAdmin } from '../lib/rbac';
+import { useDialogA11y } from '../lib/ui-hooks';
 import type { Account, DraftActionListItem, DraftStateSummary } from '../lib/types';
 
 export type RoutePath =
@@ -45,7 +46,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Overview', shortLabel: 'Home', icon: LayoutGrid },
   { to: '/devices', label: 'Devices', shortLabel: 'Devices', icon: Wifi },
-  { to: '/preview', label: 'Config', shortLabel: 'Config', icon: FileDiff },
+  { to: '/preview', label: 'Config', shortLabel: 'Config', icon: FileDiff, adminOnly: true },
   { to: '/router', label: 'Router', shortLabel: 'Router', icon: Router, adminOnly: true },
   { to: '/logs', label: 'Audit Log', shortLabel: 'Logs', icon: ScrollText, adminOnly: true },
   { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, adminOnly: true },
@@ -98,9 +99,16 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [draftDrawerOpen, setDraftDrawerOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [draftActions, setDraftActions] = useState<DraftActionListItem[]>([]);
   const [loadingDraftActions, setLoadingDraftActions] = useState(false);
   const [draftDrawerError, setDraftDrawerError] = useState<string | null>(null);
+  const moreSheetRef = useRef<HTMLDivElement>(null);
+  const draftDrawerRef = useRef<HTMLDivElement>(null);
+  const closeMoreSheet = useCallback(() => setMoreSheetOpen(false), []);
+  const closeDraftDrawer = useCallback(() => setDraftDrawerOpen(false), []);
+  useDialogA11y(moreSheetOpen, closeMoreSheet, moreSheetRef);
+  useDialogA11y(draftDrawerOpen, closeDraftDrawer, draftDrawerRef);
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
@@ -256,11 +264,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             title={`${account.name} (${account.email})`}
             className="w-full flex items-center justify-center lg:justify-start gap-2.5 p-1.5 lg:p-2 rounded-xl hover:bg-surface-hover transition-colors"
           >
-            {account.avatarUrl ? (
+            {account.avatarUrl && !avatarFailed ? (
               <img
                 src={account.avatarUrl}
                 alt={account.name}
                 referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
                 className="h-8 w-8 rounded-full object-cover shrink-0 border border-hairline"
               />
             ) : (
@@ -288,6 +297,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             aria-hidden="true"
           />
           <div
+            ref={moreSheetRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="More options"
@@ -297,11 +308,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-3 min-w-0">
-                {account.avatarUrl ? (
+                {account.avatarUrl && !avatarFailed ? (
                   <img
                     src={account.avatarUrl}
                     alt={account.name}
                     referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
                     className="h-10 w-10 rounded-full object-cover border border-hairline shrink-0"
                   />
                 ) : (
@@ -488,7 +500,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           {/* Mobile Top Right Controls */}
-          <div className="flex md:hidden items-center gap-1.5 shrink-0">
+          <div className="flex md:hidden items-center gap-1 shrink-0">
             {hasDraftActions && (
               <button
                 type="button"
@@ -498,9 +510,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                 onTouchStart={() => prefetchDraftActions()}
                 title="View draft history"
                 aria-label="View draft action history"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
               >
-                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                <History className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
 
@@ -510,9 +522,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => void onUndo()}
               title={undoTitle}
               aria-label="Undo draft change"
-              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+              className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
             >
-              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Undo2 className="h-4 w-4" aria-hidden="true" />
             </button>
 
             <button
@@ -521,9 +533,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => void onRedo()}
               title={redoTitle}
               aria-label="Redo draft change"
-              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+              className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
             >
-              <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Redo2 className="h-4 w-4" aria-hidden="true" />
             </button>
 
             {publishAllowed && draftState.hasUnpublishedChanges && (
@@ -532,7 +544,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 disabled={busyAction !== null}
                 onClick={() => void onPublish()}
                 aria-label="Publish draft changes"
-                className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover active:scale-95 disabled:opacity-40 transition-all whitespace-nowrap shrink-0"
+                className="h-10 px-2.5 inline-flex items-center gap-1 rounded-lg bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover active:scale-95 disabled:opacity-40 transition-all whitespace-nowrap shrink-0"
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{busyAction === 'publish' ? '…' : 'Publish'}</span>
@@ -544,7 +556,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors shrink-0"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors shrink-0"
               >
                 {theme === 'dark' ? (
                   <Sun className="h-4 w-4" aria-hidden="true" />
@@ -565,6 +577,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               aria-hidden="true"
             />
             <div
+              ref={draftDrawerRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-label="Draft action history"
@@ -696,7 +710,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm rounded-2xl float-surface px-4 py-3 flex items-center justify-between gap-3 text-xs"
+            className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm rounded-2xl float-surface px-4 py-3 flex items-center justify-between gap-3 text-xs"
           >
             <span
               className={

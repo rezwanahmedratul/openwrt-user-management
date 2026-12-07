@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import { canManageGroup, isAdmin } from '../lib/rbac';
 import type { Account, BulkImportParsedLine, Group } from '../lib/types';
+import { useDialogA11y } from '../lib/ui-hooks';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface BulkImportModalProps {
@@ -34,16 +35,22 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   const [report, setReport] = useState<BulkImportParsedLine[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(open, onClose, dialogRef, loading);
 
   useEffect(() => {
     if (!open) return;
     setText('');
     setReport(null);
     setError(null);
-    const initialGroup =
-      defaultGroupId && defaultGroupId !== 'ALL' && defaultGroupId !== 'UNGROUPED'
-        ? defaultGroupId
-        : manageableGroups[0]?.id ?? '';
+    const hasManageableDefault =
+      defaultGroupId &&
+      defaultGroupId !== 'ALL' &&
+      defaultGroupId !== 'UNGROUPED' &&
+      manageableGroups.some((g) => g.id === defaultGroupId);
+    const initialGroup = hasManageableDefault
+      ? defaultGroupId
+      : manageableGroups[0]?.id ?? '';
     setGroupId(initialGroup);
     setEnabled(true);
   }, [open, defaultGroupId]);
@@ -106,10 +113,14 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
       <div
         className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
-        onClick={onClose}
+        onClick={() => {
+          if (!loading) onClose();
+        }}
         aria-hidden="true"
       />
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="bulk-import-title"
