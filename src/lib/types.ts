@@ -1,4 +1,4 @@
-export type AccountRole = 'ADMIN' | 'MEMBER';
+export type AccountRole = 'ADMIN' | 'MANAGER' | 'MEMBER';
 export type AccountStatus = 'ACTIVE' | 'DISABLED';
 export type PermissionLevel = 'VIEW' | 'MANAGE';
 export type SyncStatus = 'applied' | 'failed' | 'rolled_back';
@@ -21,6 +21,7 @@ export interface Account {
   avatarUrl: string | null;
   role: AccountRole;
   status: AccountStatus;
+  tokenVersion?: number;
   createdAt: string;
   updatedAt: string;
   groupPermissions: GroupPermission[];

@@ -1,4 +1,23 @@
-import type { Weekday } from './types.js';
+import type { AccountRole, Weekday } from './types.js';
+
+export const MAX_INT32 = 2_147_483_647;
+export const MAX_GROUP_NAME_LENGTH = 60;
+export const MAX_GROUP_DESCRIPTION_LENGTH = 500;
+export const MAX_TEMPLATE_LENGTH = 65_536;
+export const MAX_SYNC_ERROR_LENGTH = 1_000;
+
+export function isValidAccountRole(value: unknown): value is AccountRole {
+  return value === 'ADMIN' || value === 'MANAGER' || value === 'MEMBER';
+}
+
+export function clampInt32(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const int = Math.trunc(num);
+  if (int < 0) return 0;
+  if (int > MAX_INT32) return MAX_INT32;
+  return int;
+}
 
 export const ALL_WEEKDAYS: readonly Weekday[] = [
   'Mon',
@@ -216,6 +235,17 @@ export interface ValidatedSchedule {
   weekdays: Weekday[];
 }
 
+function isValidCalendarDate(dateStr: string): boolean {
+  if (!DATE_RE.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 export function validateGroupSchedule(input: GroupScheduleInput): {
   valid: boolean;
   error?: string;
@@ -226,17 +256,17 @@ export function validateGroupSchedule(input: GroupScheduleInput): {
   const startTime = input.startTime?.trim() || null;
   const stopTime = input.stopTime?.trim() || null;
 
-  if (startDate && !DATE_RE.test(startDate)) {
+  if (startDate && !isValidCalendarDate(startDate)) {
     return {
       valid: false,
-      error: 'Start date must be YYYY-MM-DD',
+      error: 'Start date must be a valid YYYY-MM-DD calendar date',
       value: { startDate: null, stopDate: null, startTime: null, stopTime: null, weekdays: [] },
     };
   }
-  if (stopDate && !DATE_RE.test(stopDate)) {
+  if (stopDate && !isValidCalendarDate(stopDate)) {
     return {
       valid: false,
-      error: 'Stop date must be YYYY-MM-DD',
+      error: 'Stop date must be a valid YYYY-MM-DD calendar date',
       value: { startDate: null, stopDate: null, startTime: null, stopTime: null, weekdays: [] },
     };
   }

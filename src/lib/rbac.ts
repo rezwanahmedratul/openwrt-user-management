@@ -4,6 +4,14 @@ export function isAdmin(account: Pick<Account, 'role'>): boolean {
   return account.role === 'ADMIN';
 }
 
+export function isManager(account: Pick<Account, 'role'>): boolean {
+  return account.role === 'MANAGER';
+}
+
+export function canViewConfigPreview(account: Pick<Account, 'role'>): boolean {
+  return account.role === 'ADMIN';
+}
+
 export function getAccessibleGroupIds(account: Pick<Account, 'role' | 'groupPermissions'>): string[] | 'ALL' {
   if (account.role === 'ADMIN') return 'ALL';
   return account.groupPermissions.map((p) => p.groupId);
@@ -34,6 +42,20 @@ export function canManageGroup(
   return account.groupPermissions.some(
     (p) => p.groupId === groupId && p.permission === 'MANAGE'
   );
+}
+
+/**
+ * Only ADMIN and MANAGER (with MANAGE permission on the target group) may edit
+ * Group metadata (name, description, schedule). MEMBER is restricted to managing
+ * DEVICEs within assigned MANAGE groups.
+ */
+export function canEditGroup(
+  account: Pick<Account, 'role' | 'groupPermissions'>,
+  groupId: string | null
+): boolean {
+  if (account.role === 'ADMIN') return true;
+  if (account.role !== 'MANAGER') return false;
+  return canManageGroup(account, groupId);
 }
 
 export function canPublish(account: Pick<Account, 'role' | 'groupPermissions'>): boolean {
