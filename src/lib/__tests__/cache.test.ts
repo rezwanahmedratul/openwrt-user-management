@@ -10,6 +10,7 @@ import {
   clearClientCache,
   getClientCacheEntry,
   setClientCacheEntry,
+  subscribeCacheRevalidation,
 } from '../client-cache';
 import type { Device, DraftStateSummary, Group } from '../types';
 import { createInMemoryTestDb } from './_memory-db';
@@ -247,5 +248,68 @@ test('GET /api/config/version bypasses server publishedMeta cache so router poll
   } finally {
     process.env.ROUTER_SECRET = prevSecret;
     await db.close();
+  }
+});
+
+test('client cache serves persisted localStorage data immediately and revalidates in background', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const memStorage = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() {
+      return memStorage.size;
+    },
+    key: (i: number) => Array.from(memStorage.keys())[i] ?? null,
+    getItem: (k: string) => memStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memStorage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memStorage.delete(k);
+    },
+    clear: () => {
+      memStorage.clear();
+    },
+  };
+
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+  try {
+    clearClientCache();
+    // Seed persisted cache as if from an earlier session
+    memStorage.set(
+      'openwrt_cc:dashboard',
+      JSON.stringify({ data: { version: 'stale' }, fetchedAt: Date.now() - 60_000 })
+    );
+
+    let revalidated = 0;
+    const unsub = subscribeCacheRevalidation(() => {
+      revalidated += 1;
+    });
+
+    const immediate = await cachedClientFetch('dashboard', 20_000, async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return { version: 'fresh' };
+    });
+    expect(immediate).toEqual({ version: 'stale' });
+
+    // Wait for background revalidation to finish
+    await new Promise((r) => setTimeout(r, 35));
+    expect(revalidated).toBe(1);
+    expect(getClientCacheEntry('dashboard')).toEqual({ version: 'fresh' });
+
+    // Subsequent call within TTL returns fresh memory cache without triggering revalidation
+    const cachedFresh = await cachedClientFetch('dashboard', 20_000, async () => ({
+      version: 'should-not-run',
+    }));
+    expect(cachedFresh).toEqual({ version: 'fresh' });
+    expect(revalidated).toBe(1);
+
+    unsub();
+  } finally {
+    clearClientCache();
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   }
 });

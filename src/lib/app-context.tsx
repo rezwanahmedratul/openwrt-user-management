@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { redirect, useRouter } from '@tanstack/react-router';
 import { api, ApiError, getLastMutationAt, setAuthToken } from './api-client';
-import { clearClientCache } from './client-cache';
+import { clearClientCache, subscribeCacheRevalidation } from './client-cache';
 import { signOutFirebase } from './firebase';
 import { cancelIdleWarmup, startIdleWarmup } from './prefetch';
 import type { Account, DraftStateSummary } from './types';
@@ -304,6 +304,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Ignore storage failures
     }
   }, [theme]);
+
+  // Re-render active route when a stale-while-revalidate background fetch updates cache
+  useEffect(() => {
+    return subscribeCacheRevalidation(() => {
+      void router.invalidate();
+    });
+  }, [router]);
 
   // Redirect to /login if background session revalidation invalidates an optimistic session
   useEffect(() => {

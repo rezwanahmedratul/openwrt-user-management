@@ -31,12 +31,112 @@ interface CacheEntry<T = unknown> {
   ttlMs: number | null;
 }
 
+const PERSISTED_CACHE_PREFIX = 'openwrt_cc:';
+const PERSISTED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 const store = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<unknown>>();
 const generationMap = new Map<string, number>();
+const revalidationListeners = new Set<() => void>();
+
+export function subscribeCacheRevalidation(listener: () => void): () => void {
+  revalidationListeners.add(listener);
+  return () => {
+    revalidationListeners.delete(listener);
+  };
+}
+
+function emitCacheRevalidated(): void {
+  for (const listener of revalidationListeners) {
+    listener();
+  }
+}
 
 function isBrowser(): boolean {
   return typeof window !== 'undefined';
+}
+
+function getStorage(): Storage | null {
+  if (!isBrowser()) return null;
+  try {
+    return typeof window.localStorage !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPersistableKey(key: string): boolean {
+  return !key.startsWith('dupcheck:');
+}
+
+function readPersistedEntry<T>(key: string): T | undefined {
+  if (!isPersistableKey(key)) return undefined;
+  const storage = getStorage();
+  if (!storage) return undefined;
+  try {
+    const raw = storage.getItem(PERSISTED_CACHE_PREFIX + key);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { data?: T; fetchedAt?: number };
+    if (
+      !parsed ||
+      typeof parsed.fetchedAt !== 'number' ||
+      Date.now() - parsed.fetchedAt >= PERSISTED_MAX_AGE_MS
+    ) {
+      storage.removeItem(PERSISTED_CACHE_PREFIX + key);
+      return undefined;
+    }
+    return parsed.data as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePersistedEntry<T>(key: string, data: T, fetchedAt: number): void {
+  if (!isPersistableKey(key)) return;
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(
+      PERSISTED_CACHE_PREFIX + key,
+      JSON.stringify({ data, fetchedAt })
+    );
+  } catch {
+    // Ignore quota or restricted storage errors
+  }
+}
+
+function removePersistedEntry(key: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(PERSISTED_CACHE_PREFIX + key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function removePersistedByPrefix(prefix: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    const fullPrefix = PERSISTED_CACHE_PREFIX + prefix;
+    const toRemove: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k && k.startsWith(fullPrefix)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      storage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearPersistedEntries(): void {
+  removePersistedByPrefix('');
 }
 
 export function getClientCacheEntry<T>(key: string): T | undefined {
@@ -52,16 +152,18 @@ export function getClientCacheEntry<T>(key: string): T | undefined {
 
 export function getClientCacheAnyAge<T>(key: string): T | undefined {
   if (!isBrowser()) return undefined;
-  return store.get(key)?.data as T | undefined;
+  return store.get(key)?.data as T | undefined ?? readPersistedEntry<T>(key);
 }
 
 export function setClientCacheEntry<T>(key: string, data: T, ttlMs: number | null): void {
   if (!isBrowser()) return;
+  const fetchedAt = Date.now();
   store.set(key, {
     data,
-    fetchedAt: Date.now(),
+    fetchedAt,
     ttlMs,
   });
+  writePersistedEntry(key, data, fetchedAt);
 }
 
 export function deleteClientCacheByPrefix(prefix: string): void {
@@ -77,6 +179,7 @@ export function deleteClientCacheByPrefix(prefix: string): void {
       inFlight.delete(key);
     }
   }
+  removePersistedByPrefix(prefix);
 }
 
 export function invalidateClientCacheKeys(keys: readonly string[]): void {
@@ -88,6 +191,7 @@ export function invalidateClientCacheKeys(keys: readonly string[]): void {
       store.delete(key);
       inFlight.delete(key);
       generationMap.set(key, (generationMap.get(key) ?? 0) + 1);
+      removePersistedEntry(key);
     }
   }
 }
@@ -96,6 +200,7 @@ export function clearClientCache(): void {
   store.clear();
   inFlight.clear();
   generationMap.clear();
+  clearPersistedEntries();
 }
 
 export async function cachedClientFetch<T>(
@@ -110,6 +215,29 @@ export async function cachedClientFetch<T>(
   const hit = getClientCacheEntry<T>(key);
   if (hit !== undefined) {
     return hit;
+  }
+
+  const persisted = readPersistedEntry<T>(key);
+  if (persisted !== undefined) {
+    if (!inFlight.has(key)) {
+      const genAtStart = generationMap.get(key) ?? 0;
+      const bg = fetcher()
+        .then((data) => {
+          if ((generationMap.get(key) ?? 0) === genAtStart) {
+            setClientCacheEntry(key, data, ttlMs);
+            emitCacheRevalidated();
+          }
+          return data;
+        })
+        .catch(() => persisted)
+        .finally(() => {
+          if (inFlight.get(key) === bg) {
+            inFlight.delete(key);
+          }
+        });
+      inFlight.set(key, bg);
+    }
+    return persisted;
   }
 
   const existing = inFlight.get(key) as Promise<T> | undefined;

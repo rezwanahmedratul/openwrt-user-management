@@ -1,11 +1,3 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
-
 const firebaseConfig = {
   apiKey:
     import.meta.env.VITE_FIREBASE_API_KEY ||
@@ -26,20 +18,25 @@ const firebaseConfig = {
     'REDACTED_FIREBASE_APP_ID',
 };
 
-export const firebaseApp =
-  getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-
-export const firebaseAuth = getAuth(firebaseApp);
-
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+async function loadFirebaseAuth() {
+  const [{ getApp, getApps, initializeApp }, authMod] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/auth'),
+  ]);
+  const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  const auth = authMod.getAuth(app);
+  return { auth, authMod };
+}
 
 export async function signInWithGoogle(): Promise<{
   idToken: string;
   email: string | null;
   displayName: string | null;
 }> {
-  const credential = await signInWithPopup(firebaseAuth, googleProvider);
+  const { auth, authMod } = await loadFirebaseAuth();
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const credential = await authMod.signInWithPopup(auth, provider);
   const idToken = await credential.user.getIdToken(true);
   return {
     idToken,
@@ -50,7 +47,8 @@ export async function signInWithGoogle(): Promise<{
 
 export async function signOutFirebase(): Promise<void> {
   try {
-    await signOut(firebaseAuth);
+    const { auth, authMod } = await loadFirebaseAuth();
+    await authMod.signOut(auth);
   } catch {
     // Ignore if already signed out
   }
