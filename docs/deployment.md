@@ -128,19 +128,22 @@ openssl rand -hex 32
 | Variable | Visibility | Required | Where to Find / How to Set |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | Server Secret | **Yes** | Supabase Dashboard → **Connect → URI → Transaction pooler (`6543`)**. |
-| `DIRECT_URL` | Server Secret | Recommended | Supabase Dashboard → **Connect → URI → Direct / Session pooler (`5432`)**. |
+| `DIRECT_URL` | Server / CLI | Optional | CLI / `psql` migrations only (not read by the app runtime). Supabase **Direct / Session pooler (`5432`)**. |
 | `SESSION_SECRET` | Server Secret | **Yes (Prod)** | `openssl rand -hex 32` (≥ 16 chars). Required when `NODE_ENV=production` or `VERCEL=1`. |
 | `ROUTER_SECRET` | Server Secret | **Yes** | `openssl rand -hex 32`. Must match `ROUTER_SECRET` on your OpenWrt router. |
-| `ADMIN_EMAIL` | Server Config | Recommended | Your Google/Gmail address, auto-provisioned/promoted to `ADMIN` on Google sign-in (and on dev boot). |
-| `RUN_DB_BOOT_CHECKS` | Server Config | Optional | Set `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
-| `FIREBASE_PROJECT_ID` | Server Config | **Yes** | Firebase Console → **Project Settings → General → Project ID**. |
-| `VITE_FIREBASE_API_KEY` | Client (Build) | **Yes** | Firebase Web App `apiKey`. |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | **Yes** | Firebase Web App `authDomain`. |
-| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | **Yes** | Firebase Web App `projectId`. |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | **Yes** | Firebase Web App `storageBucket`. |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | **Yes** | Firebase Web App `messagingSenderId`. |
-| `VITE_FIREBASE_APP_ID` | Client (Build) | **Yes** | Firebase Web App `appId`. |
+| `ADMIN_EMAIL` | Server Config | Recommended | Comma-separated Google/Gmail address(es), auto-provisioned/promoted to `ADMIN` on Google sign-in (and on dev boot). |
+| `VITE_FIREBASE_API_KEY` | Client (Build) | Optional\* | Firebase Web App `apiKey`. |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Client (Build) | Optional\* | Firebase Web App `authDomain`. |
+| `VITE_FIREBASE_PROJECT_ID` | Client (Build) | Optional\* | Firebase Web App `projectId`. |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Client (Build) | Optional\* | Firebase Web App `storageBucket`. |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Client (Build) | Optional\* | Firebase Web App `messagingSenderId`. |
+| `VITE_FIREBASE_APP_ID` | Client (Build) | Optional\* | Firebase Web App `appId`. |
+| `FIREBASE_PROJECT_ID` | Server Config | Optional\* | Firebase Project ID for server-side RS256 token verification. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
 | `ENABLE_DEV_AUTH` | Server (Local) | Optional | Local dev only: set `true` with `NODE_ENV=development` to allow `"Sign in as Admin (Dev)"`. Never set in production. |
+| `RUN_DB_BOOT_CHECKS` | Server Config | Optional | Set `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server Config | Optional | Set `true` to enforce strict TLS certificate verification for remote PostgreSQL connections. |
+
+> \* [`src/lib/firebase.ts`](../src/lib/firebase.ts) and [`src/server/firebase-verify.ts`](../src/server/firebase-verify.ts) include fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). Override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` for your own Firebase project.
 
 > [!WARNING]
 > **Vite Build-Time Variable Rule:**
@@ -174,17 +177,16 @@ bun add -g vercel
 vercel login && vercel link
 
 vercel env add DATABASE_URL production
-vercel env add DIRECT_URL production
 vercel env add SESSION_SECRET production
 vercel env add ROUTER_SECRET production
 vercel env add ADMIN_EMAIL production
-vercel env add FIREBASE_PROJECT_ID production
 vercel env add VITE_FIREBASE_API_KEY production
 vercel env add VITE_FIREBASE_AUTH_DOMAIN production
 vercel env add VITE_FIREBASE_PROJECT_ID production
 vercel env add VITE_FIREBASE_STORAGE_BUCKET production
 vercel env add VITE_FIREBASE_MESSAGING_SENDER_ID production
 vercel env add VITE_FIREBASE_APP_ID production
+vercel env add FIREBASE_PROJECT_ID production
 ```
 
 ### 5.3 Deploy & Verify Health Endpoint
