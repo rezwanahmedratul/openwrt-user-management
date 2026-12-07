@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { attachDatabasePool } from '@vercel/functions';
 import { Pool, type PoolClient } from 'pg';
 import type {
   Account,
@@ -32,7 +33,6 @@ import {
   SERVER_CACHE_TTL,
 } from './cache.js';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from './default-template.js';
-import { createInMemoryDb } from './memory-db.js';
 
 export function formatActorLabel(actor: { name?: string | null; email?: string | null }): string {
   const name = actor.name?.trim() ?? '';
@@ -395,6 +395,14 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
     console.error('PostgreSQL pool idle client error:', err.message);
   });
 
+  if (serverless) {
+    try {
+      attachDatabasePool(pool);
+    } catch {
+      // No-op when Vercel runtime hooks are unavailable
+    }
+  }
+
   const client = createPostgresClient(pool);
 
   try {
@@ -453,24 +461,7 @@ export async function getSharedDatabase(): Promise<DbClient> {
     return globalForDb.__openwrtDbClient;
   }
   if (!globalForDb.__openwrtDbPromise) {
-    const pgUrl = (process.env.DATABASE_URL ?? '').trim();
-    const initPromise = pgUrl
-      ? createDatabase(pgUrl).catch((err) => {
-          console.warn(
-            '[AI Studio] PostgreSQL unavailable — falling back to in-memory database:',
-            err instanceof Error ? err.message : String(err)
-          );
-          return createInMemoryDb();
-        })
-      : (async () => {
-          console.warn('[AI Studio] DATABASE_URL not configured — using in-memory database');
-          clearPublishedConfigCache();
-          const memDb = createInMemoryDb();
-          await ensureBootstrapAdmin(memDb);
-          return memDb;
-        })();
-
-    globalForDb.__openwrtDbPromise = initPromise
+    globalForDb.__openwrtDbPromise = createDatabase()
       .then((client) => {
         globalForDb.__openwrtDbClient = client;
         return client;

@@ -13,8 +13,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["node"]
+    "types": ["bun"]
   },
-  "include": ["src", "vite.config.ts"],
-  "exclude": ["src/lib/__tests__"]
+  "include": ["src", "vite.config.ts"]
 }

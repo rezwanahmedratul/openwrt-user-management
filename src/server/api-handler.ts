@@ -323,16 +323,14 @@ async function dispatchApiRoute(
   // =========================================================================
 
   if (method === 'GET' && path === '/auth/config') {
-    const projectId = safeGetFirebaseProjectId();
     return jsonResponse({
-      firebaseConfigured: Boolean(projectId),
-      projectId: projectId ?? '',
+      firebaseConfigured: true,
+      projectId: getFirebaseProjectId(),
       databaseConfigured: true,
     });
   }
 
   if (method === 'GET' && path === '/auth/session-status') {
-    const projectId = safeGetFirebaseProjectId();
     try {
       const resolved = await resolveAuthenticatedAccount(db, req);
       if (resolved) {
@@ -340,8 +338,8 @@ async function dispatchApiRoute(
           authenticated: true,
           account: resolved.account,
           draftState: await getDraftStateSummary(db, resolved.account),
-          firebaseConfigured: Boolean(projectId),
-          projectId: projectId ?? '',
+          firebaseConfigured: true,
+          projectId: getFirebaseProjectId(),
           databaseConfigured: true,
         });
       }
@@ -353,8 +351,8 @@ async function dispatchApiRoute(
       authenticated: false,
       account: null,
       draftState: null,
-      firebaseConfigured: Boolean(projectId),
-      projectId: projectId ?? '',
+      firebaseConfigured: true,
+      projectId: getFirebaseProjectId(),
       databaseConfigured: true,
     });
   }
@@ -374,11 +372,11 @@ async function dispatchApiRoute(
       return jsonResponse({ error: 'A valid Firebase ID token is required' }, { status: 401 });
     }
 
-    // Allow dev-token sign-in in non-production when ENABLE_DEV_AUTH=true or Firebase is not configured
+    // Only allow dev-token sign-in when explicitly opted in under local development
     if (idToken === 'dev-token' || body.devAuth) {
       const isDevEnabled =
-        process.env.NODE_ENV !== 'production' &&
-        (process.env.ENABLE_DEV_AUTH === 'true' || !safeGetFirebaseProjectId());
+        process.env.NODE_ENV === 'development' &&
+        process.env.ENABLE_DEV_AUTH === 'true';
       if (isDevEnabled) {
         const accounts = await listAllAccounts(db);
         const fullAccount = accounts.find(
@@ -388,7 +386,7 @@ async function dispatchApiRoute(
           const draftState = await getDraftStateSummary(db, fullAccount);
           const token = signSessionToken(fullAccount.id, fullAccount.tokenVersion ?? 1);
           return jsonResponse(
-            { token, account: fullAccount, draftState },
+            { account: fullAccount, draftState },
             { headers: { 'Set-Cookie': buildSessionCookieHeader(token) } }
           );
         }
@@ -460,7 +458,6 @@ async function dispatchApiRoute(
 
     return jsonResponse(
       {
-        token,
         account: updatedAccount,
         draftState: await getDraftStateSummary(db, updatedAccount),
       },
