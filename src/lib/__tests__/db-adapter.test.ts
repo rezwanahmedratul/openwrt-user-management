@@ -25,8 +25,13 @@ test('buildPgPoolConfig enables TLS for remote Supabase hosts and disables for l
   const remote = buildPgPoolConfig(
     'postgresql://postgres.ref:pass@aws-0-us-west-1.pooler.supabase.com:6543/postgres?sslmode=require'
   );
-  expect(remote.ssl).toEqual({ rejectUnauthorized: true });
+  expect(remote.ssl).toEqual({ rejectUnauthorized: false });
   expect(remote.connectionString.includes('sslmode=')).toBe(false);
+
+  const strictRemote = buildPgPoolConfig(
+    'postgresql://postgres.ref:pass@db.example.com:5432/postgres?sslmode=require'
+  );
+  expect(strictRemote.ssl).toEqual({ rejectUnauthorized: true });
 
   const local = buildPgPoolConfig('postgresql://postgres:pass@localhost:5432/openwrt');
   expect(local.ssl).toBe(false);

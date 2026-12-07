@@ -258,7 +258,7 @@ export function buildPgPoolConfig(
   options?: { serverless?: boolean }
 ): {
   connectionString: string;
-  ssl: false | { rejectUnauthorized: boolean };
+  ssl: false | { rejectUnauthorized: boolean; ca?: string };
   max: number;
   idleTimeoutMillis: number;
   connectionTimeoutMillis: number;
@@ -267,14 +267,17 @@ export function buildPgPoolConfig(
 } {
   const serverless = options?.serverless ?? isServerlessRuntime();
   let isLocal = false;
+  let isSupabase = false;
   let sslDisabled = false;
+  let sslMode: string | undefined;
   let cleanUrl = connectionString;
 
   try {
     const parsed = new URL(connectionString);
     const host = parsed.hostname.toLowerCase();
     isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    isSupabase = host.endsWith('.supabase.com') || host.endsWith('.supabase.co');
+    sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
     sslDisabled = sslMode === 'disable';
 
     // Let the explicit ssl option handle Supabase / cloud certificates cleanly
@@ -282,31 +285,32 @@ export function buildPgPoolConfig(
       parsed.searchParams.delete('sslmode');
       cleanUrl = parsed.toString();
     }
-
-    const rejectUnauthorized =
-      process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false' || sslMode === 'no-verify'
-        ? false
-        : true;
-
-    return {
-      connectionString: cleanUrl,
-      ssl: isLocal || sslDisabled ? false : { rejectUnauthorized },
-      max: serverless ? 3 : 10,
-      idleTimeoutMillis: serverless ? 5_000 : 30_000,
-      connectionTimeoutMillis: 10_000,
-      allowExitOnIdle: serverless,
-      query_timeout: 15_000,
-    };
   } catch {
     // Keep raw connectionString if URL parsing fails
   }
 
+  const caCert = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n').trim();
+  const explicitFlag = process.env.DATABASE_SSL_REJECT_UNAUTHORIZED;
+  const strictSslMode = sslMode === 'verify-full' || sslMode === 'verify-ca';
+
+  // Supabase Pooler uses a custom CA chain not in default Node/Bun root CAs unless DATABASE_CA_CERT is supplied.
   const rejectUnauthorized =
-    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false';
+    explicitFlag === 'true' || strictSslMode || Boolean(caCert)
+      ? true
+      : explicitFlag === 'false' || sslMode === 'no-verify' || isSupabase
+        ? false
+        : true;
+
+  const ssl: false | { rejectUnauthorized: boolean; ca?: string } =
+    isLocal || sslDisabled
+      ? false
+      : caCert
+        ? { rejectUnauthorized, ca: caCert }
+        : { rejectUnauthorized };
 
   return {
     connectionString: cleanUrl,
-    ssl: isLocal || sslDisabled ? false : { rejectUnauthorized },
+    ssl,
     max: serverless ? 3 : 10,
     idleTimeoutMillis: serverless ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
