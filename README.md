@@ -160,7 +160,8 @@ All variables are declared in [`.env.example`](.env.example).
 | `FIREBASE_PROJECT_ID` | Server | Optional\* | Firebase Project ID used to verify `aud` and `iss` claims on RS256 Firebase ID tokens. Falls back to `VITE_FIREBASE_PROJECT_ID` if omitted. |
 | `ENABLE_DEV_AUTH` | Server | Optional | Local dev only: set to `true` alongside `NODE_ENV=development` to allow `"Sign in as Admin (Dev)"`. |
 | `RUN_DB_BOOT_CHECKS` | Server | Optional | Set to `true` to run DB schema/seed boot checks on production cold starts (defaults to `false` in prod, `true` in dev). |
-| `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server | Optional | Defaults to `true` for remote PostgreSQL TLS verification. Set to `false` only to opt out of certificate verification in non-standard environments. |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | Server | Optional | Defaults to `true` for non-Supabase remote hosts and `false` for Supabase Pooler hosts unless `DATABASE_CA_CERT`, `sslmode=verify-full`/`verify-ca`, or `true` is set. |
+| `DATABASE_CA_CERT` | Server | Optional | PEM-encoded CA certificate (supports `\n` escapes) for strict TLS verification against Supabase or custom PostgreSQL CAs. |
 
 > \* [`src/lib/firebase.ts`](src/lib/firebase.ts) and [`src/server/firebase-verify.ts`](src/server/firebase-verify.ts) include fallback values for the default project (`REDACTED_FIREBASE_PROJECT_ID`). Override all six `VITE_FIREBASE_*` keys and `FIREBASE_PROJECT_ID` for your own deployment.
 
