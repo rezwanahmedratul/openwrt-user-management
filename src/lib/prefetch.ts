@@ -33,7 +33,7 @@ function isBrowser(): boolean {
 
 export function isRouteAllowedForAccount(account: Account | null, to: string): boolean {
   if (!account) return false;
-  if (to === '/router' || to === '/logs' || to === '/settings') {
+  if (to === '/preview' || to === '/router' || to === '/logs' || to === '/settings') {
     return isAdmin(account);
   }
   return true;
@@ -41,11 +41,10 @@ export function isRouteAllowedForAccount(account: Account | null, to: string): b
 
 export function getWarmupRoutes(account: Account | null): string[] {
   if (!account) return [];
-  const baseRoutes = ['/devices', '/preview', '/', '/profile'];
   if (isAdmin(account)) {
-    return [...baseRoutes, '/router', '/logs', '/settings'];
+    return ['/devices', '/preview', '/'];
   }
-  return baseRoutes;
+  return ['/devices', '/'];
 }
 
 export function scheduleIdle(callback: () => void, timeoutMs = 1500): () => void {
@@ -212,8 +211,12 @@ export function startIdleWarmup(options: IdleWarmupOptions): () => void {
   );
 
   const runWarmup = async () => {
-    // Always prefetch regardless of navigator.connection / saveData per user preference,
-    // while keeping concurrency bounded so active interactions remain responsive.
+    const conn = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }).connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+      return;
+    }
     const queue = [...targets];
 
     const worker = async () => {

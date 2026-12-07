@@ -18,7 +18,10 @@ const firebaseConfig = {
     'REDACTED_FIREBASE_APP_ID',
 };
 
+let firebaseInitialized = false;
+
 async function loadFirebaseAuth() {
+  firebaseInitialized = true;
   const [{ getApp, getApps, initializeApp }, authMod] = await Promise.all([
     import('firebase/app'),
     import('firebase/auth'),
@@ -46,6 +49,7 @@ export async function signInWithGoogle(): Promise<{
 }
 
 export async function signOutFirebase(): Promise<void> {
+  if (!firebaseInitialized) return;
   try {
     const { auth, authMod } = await loadFirebaseAuth();
     await authMod.signOut(auth);

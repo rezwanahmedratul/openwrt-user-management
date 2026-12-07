@@ -66,10 +66,10 @@ function getStorage(): Storage | null {
 }
 
 function isPersistableKey(key: string): boolean {
-  return !key.startsWith('dupcheck:');
+  return key === 'dashboard' || key === 'devices' || key === 'groups';
 }
 
-function readPersistedEntry<T>(key: string): T | undefined {
+function readPersistedEntry<T>(key: string): { data: T; fetchedAt: number } | undefined {
   if (!isPersistableKey(key)) return undefined;
   const storage = getStorage();
   if (!storage) return undefined;
@@ -85,7 +85,7 @@ function readPersistedEntry<T>(key: string): T | undefined {
       storage.removeItem(PERSISTED_CACHE_PREFIX + key);
       return undefined;
     }
-    return parsed.data as T;
+    return { data: parsed.data as T, fetchedAt: parsed.fetchedAt };
   } catch {
     return undefined;
   }
@@ -152,7 +152,7 @@ export function getClientCacheEntry<T>(key: string): T | undefined {
 
 export function getClientCacheAnyAge<T>(key: string): T | undefined {
   if (!isBrowser()) return undefined;
-  return store.get(key)?.data as T | undefined ?? readPersistedEntry<T>(key);
+  return (store.get(key)?.data as T | undefined) ?? readPersistedEntry<T>(key)?.data;
 }
 
 export function setClientCacheEntry<T>(key: string, data: T, ttlMs: number | null): void {
@@ -219,17 +219,26 @@ export async function cachedClientFetch<T>(
 
   const persisted = readPersistedEntry<T>(key);
   if (persisted !== undefined) {
+    const isFreshWithinTtl =
+      ttlMs !== null && Date.now() - persisted.fetchedAt < ttlMs;
+    if (isFreshWithinTtl) {
+      setClientCacheEntry(key, persisted.data, ttlMs);
+      return persisted.data;
+    }
     if (!inFlight.has(key)) {
       const genAtStart = generationMap.get(key) ?? 0;
+      const prevSerialized = JSON.stringify(persisted.data);
       const bg = fetcher()
         .then((data) => {
           if ((generationMap.get(key) ?? 0) === genAtStart) {
             setClientCacheEntry(key, data, ttlMs);
-            emitCacheRevalidated();
+            if (JSON.stringify(data) !== prevSerialized) {
+              emitCacheRevalidated();
+            }
           }
           return data;
         })
-        .catch(() => persisted)
+        .catch(() => persisted.data)
         .finally(() => {
           if (inFlight.get(key) === bg) {
             inFlight.delete(key);
@@ -237,7 +246,7 @@ export async function cachedClientFetch<T>(
         });
       inFlight.set(key, bg);
     }
-    return persisted;
+    return persisted.data;
   }
 
   const existing = inFlight.get(key) as Promise<T> | undefined;
@@ -541,6 +550,8 @@ export function applySettingsToCache(
     CACHE_KEYS.configPreview,
     CACHE_KEYS.draftActions,
     CACHE_KEYS.dashboard,
+    CACHE_KEYS.devices,
+    CACHE_KEYS.groups,
     `${CACHE_KEYS.adminLogsPrefix}*`,
   ]);
 }
@@ -598,13 +609,13 @@ export function applyPublishedToCache(
     CACHE_KEYS.configPreview,
     CACHE_KEYS.draftActions,
     CACHE_KEYS.dashboard,
+    CACHE_KEYS.devices,
+    CACHE_KEYS.groups,
     `${CACHE_KEYS.adminLogsPrefix}*`,
     `${CACHE_KEYS.adminRouterPrefix}*`,
   ];
   if (restoredSnapshot) {
     keysToClear.push(
-      CACHE_KEYS.devices,
-      CACHE_KEYS.groups,
       CACHE_KEYS.adminSettings,
       CACHE_KEYS.adminAccounts,
       `${CACHE_KEYS.dupCheckPrefix}*`

@@ -15,11 +15,11 @@ import {
   getClientCacheEntry,
   invalidateClientCacheKeys,
   setClientCacheEntry,
-  syncDevicesCache,
   syncGroupsCache,
 } from './client-cache.js';
 import type {
   Account,
+  AccountRole,
   AuditLog,
   BulkImportParsedLine,
   ConfigPreviewResponse,
@@ -148,7 +148,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ idToken }),
     });
-    setAuthToken(res.token);
+    if (res.token) setAuthToken(res.token);
     return res;
   },
 
@@ -235,7 +235,7 @@ export const api = {
     return res;
   },
 
-  getDevices: (params?: {
+  getDevices: async (params?: {
     groupId?: string;
     status?: string;
     search?: string;
@@ -256,22 +256,31 @@ export const api = {
           draftState: devHit.draftState,
         });
       }
-      return cachedClientFetch(
-        'devices:with-groups',
+      const res = await cachedClientFetch(
+        CACHE_KEYS.devices,
         CLIENT_CACHE_TTL.entitiesMs,
         async () => {
-          const res = await apiFetch<{
+          const payload = await apiFetch<{
             devices: Device[];
             groups?: Group[];
             draftState: DraftStateSummary;
           }>('/api/devices?includeGroups=1');
-          syncDevicesCache(res.devices, res.draftState);
-          if (res.groups) {
-            syncGroupsCache(res.groups, res.draftState);
+          if (payload.groups) {
+            syncGroupsCache(payload.groups, payload.draftState);
           }
-          return res;
+          return payload;
         }
       );
+      if (res.groups) {
+        return res;
+      }
+      const hydratedGroups =
+        getClientCacheEntry<{ groups: Group[] }>(CACHE_KEYS.groups)?.groups ??
+        (await api.getGroups()).groups;
+      return {
+        ...res,
+        groups: hydratedGroups,
+      };
     }
 
     if (!hasFilters) {
@@ -467,7 +476,7 @@ export const api = {
   inviteAccount: async (payload: {
     email: string;
     name?: string;
-    role: 'ADMIN' | 'MEMBER';
+    role: AccountRole;
     permissions: Array<{ groupId: string; permission: PermissionLevel }>;
   }) => {
     const res = await apiFetch<{ account: Account }>('/api/admin/accounts', {
@@ -483,7 +492,7 @@ export const api = {
     id: string,
     payload: {
       name?: string;
-      role?: 'ADMIN' | 'MEMBER';
+      role?: AccountRole;
       status?: 'ACTIVE' | 'DISABLED';
       permissions?: Array<{ groupId: string; permission: PermissionLevel }>;
     }

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -10,7 +11,6 @@ import React, {
 import { redirect, useRouter } from '@tanstack/react-router';
 import { api, ApiError, getLastMutationAt, setAuthToken } from './api-client';
 import { clearClientCache, subscribeCacheRevalidation } from './client-cache';
-import { signOutFirebase } from './firebase';
 import { cancelIdleWarmup, startIdleWarmup } from './prefetch';
 import type { Account, DraftStateSummary } from './types';
 
@@ -163,7 +163,17 @@ function revalidateSessionInBackground(): void {
     .getSessionStatus()
     .then((res) => {
       if (res.authenticated && res.account && res.draftState) {
-        setAuthenticatedSession(res.account, res.draftState);
+        const prev = JSON.stringify({
+          account: sessionSnapshot.account,
+          draftState: sessionSnapshot.draftState,
+        });
+        const next = JSON.stringify({
+          account: res.account,
+          draftState: res.draftState,
+        });
+        if (prev !== next) {
+          setAuthenticatedSession(res.account, res.draftState);
+        }
       } else if (res.databaseConfigured !== false) {
         clearAuthenticatedSession(true);
       }
@@ -298,6 +308,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       root.classList.remove('dark');
     }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0a0a0b' : '#f7f7f8');
+    }
     try {
       window.localStorage.setItem('openwrt_theme', theme);
     } catch {
@@ -414,7 +428,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Clear local session regardless of network outcome
     }
-    await signOutFirebase();
+    void import('./firebase').then((m) => m.signOutFirebase()).catch(() => undefined);
     setAuthToken(null);
     clearAuthenticatedSession();
     router.clearCache();
@@ -527,27 +541,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [busyAction, onRedo, onUndo, session.account, session.draftState]);
 
-  const value: AppContextValue = {
-    account: session.account,
-    draftState: session.draftState ?? DEFAULT_DRAFT_STATE,
-    databaseConfigured: session.databaseConfigured,
-    booted: session.booted,
-    theme,
-    setTheme,
-    toggleTheme,
-    toast,
-    notify,
-    dismissToast,
-    busyAction,
-    setDraftState,
-    onAuthenticated,
-    onSignOut,
-    onUndo,
-    onRedo,
-    onPublish,
-    onApplyConfigVersion,
-    invalidateRoutes,
-  };
+  const value = useMemo<AppContextValue>(
+    () => ({
+      account: session.account,
+      draftState: session.draftState ?? DEFAULT_DRAFT_STATE,
+      databaseConfigured: session.databaseConfigured,
+      booted: session.booted,
+      theme,
+      setTheme,
+      toggleTheme,
+      toast,
+      notify,
+      dismissToast,
+      busyAction,
+      setDraftState,
+      onAuthenticated,
+      onSignOut,
+      onUndo,
+      onRedo,
+      onPublish,
+      onApplyConfigVersion,
+      invalidateRoutes,
+    }),
+    [
+      busyAction,
+      dismissToast,
+      invalidateRoutes,
+      notify,
+      onApplyConfigVersion,
+      onAuthenticated,
+      onPublish,
+      onRedo,
+      onSignOut,
+      onUndo,
+      session.account,
+      session.booted,
+      session.databaseConfigured,
+      session.draftState,
+      setDraftState,
+      setTheme,
+      theme,
+      toast,
+      toggleTheme,
+    ]
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
