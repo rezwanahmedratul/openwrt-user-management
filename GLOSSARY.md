@@ -45,7 +45,7 @@ A global switch that appends `config forwarding` (`lan` to `wan`) to the generat
 _Avoid_: Bypass mode, open mode
 
 **Draft Action**:
-A reversible, unpublished field-level or entity mutation recorded in the draft history stack during an active draft session, cleared when a **Published Config** is published or applied.
+A reversible, unpublished client-local mutation staged in app memory (never persisted to the database) during an active editing session, cleared on **Publish**, **Discard**, or closing the browser/app.
 _Avoid_: Pending commit, change log, staged edit
 
 **Published Config**:
