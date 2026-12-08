@@ -447,49 +447,51 @@ export const AppShell: React.FC<AppShellProps> = ({
           {/* Desktop & Tablet Controls */}
           <div className="hidden md:flex items-center gap-2 shrink-0">
             {hasDraftActions && (
-              <button
-                type="button"
-                onClick={openDraftDrawer}
-                onMouseEnter={() => prefetchDraftActions()}
-                onFocus={() => prefetchDraftActions()}
-                onTouchStart={() => prefetchDraftActions()}
-                title="View draft history"
-                aria-label="View draft action history"
-                className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0 tabular-nums"
-              >
-                <History className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Draft ({draftState.pendingActionCount})</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={openDraftDrawer}
+                  onMouseEnter={() => prefetchDraftActions()}
+                  onFocus={() => prefetchDraftActions()}
+                  onTouchStart={() => prefetchDraftActions()}
+                  title="View draft history"
+                  aria-label="View draft action history"
+                  className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                >
+                  <History className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Draft ({draftState.pendingActionCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!draftState.canUndo || busyAction !== null}
+                  onClick={() => void onUndo()}
+                  title={undoTitle}
+                  aria-label="Undo draft change"
+                  className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Undo</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!draftState.canRedo || busyAction !== null}
+                  onClick={() => void onRedo()}
+                  title={redoTitle}
+                  aria-label="Redo draft change"
+                  className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Redo</span>
+                </button>
+              </>
             )}
 
-            <button
-              type="button"
-              disabled={!draftState.canUndo || busyAction !== null}
-              onClick={() => void onUndo()}
-              title={undoTitle}
-              aria-label="Undo draft change"
-              className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-            >
-              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Undo</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!draftState.canRedo || busyAction !== null}
-              onClick={() => void onRedo()}
-              title={redoTitle}
-              aria-label="Redo draft change"
-              className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-            >
-              <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Redo</span>
-            </button>
-
-            {publishAllowed && (
+            {publishAllowed && draftState.hasUnpublishedChanges && (
               <button
                 type="button"
-                disabled={!draftState.hasUnpublishedChanges || busyAction !== null}
+                disabled={busyAction !== null}
                 onClick={() => void onPublish()}
                 className="h-9 px-4 inline-flex items-center gap-1.5 rounded-xl bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover disabled:bg-surface-2 disabled:text-ink-subtle disabled:border disabled:border-hairline disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               >
@@ -502,41 +504,43 @@ export const AppShell: React.FC<AppShellProps> = ({
           {/* Mobile Top Right Controls */}
           <div className="flex md:hidden items-center gap-1 shrink-0">
             {hasDraftActions && (
-              <button
-                type="button"
-                onClick={openDraftDrawer}
-                onMouseEnter={() => prefetchDraftActions()}
-                onFocus={() => prefetchDraftActions()}
-                onTouchStart={() => prefetchDraftActions()}
-                title="View draft history"
-                aria-label="View draft action history"
-                className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
-              >
-                <History className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={openDraftDrawer}
+                  onMouseEnter={() => prefetchDraftActions()}
+                  onFocus={() => prefetchDraftActions()}
+                  onTouchStart={() => prefetchDraftActions()}
+                  title="View draft history"
+                  aria-label="View draft action history"
+                  className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
+                >
+                  <History className="h-4 w-4" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!draftState.canUndo || busyAction !== null}
+                  onClick={() => void onUndo()}
+                  title={undoTitle}
+                  aria-label="Undo draft change"
+                  className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+                >
+                  <Undo2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!draftState.canRedo || busyAction !== null}
+                  onClick={() => void onRedo()}
+                  title={redoTitle}
+                  aria-label="Redo draft change"
+                  className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
+                >
+                  <Redo2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </>
             )}
-
-            <button
-              type="button"
-              disabled={!draftState.canUndo || busyAction !== null}
-              onClick={() => void onUndo()}
-              title={undoTitle}
-              aria-label="Undo draft change"
-              className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
-            >
-              <Undo2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              disabled={!draftState.canRedo || busyAction !== null}
-              onClick={() => void onRedo()}
-              title={redoTitle}
-              aria-label="Redo draft change"
-              className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink hover:bg-surface-hover active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-all shrink-0"
-            >
-              <Redo2 className="h-4 w-4" aria-hidden="true" />
-            </button>
 
             {publishAllowed && draftState.hasUnpublishedChanges && (
               <button
