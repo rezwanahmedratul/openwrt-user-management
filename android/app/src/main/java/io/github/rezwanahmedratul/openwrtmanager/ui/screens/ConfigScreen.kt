@@ -42,6 +42,7 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 fun ConfigScreen(
     state: ConfigUiState,
     hasAnyLocalEdits: Boolean = false,
+    routerAppliedVersion: Int? = null,
     onRefresh: () -> Unit,
     onInspectVersion: (Int) -> Unit,
     onClearInspectVersion: () -> Unit,
@@ -141,7 +142,11 @@ fun ConfigScreen(
                             )
                         }
                     } else {
+                        val liveVersion = state.preview?.published?.version
                         items(state.versions, key = { it.version }) { meta ->
+                            val isLive = liveVersion != null && meta.version == liveVersion
+                            val isOnRouter = routerAppliedVersion != null && meta.version == routerAppliedVersion
+                            val canApply = meta.restorable && (!isLive || hasAnyLocalEdits)
                             StitchCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -154,11 +159,30 @@ fun ConfigScreen(
                                             .padding(end = s.md),
                                         verticalArrangement = Arrangement.spacedBy(s.xs),
                                     ) {
-                                        Text(
-                                            text = "v${meta.version}" + (meta.restoredFromVersion?.let { " · restored from v$it" } ?: ""),
-                                            style = StitchMonoText.md,
-                                            color = c.onSurface,
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(s.xs),
+                                        ) {
+                                            Text(
+                                                text = "v${meta.version}" + (meta.restoredFromVersion?.let { " · restored from v$it" } ?: ""),
+                                                style = StitchMonoText.md,
+                                                color = c.onSurface,
+                                            )
+                                            if (isLive) {
+                                                Text(
+                                                    text = "Current",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.success,
+                                                )
+                                            }
+                                            if (isOnRouter) {
+                                                Text(
+                                                    text = if (isLive) "· On Router" else "On Router",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.primary,
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = "${meta.publishedByName ?: meta.publishedByLabel ?: "Admin"} · ${Formatters.relativeTime(meta.createdAt)}",
                                             style = MaterialTheme.typography.bodySmall,
@@ -186,7 +210,7 @@ fun ConfigScreen(
                                         ) {
                                             Text("View", style = MaterialTheme.typography.labelSmall)
                                         }
-                                        if (meta.restorable) {
+                                        if (canApply) {
                                             Button(
                                                 onClick = { confirmApplyVersion = meta.version },
                                                 shape = RoundedCornerShape(r.sm),
@@ -468,22 +492,26 @@ fun ConfigScreen(
                 ) {
                     Text("Close", style = MaterialTheme.typography.labelLarge)
                 }
-                Button(
-                    onClick = {
-                        val ver = detail.version
-                        onClearInspectVersion()
-                        confirmApplyVersion = ver
-                    },
-                    shape = RoundedCornerShape(r.md),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = c.primary,
-                        contentColor = c.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                ) {
-                    Text("Apply v${detail.version}", style = MaterialTheme.typography.labelLarge)
+                val canApplyInspected = detail.restorable &&
+                    (state.preview?.published?.version != detail.version || hasAnyLocalEdits)
+                if (canApplyInspected) {
+                    Button(
+                        onClick = {
+                            val ver = detail.version
+                            onClearInspectVersion()
+                            confirmApplyVersion = ver
+                        },
+                        shape = RoundedCornerShape(r.md),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.primary,
+                            contentColor = c.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Text("Apply v${detail.version}", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
