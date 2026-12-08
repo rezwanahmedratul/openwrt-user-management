@@ -40,6 +40,8 @@ interface SessionStorage {
     suspend fun clearPendingPkce()
     suspend fun readThemeMode(): ThemeMode
     suspend fun writeThemeMode(mode: ThemeMode)
+    suspend fun readSkippedUpdateTag(): String?
+    suspend fun writeSkippedUpdateTag(tag: String?)
 }
 
 class SecureSessionStore(context: Context) : SessionStorage {
@@ -49,6 +51,7 @@ class SecureSessionStore(context: Context) : SessionStorage {
     private val encryptedCredsKey = stringPreferencesKey("encrypted_credentials_v1")
     private val encryptedPendingPkceKey = stringPreferencesKey("encrypted_pending_pkce_v1")
     private val themeModeKey = stringPreferencesKey("theme_mode_v1")
+    private val skippedUpdateTagKey = stringPreferencesKey("skipped_update_tag_v1")
 
     private val aead: Aead by lazy {
         AeadConfig.register()
@@ -105,6 +108,21 @@ class SecureSessionStore(context: Context) : SessionStorage {
     override suspend fun writeThemeMode(mode: ThemeMode) {
         appContext.openWrtDataStore.edit { prefs ->
             prefs[themeModeKey] = mode.name
+        }
+    }
+
+    override suspend fun readSkippedUpdateTag(): String? {
+        val prefs = appContext.openWrtDataStore.data.first()
+        return prefs[skippedUpdateTagKey]?.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun writeSkippedUpdateTag(tag: String?) {
+        appContext.openWrtDataStore.edit { prefs ->
+            if (tag.isNullOrBlank()) {
+                prefs.remove(skippedUpdateTagKey)
+            } else {
+                prefs[skippedUpdateTagKey] = tag
+            }
         }
     }
 

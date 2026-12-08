@@ -113,6 +113,12 @@ class OpenWrtRepository(
         _session.update { it.copy(themeMode = mode) }
     }
 
+    suspend fun readSkippedUpdateTag(): String? = secureStore.readSkippedUpdateTag()
+
+    suspend fun writeSkippedUpdateTag(tag: String?) {
+        secureStore.writeSkippedUpdateTag(tag)
+    }
+
     suspend fun probeAndSaveServerUrl(rawUrl: String, allowLocalHttp: Boolean): Result<AuthConfigResponse> {
         val normalized = Validators.normalizeServerUrl(rawUrl, allowLocalHttp)
             .getOrElse { return Result.failure(it) }

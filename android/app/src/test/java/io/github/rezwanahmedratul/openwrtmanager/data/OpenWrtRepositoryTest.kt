@@ -11,6 +11,7 @@ internal class FakeSessionStorage : SessionStorage {
     var creds: StoredCredentials? = null
     var pendingPkce: PkceSession? = null
     var themeMode: ThemeMode = ThemeMode.SYSTEM
+    var skippedUpdateTag: String? = null
 
     override suspend fun readCredentials(): StoredCredentials? = creds
     override suspend fun writeCredentials(creds: StoredCredentials) {
@@ -40,6 +41,11 @@ internal class FakeSessionStorage : SessionStorage {
     override suspend fun readThemeMode(): ThemeMode = themeMode
     override suspend fun writeThemeMode(mode: ThemeMode) {
         themeMode = mode
+    }
+
+    override suspend fun readSkippedUpdateTag(): String? = skippedUpdateTag
+    override suspend fun writeSkippedUpdateTag(tag: String?) {
+        skippedUpdateTag = tag
     }
 }
 
@@ -291,5 +297,18 @@ class OpenWrtRepositoryTest {
         assertEquals(401, thrown?.status)
         assertEquals(AuthPhase.NEEDS_SIGN_IN, repo.session.value.authPhase)
         assertNull(store.creds?.token)
+    }
+
+    @Test
+    fun skippedUpdateTag_persistsThroughRepository() = runTest {
+        val store = FakeSessionStorage()
+        val repo = OpenWrtRepository(store, FakeCacheStorage(), FakeOpenWrtApi())
+
+        assertNull(repo.readSkippedUpdateTag())
+        repo.writeSkippedUpdateTag("android-v1.2.0")
+        assertEquals("android-v1.2.0", repo.readSkippedUpdateTag())
+
+        repo.writeSkippedUpdateTag(null)
+        assertNull(repo.readSkippedUpdateTag())
     }
 }
