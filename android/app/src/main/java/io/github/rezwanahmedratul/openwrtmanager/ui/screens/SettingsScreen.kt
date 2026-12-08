@@ -194,7 +194,12 @@ fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(s.md),
                                     ) {
-                                        InitialsAvatar(name = acc.name, size = 40.dp, textStyle = MaterialTheme.typography.labelLarge)
+                                        InitialsAvatar(
+                                            name = acc.name,
+                                            size = 40.dp,
+                                            textStyle = MaterialTheme.typography.labelLarge,
+                                            avatarUrl = acc.avatarUrl,
+                                        )
                                         Column(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp),

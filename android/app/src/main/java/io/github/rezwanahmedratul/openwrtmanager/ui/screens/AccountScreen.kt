@@ -31,6 +31,7 @@ fun AccountScreen(
     account: Account,
     serverUrl: String,
     themeMode: ThemeMode,
+    hasAnyLocalEdits: Boolean = false,
     onSetThemeMode: (ThemeMode) -> Unit,
     onChangeServer: () -> Unit,
     onSignOutLocal: () -> Unit,
@@ -39,6 +40,7 @@ fun AccountScreen(
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
     val r = LocalStitchRadii.current
+    var confirmSignOutLocal by remember { mutableStateOf(false) }
     var confirmSignOutAll by remember { mutableStateOf(false) }
     var confirmChangeServer by remember { mutableStateOf(false) }
 
@@ -62,7 +64,7 @@ fun AccountScreen(
                         horizontalArrangement = Arrangement.spacedBy(s.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        InitialsAvatar(name = account.name, size = 48.dp)
+                        InitialsAvatar(name = account.name, size = 48.dp, avatarUrl = account.avatarUrl)
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = account.name,
@@ -223,7 +225,9 @@ fun AccountScreen(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
                     OutlinedButton(
-                        onClick = onSignOutLocal,
+                        onClick = {
+                            if (hasAnyLocalEdits) confirmSignOutLocal = true else onSignOutLocal()
+                        },
                         shape = RoundedCornerShape(r.md),
                         border = BorderStroke(1.dp, c.outlineStrong),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -254,10 +258,28 @@ fun AccountScreen(
         }
     }
 
+    val draftWarn = if (hasAnyLocalEdits) {
+        "\n\nYou have unpublished local changes that will be discarded."
+    } else ""
+
+    if (confirmSignOutLocal) {
+        ConfirmActionDialog(
+            title = "Sign out?",
+            message = "Signs out of this device and discards your unpublished local changes.",
+            confirmLabel = "Discard & Sign Out",
+            isDestructive = true,
+            onConfirm = {
+                confirmSignOutLocal = false
+                onSignOutLocal()
+            },
+            onDismiss = { confirmSignOutLocal = false },
+        )
+    }
+
     if (confirmSignOutAll) {
         ConfirmActionDialog(
             title = "Sign out all devices?",
-            message = "Immediately revokes every browser and Android session for ${account.email}.",
+            message = "Immediately revokes every browser and Android session for ${account.email}.$draftWarn",
             confirmLabel = "Revoke All",
             isDestructive = true,
             onConfirm = {
@@ -271,7 +293,7 @@ fun AccountScreen(
     if (confirmChangeServer) {
         ConfirmActionDialog(
             title = "Change Server Instance?",
-            message = "Signs out of this device and clears cached data so you can connect to another Server Instance URL.",
+            message = "Signs out of this device and clears cached data so you can connect to another Server Instance URL.$draftWarn",
             confirmLabel = "Change",
             onConfirm = {
                 confirmChangeServer = false

@@ -248,6 +248,14 @@ fun BulkImportDialog(
                 }
             }
 
+            if (running) {
+                Text(
+                    text = "Checking for duplicates…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceSecondary,
+                )
+            }
+
             if (!error.isNullOrBlank()) {
                 ErrorBanner(error!!)
             }

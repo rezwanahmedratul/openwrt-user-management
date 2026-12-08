@@ -6,7 +6,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -36,51 +35,20 @@ interface OpenWrtApi {
     suspend fun logoutAll(serverUrl: String, token: String)
     suspend fun getDashboard(serverUrl: String, token: String): DashboardResponse
     suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse
-    suspend fun checkDuplicate(serverUrl: String, token: String, mac: String?, name: String?, excludeId: String?): DuplicateCheckResponse
-    suspend fun createDevice(serverUrl: String, token: String, mac: String, name: String, enabled: Boolean, groupId: String?): DeviceMutationResponse
-    suspend fun updateDevice(
+    suspend fun checkDuplicate(
         serverUrl: String,
         token: String,
-        id: String,
         mac: String? = null,
         name: String? = null,
-        enabled: Boolean? = null,
-        updateGroup: Boolean = false,
-        groupId: String? = null,
-    ): DeviceMutationResponse
-    suspend fun deleteDevice(serverUrl: String, token: String, id: String): OkDraftResponse
-    suspend fun bulkImportDevices(serverUrl: String, token: String, text: String, groupId: String?, enabled: Boolean, dryRun: Boolean): BulkImportResponse
-    suspend fun createGroup(
+        excludeId: String? = null,
+        macs: List<String>? = null,
+        names: List<String>? = null,
+    ): DuplicateCheckResponse
+    suspend fun publishDraft(
         serverUrl: String,
         token: String,
-        name: String,
-        description: String,
-        enabled: Boolean,
-        startDate: String?,
-        stopDate: String?,
-        startTime: String?,
-        stopTime: String?,
-        weekdays: List<String>,
-    ): GroupMutationResponse
-    suspend fun updateGroup(
-        serverUrl: String,
-        token: String,
-        id: String,
-        name: String? = null,
-        description: String? = null,
-        enabled: Boolean? = null,
-        includeSchedule: Boolean = false,
-        startDate: String? = null,
-        stopDate: String? = null,
-        startTime: String? = null,
-        stopTime: String? = null,
-        weekdays: List<String>? = null,
-    ): GroupMutationResponse
-    suspend fun deleteGroup(serverUrl: String, token: String, id: String): OkDraftResponse
-    suspend fun getDraftActions(serverUrl: String, token: String): DraftActionsResponse
-    suspend fun undoDraft(serverUrl: String, token: String): UndoRedoResponse
-    suspend fun redoDraft(serverUrl: String, token: String): UndoRedoResponse
-    suspend fun publishDraft(serverUrl: String, token: String): PublishResponse
+        operations: List<ClientPublishOp>,
+    ): PublishResponse
     suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse
     suspend fun getConfigVersions(serverUrl: String, token: String): ConfigVersionsResponse
     suspend fun getConfigVersion(serverUrl: String, token: String, version: Int): ConfigVersionDetailResponse
@@ -93,7 +61,7 @@ interface OpenWrtApi {
     suspend fun updateAccount(serverUrl: String, token: String, id: String, name: String? = null, role: AccountRole? = null, status: AccountStatus? = null, permissions: List<GroupPermissionInput>? = null): AccountMutationResponse
     suspend fun deleteAccount(serverUrl: String, token: String, id: String)
     suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse
-    suspend fun updateAdminSettings(serverUrl: String, token: String, baseFirewallTemplate: String? = null, allowAllMode: Boolean? = null): AdminSettingsResponse
+    suspend fun fetchImageBytes(url: String): ByteArray? = null
 }
 
 class ApiClient(cacheDir: File? = null) : OpenWrtApi {
@@ -188,6 +156,8 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         mac: String?,
         name: String?,
         excludeId: String?,
+        macs: List<String>?,
+        names: List<String>?,
     ): DuplicateCheckResponse =
         request(
             serverUrl,
@@ -198,189 +168,25 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
                 if (!mac.isNullOrBlank()) put("mac", mac)
                 if (!name.isNullOrBlank()) put("name", name)
                 if (!excludeId.isNullOrBlank()) put("excludeId", excludeId)
+                if (!macs.isNullOrEmpty()) put("macs", JsonArray(macs.map { JsonPrimitive(it) }))
+                if (!names.isNullOrEmpty()) put("names", JsonArray(names.map { JsonPrimitive(it) }))
             },
             deserializer = DuplicateCheckResponse.serializer(),
         )
 
-    override suspend fun createDevice(
+    override suspend fun publishDraft(
         serverUrl: String,
         token: String,
-        mac: String,
-        name: String,
-        enabled: Boolean,
-        groupId: String?,
-    ): DeviceMutationResponse =
-        request(
-            serverUrl,
-            token,
-            "POST",
-            "/api/devices",
-            body = buildJsonObject {
-                put("mac", mac)
-                put("name", name)
-                put("enabled", enabled)
-                if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
-            },
-            deserializer = DeviceMutationResponse.serializer(),
-        )
-
-    override suspend fun updateDevice(
-        serverUrl: String,
-        token: String,
-        id: String,
-        mac: String?,
-        name: String?,
-        enabled: Boolean?,
-        updateGroup: Boolean,
-        groupId: String?,
-    ): DeviceMutationResponse =
-        request(
-            serverUrl,
-            token,
-            "PATCH",
-            "/api/devices/${encodeSegment(id)}",
-            body = buildJsonObject {
-                if (mac != null) put("mac", mac)
-                if (name != null) put("name", name)
-                if (enabled != null) put("enabled", enabled)
-                if (updateGroup) {
-                    if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
-                }
-            },
-            deserializer = DeviceMutationResponse.serializer(),
-        )
-
-    override suspend fun deleteDevice(serverUrl: String, token: String, id: String): OkDraftResponse =
-        request(
-            serverUrl,
-            token,
-            "DELETE",
-            "/api/devices/${encodeSegment(id)}",
-            deserializer = OkDraftResponse.serializer(),
-        )
-
-    override suspend fun bulkImportDevices(
-        serverUrl: String,
-        token: String,
-        text: String,
-        groupId: String?,
-        enabled: Boolean,
-        dryRun: Boolean,
-    ): BulkImportResponse =
-        request(
-            serverUrl,
-            token,
-            "POST",
-            "/api/devices/bulk-import",
-            body = buildJsonObject {
-                put("text", text)
-                if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
-                put("enabled", enabled)
-                put("dryRun", dryRun)
-            },
-            deserializer = BulkImportResponse.serializer(),
-        )
-
-    override suspend fun createGroup(
-        serverUrl: String,
-        token: String,
-        name: String,
-        description: String,
-        enabled: Boolean,
-        startDate: String?,
-        stopDate: String?,
-        startTime: String?,
-        stopTime: String?,
-        weekdays: List<String>,
-    ): GroupMutationResponse =
-        request(
-            serverUrl,
-            token,
-            "POST",
-            "/api/groups",
-            body = buildGroupPayload(name, description, enabled, startDate, stopDate, startTime, stopTime, weekdays),
-            deserializer = GroupMutationResponse.serializer(),
-        )
-
-    override suspend fun updateGroup(
-        serverUrl: String,
-        token: String,
-        id: String,
-        name: String?,
-        description: String?,
-        enabled: Boolean?,
-        includeSchedule: Boolean,
-        startDate: String?,
-        stopDate: String?,
-        startTime: String?,
-        stopTime: String?,
-        weekdays: List<String>?,
-    ): GroupMutationResponse =
-        request(
-            serverUrl,
-            token,
-            "PATCH",
-            "/api/groups/${encodeSegment(id)}",
-            body = buildJsonObject {
-                if (name != null) put("name", name)
-                if (description != null) put("description", description)
-                if (enabled != null) put("enabled", enabled)
-                if (includeSchedule) {
-                    putNullableString("startDate", startDate)
-                    putNullableString("stopDate", stopDate)
-                    putNullableString("startTime", startTime)
-                    putNullableString("stopTime", stopTime)
-                    put("weekdays", JsonArray((weekdays ?: emptyList()).map { JsonPrimitive(it) }))
-                }
-            },
-            deserializer = GroupMutationResponse.serializer(),
-        )
-
-    override suspend fun deleteGroup(serverUrl: String, token: String, id: String): OkDraftResponse =
-        request(
-            serverUrl,
-            token,
-            "DELETE",
-            "/api/groups/${encodeSegment(id)}",
-            deserializer = OkDraftResponse.serializer(),
-        )
-
-    override suspend fun getDraftActions(serverUrl: String, token: String): DraftActionsResponse =
-        request(
-            serverUrl,
-            token,
-            "GET",
-            "/api/config/draft-actions",
-            deserializer = DraftActionsResponse.serializer(),
-        )
-
-    override suspend fun undoDraft(serverUrl: String, token: String): UndoRedoResponse =
-        request(
-            serverUrl,
-            token,
-            "POST",
-            "/api/config/undo",
-            body = buildJsonObject {},
-            deserializer = UndoRedoResponse.serializer(),
-        )
-
-    override suspend fun redoDraft(serverUrl: String, token: String): UndoRedoResponse =
-        request(
-            serverUrl,
-            token,
-            "POST",
-            "/api/config/redo",
-            body = buildJsonObject {},
-            deserializer = UndoRedoResponse.serializer(),
-        )
-
-    override suspend fun publishDraft(serverUrl: String, token: String): PublishResponse =
+        operations: List<ClientPublishOp>,
+    ): PublishResponse =
         request(
             serverUrl,
             token,
             "POST",
             "/api/config/publish",
-            body = buildJsonObject {},
+            body = buildJsonObject {
+                put("operations", JsonArray(operations.map { it.toJsonObject() }))
+            },
             deserializer = PublishResponse.serializer(),
         )
 
@@ -531,44 +337,6 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
             deserializer = AdminSettingsResponse.serializer(),
         )
 
-    override suspend fun updateAdminSettings(
-        serverUrl: String,
-        token: String,
-        baseFirewallTemplate: String?,
-        allowAllMode: Boolean?,
-    ): AdminSettingsResponse =
-        request(
-            serverUrl,
-            token,
-            "PATCH",
-            "/api/admin/settings",
-            body = buildJsonObject {
-                if (baseFirewallTemplate != null) put("baseFirewallTemplate", baseFirewallTemplate)
-                if (allowAllMode != null) put("allowAllMode", allowAllMode)
-            },
-            deserializer = AdminSettingsResponse.serializer(),
-        )
-
-    private fun buildGroupPayload(
-        name: String,
-        description: String,
-        enabled: Boolean,
-        startDate: String?,
-        stopDate: String?,
-        startTime: String?,
-        stopTime: String?,
-        weekdays: List<String>,
-    ): JsonObject = buildJsonObject {
-        put("name", name)
-        put("description", description)
-        put("enabled", enabled)
-        putNullableString("startDate", startDate)
-        putNullableString("stopDate", stopDate)
-        putNullableString("startTime", startTime)
-        putNullableString("stopTime", stopTime)
-        put("weekdays", JsonArray(weekdays.map { JsonPrimitive(it) }))
-    }
-
     private fun buildPermissionsArray(permissions: List<GroupPermissionInput>): JsonArray =
         buildJsonArray {
             permissions.forEach { perm ->
@@ -581,12 +349,15 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
             }
         }
 
-    private fun kotlinx.serialization.json.JsonObjectBuilder.putNullableString(
-        key: String,
-        value: String?,
-    ) {
-        val clean = value?.trim().orEmpty().ifEmpty { null }
-        if (clean != null) put(key, clean) else put(key, JsonNull)
+    override suspend fun fetchImageBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return@withContext null
+        runCatching {
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.bytes()
+            }
+        }.getOrNull()
     }
 
     private suspend fun requestUnit(

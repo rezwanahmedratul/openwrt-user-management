@@ -1,5 +1,6 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -74,6 +74,8 @@ fun OpenWrtNavRoot(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val effectiveDraft by viewModel.effectiveDraftState.collectAsStateWithLifecycle()
+    val hasAnyLocalEdits by viewModel.hasAnyLocalEdits.collectAsStateWithLifecycle()
     val onboardingLoading by viewModel.onboardingLoading.collectAsStateWithLifecycle()
     val onboardingError by viewModel.onboardingError.collectAsStateWithLifecycle()
     val busyAction by viewModel.busyAction.collectAsStateWithLifecycle()
@@ -87,6 +89,7 @@ fun OpenWrtNavRoot(
 
     var moreSheetOpen by remember { mutableStateOf(false) }
     var confirmPublishOpen by remember { mutableStateOf(false) }
+    var confirmRefreshRoute by remember { mutableStateOf<AppRoute?>(null) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination?.route
@@ -135,22 +138,22 @@ fun OpenWrtNavRoot(
     val isAuthenticatedDest = session.authPhase == AuthPhase.AUTHENTICATED && account != null && currentAppRoute != null
     val isAdmin = account != null && Rbac.isAdmin(account)
     val canPublish = account != null && Rbac.canPublish(account)
-    val draft = session.draftState
-    val hasDraftActions = draft.canUndo || draft.canRedo || draft.pendingActionCount > 0 || draft.hasUnpublishedChanges
+    val draft = effectiveDraft
+    val hasDraftActions = hasAnyLocalEdits || draft.canUndo || draft.canRedo || draft.pendingActionCount > 0 || draft.hasUnpublishedChanges
 
     fun navigateTopTab(route: AppRoute) {
         if (account == null) return
         val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS)
         if (adminOnly && !Rbac.isAdmin(account)) return
+        moreSheetOpen = false
         val dest = NavRoutes.fromAppRoute(route)
         if (currentDest == dest) return
         viewModel.navigate(route)
         navController.navigate(dest) {
             popUpTo(NavRoutes.OVERVIEW) {
-                saveState = true
+                inclusive = (dest == NavRoutes.OVERVIEW)
             }
             launchSingleTop = true
-            restoreState = true
         }
     }
 
@@ -158,20 +161,38 @@ fun OpenWrtNavRoot(
         if (account == null) return
         val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS)
         if (adminOnly && !Rbac.isAdmin(account)) return
+        moreSheetOpen = false
         val dest = NavRoutes.fromAppRoute(route)
         if (currentDest == dest) return
         viewModel.navigate(route)
         navController.navigate(dest) {
+            popUpTo(NavRoutes.OVERVIEW) {
+                inclusive = false
+            }
             launchSingleTop = true
         }
     }
 
-    fun navigateBackToOverviewOrPop(nav: NavHostController) {
-        if (!nav.popBackStack()) {
-            navigateTopTab(AppRoute.OVERVIEW)
+    fun requestRefresh(route: AppRoute) {
+        if (hasAnyLocalEdits) {
+            confirmRefreshRoute = route
+        } else {
+            viewModel.loadRouteData(route, forceRefresh = true)
         }
     }
 
+    val onSecondaryScreen = isAuthenticatedDest && (
+        currentAppRoute in setOf(AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS) ||
+            (currentAppRoute == AppRoute.ACCOUNT && isAdmin)
+        )
+
+    BackHandler(enabled = onSecondaryScreen) {
+        navigateTopTab(AppRoute.OVERVIEW)
+    }
+
+    CompositionLocalProvider(
+        LocalAvatarFetcher provides { url -> viewModel.fetchAvatarBytes(url) },
+    ) {
     Scaffold(
         containerColor = c.canvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -192,9 +213,23 @@ fun OpenWrtNavRoot(
                         AppRoute.ACCOUNT -> "Account & Preferences"
                         else -> ""
                     }
+                    val showBackDraftControls = canPublish && activeAppRoute in setOf(
+                        AppRoute.ROUTER,
+                        AppRoute.LOGS,
+                    )
                     StitchBackTopBar(
                         title = backTitle,
-                        onBack = { navigateBackToOverviewOrPop(navController) },
+                        onBack = { navigateTopTab(AppRoute.OVERVIEW) },
+                        showDraftControls = showBackDraftControls,
+                        hasDraftActions = hasDraftActions,
+                        hasUnpublishedChanges = draft.hasUnpublishedChanges,
+                        canUndo = draft.canUndo,
+                        canRedo = draft.canRedo,
+                        busyAction = busyAction,
+                        onHistoryClick = { viewModel.openDraftDrawer() },
+                        onUndo = { viewModel.undoDraft() },
+                        onRedo = { viewModel.redoDraft() },
+                        onPublish = { confirmPublishOpen = true },
                     )
                 } else {
                     val mainTitle = when (activeAppRoute) {
@@ -280,7 +315,7 @@ fun OpenWrtNavRoot(
                     account = acc,
                     state = overviewState,
                     draftState = draft,
-                    onRefresh = { viewModel.loadOverview(forceRefresh = true) },
+                    onRefresh = { requestRefresh(AppRoute.OVERVIEW) },
                     onToggleGroup = { g, en -> viewModel.toggleGroupFromOverview(g, en) },
                     onOpenDevices = { groupId ->
                         viewModel.setDeviceGroupFilter(groupId)
@@ -294,7 +329,7 @@ fun OpenWrtNavRoot(
                 DevicesScreen(
                     account = acc,
                     state = devicesState,
-                    onRefresh = { viewModel.loadDevices(forceRefresh = true) },
+                    onRefresh = { requestRefresh(AppRoute.DEVICES) },
                     onSearchChange = { viewModel.setDeviceSearch(it) },
                     onGroupFilterChange = { viewModel.setDeviceGroupFilter(it) },
                     onStatusFilterChange = { viewModel.setDeviceStatusFilter(it) },
@@ -314,7 +349,8 @@ fun OpenWrtNavRoot(
                 if (!isAdmin) return@composable
                 ConfigScreen(
                     state = configState,
-                    onRefresh = { viewModel.loadConfig(forceRefresh = true) },
+                    hasAnyLocalEdits = hasAnyLocalEdits,
+                    onRefresh = { requestRefresh(AppRoute.CONFIG) },
                     onInspectVersion = { viewModel.inspectVersion(it) },
                     onClearInspectVersion = { viewModel.clearInspectedVersion() },
                     onApplyVersion = { viewModel.applyConfigVersion(it) },
@@ -350,7 +386,7 @@ fun OpenWrtNavRoot(
                 SettingsScreen(
                     currentAccount = acc,
                     state = settingsState,
-                    onRefresh = { viewModel.loadSettings(forceRefresh = true) },
+                    onRefresh = { requestRefresh(AppRoute.SETTINGS) },
                     onToggleAllowAll = { viewModel.toggleAllowAllMode(it) },
                     onSaveTemplate = { viewModel.saveBaseFirewallTemplate(it) },
                     onSaveAccount = { id, email, name, role, st, perms ->
@@ -367,6 +403,7 @@ fun OpenWrtNavRoot(
                     account = acc,
                     serverUrl = session.serverUrl.orEmpty(),
                     themeMode = session.themeMode,
+                    hasAnyLocalEdits = hasAnyLocalEdits,
                     onSetThemeMode = { viewModel.setThemeMode(it) },
                     onChangeServer = { viewModel.changeServer() },
                     onSignOutLocal = { viewModel.signOutLocal() },
@@ -386,7 +423,7 @@ fun OpenWrtNavRoot(
         }
         ConfirmActionDialog(
             title = "Publish Config?",
-            message = "Publishes $count pending draft action$plural as a new Published Config version for the router.$allowAllNote",
+            message = "Uploads $count local change$plural and publishes a new Published Config version for the router.$allowAllNote",
             confirmLabel = "Publish",
             onConfirm = {
                 confirmPublishOpen = false
@@ -396,13 +433,27 @@ fun OpenWrtNavRoot(
         )
     }
 
+    confirmRefreshRoute?.let { route ->
+        ConfirmActionDialog(
+            title = "Discard local changes & refresh?",
+            message = "You have unpublished local changes in memory. Refreshing from the server will discard them.",
+            confirmLabel = "Discard & Refresh",
+            isDestructive = true,
+            onConfirm = {
+                confirmRefreshRoute = null
+                viewModel.discardAndRefresh(route)
+            },
+            onDismiss = { confirmRefreshRoute = null },
+        )
+    }
+
     if (draftDrawer.open) {
         DraftHistoryBottomSheet(
             actions = draftDrawer.actions,
             loading = draftDrawer.loading,
             error = draftDrawer.error,
             onDismiss = { viewModel.closeDraftDrawer() },
-            onRefresh = { viewModel.refreshDraftActions() },
+            onDiscard = { viewModel.discardDraft() },
         )
     }
 
@@ -423,5 +474,6 @@ fun OpenWrtNavRoot(
             onOpenAccount = { navigateSecondary(AppRoute.ACCOUNT) },
             onDismiss = { moreSheetOpen = false },
         )
+    }
     }
 }

@@ -11,10 +11,8 @@ import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
+import java.time.Instant
 
 enum class AppRoute {
     OVERVIEW,
@@ -133,15 +131,136 @@ class MainViewModel(
     private val _draftDrawer = MutableStateFlow(DraftDrawerState())
     val draftDrawer: StateFlow<DraftDrawerState> = _draftDrawer.asStateFlow()
 
-    private val entityMutationMutexes = ConcurrentHashMap<String, Mutex>()
+    private val _effectiveDraftState = MutableStateFlow(DraftStateSummary())
+    val effectiveDraftState: StateFlow<DraftStateSummary> = _effectiveDraftState.asStateFlow()
 
-    private fun mutexFor(key: String): Mutex =
-        entityMutationMutexes.computeIfAbsent(key) { Mutex() }
+    private val _hasAnyLocalEdits = MutableStateFlow(false)
+    val hasAnyLocalEdits: StateFlow<Boolean> = _hasAnyLocalEdits.asStateFlow()
+
+    private var baseState = LocalDraftBaseState()
+    private val draftHistory = mutableListOf<LocalDraftAction>()
+    private var draftCursor = 0
+    private var localSeq = 1
 
     init {
         viewModelScope.launch {
             repo.boot()
         }
+        viewModelScope.launch {
+            repo.session.collect { sess ->
+                val ds = sess.draftState
+                baseState = baseState.copy(
+                    latestPublishedVersion = if (baseState.latestPublishedVersion > 0) baseState.latestPublishedVersion else ds.latestPublishedVersion,
+                    latestPublishedHash = baseState.latestPublishedHash ?: ds.latestPublishedHash,
+                    routerAppliedVersion = baseState.routerAppliedVersion ?: ds.routerAppliedVersion,
+                    routerOnline = if (baseState.dashboard != null) baseState.routerOnline else ds.routerOnline,
+                    serverAllowAllMode = if (baseState.settings != null) baseState.serverAllowAllMode else ds.allowAllMode,
+                )
+                recomputeMergedViews(recomputeDiff = false)
+            }
+        }
+    }
+
+    suspend fun fetchAvatarBytes(url: String): ByteArray? = repo.api.fetchImageBytes(url)
+
+    private fun currentMergedState(): MergedLocalState =
+        LocalDraftEngine.buildMergedState(baseState, draftHistory.toList(), draftCursor)
+
+    private fun recomputeMergedViews(recomputeDiff: Boolean = true) {
+        val merged = currentMergedState()
+        val serverSummary = repo.session.value.draftState
+
+        _hasAnyLocalEdits.value = merged.hasAnyLocalEdits
+        _effectiveDraftState.value = if (draftHistory.isEmpty()) {
+            serverSummary.copy(
+                hasUnpublishedChanges = false,
+                canUndo = false,
+                canRedo = false,
+                undoSummary = null,
+                redoSummary = null,
+                pendingActionCount = 0,
+                latestPublishedVersion = baseState.latestPublishedVersion.takeIf { it > 0 } ?: serverSummary.latestPublishedVersion,
+                latestPublishedHash = baseState.latestPublishedHash ?: serverSummary.latestPublishedHash,
+                routerAppliedVersion = baseState.routerAppliedVersion ?: serverSummary.routerAppliedVersion,
+                routerOnline = if (baseState.dashboard != null) baseState.routerOnline else serverSummary.routerOnline,
+                allowAllMode = baseState.settings?.allowAllMode ?: serverSummary.allowAllMode,
+            )
+        } else {
+            merged.draftState
+        }
+
+        _draftDrawer.update { it.copy(actions = merged.draftActions, loading = false, error = null) }
+
+        merged.dashboard?.let { dash ->
+            _overview.update { st ->
+                st.copy(data = dash, loading = false, refreshing = false, error = null)
+            }
+        }
+
+        if (baseState.devicesLoaded || merged.hasAnyLocalEdits) {
+            _devices.update { st ->
+                st.copy(
+                    devices = merged.devices,
+                    groups = merged.groups,
+                    loading = false,
+                    refreshing = false,
+                    error = null,
+                )
+            }
+        }
+
+        merged.settings?.let { stSettings ->
+            _settings.update { st ->
+                st.copy(
+                    settings = stSettings,
+                    groups = if (merged.groups.isNotEmpty() || merged.hasAnyLocalEdits) merged.groups else st.groups,
+                    savingSettings = false,
+                )
+            }
+        }
+
+        val preview = merged.configPreview
+        if (preview != null && recomputeDiff) {
+            viewModelScope.launch {
+                val (fwDiff, ethDiff) = withContext(Dispatchers.Default) {
+                    val oldFw = preview.published?.firewallText.orEmpty()
+                    val oldEth = preview.published?.ethersText.orEmpty()
+                    val fw = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldFw, preview.draft.firewallText))
+                    val eth = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldEth, preview.draft.ethersText))
+                    fw to eth
+                }
+                _config.update {
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        preview = preview,
+                        firewallDiffRows = fwDiff,
+                        ethersDiffRows = ethDiff,
+                        error = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stageDraftAction(summary: String, ops: List<ClientPublishOp>) {
+        if (ops.isEmpty()) return
+        val actorName = session.value.account?.name ?: "Operator"
+        while (draftHistory.size > draftCursor) {
+            draftHistory.removeAt(draftHistory.lastIndex)
+        }
+        draftHistory.add(
+            LocalDraftAction(
+                id = LocalDraftEngine.newLocalId("local_act"),
+                seq = localSeq++,
+                summary = summary,
+                actorName = actorName,
+                createdAt = Instant.now().toString(),
+                ops = ops,
+            )
+        )
+        draftCursor = draftHistory.size
+        recomputeMergedViews(recomputeDiff = true)
     }
 
     fun navigate(route: AppRoute) {
@@ -236,6 +355,9 @@ class MainViewModel(
     }
 
     private fun resetScreenStates() {
+        draftHistory.clear()
+        draftCursor = 0
+        baseState = LocalDraftBaseState()
         _activeRoute.value = AppRoute.OVERVIEW
         _overview.value = OverviewUiState()
         _devices.value = DevicesUiState()
@@ -244,78 +366,83 @@ class MainViewModel(
         _logs.value = LogsUiState()
         _settings.value = SettingsUiState()
         _draftDrawer.value = DraftDrawerState()
+        _effectiveDraftState.value = DraftStateSummary()
+        _hasAnyLocalEdits.value = false
     }
 
-    // ---- Global Draft Bar (Undo / Redo / Publish / Draft History) ----
+    // ---- Local Draft Bar (Undo / Redo / Discard / Publish / Draft History) ----
 
     fun openDraftDrawer() {
-        _draftDrawer.update { it.copy(open = true) }
-        refreshDraftActions()
+        _draftDrawer.update { it.copy(open = true, actions = currentMergedState().draftActions, loading = false, error = null) }
     }
 
     fun closeDraftDrawer() {
         _draftDrawer.update { it.copy(open = false) }
     }
 
-    fun refreshDraftActions() {
-        viewModelScope.launch {
-            _draftDrawer.update { it.copy(loading = true, error = null) }
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.getDraftActions(url, tok) }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                _draftDrawer.update { it.copy(loading = false, actions = res.actions) }
-            }.onFailure { err ->
-                _draftDrawer.update { it.copy(loading = false, error = err.message ?: "Unable to load draft history.") }
-            }
-        }
+    fun discardDraft() {
+        if (draftHistory.isEmpty()) return
+        draftHistory.clear()
+        draftCursor = 0
+        closeDraftDrawer()
+        recomputeMergedViews(recomputeDiff = true)
+        _snackbar.tryEmit("Discarded local unpublished changes")
+    }
+
+    fun discardAndRefresh(route: AppRoute) {
+        draftHistory.clear()
+        draftCursor = 0
+        recomputeMergedViews(recomputeDiff = true)
+        loadRouteData(route, forceRefresh = true)
     }
 
     fun undoDraft() {
-        if (_busyAction.value != null) return
-        viewModelScope.launch {
-            _busyAction.value = "undo"
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.undoDraft(url, tok) }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                _snackbar.tryEmit("Undid: ${res.action.summary}")
-                loadRouteData(_activeRoute.value, forceRefresh = true)
-            }.onFailure { err ->
-                _snackbar.tryEmit(err.message ?: "Unable to undo")
-            }
-            _busyAction.value = null
-        }
+        if (_busyAction.value != null || draftCursor <= 0) return
+        val target = draftHistory[draftCursor - 1]
+        draftCursor -= 1
+        recomputeMergedViews(recomputeDiff = true)
+        _snackbar.tryEmit("Undid: ${target.summary}")
     }
 
     fun redoDraft() {
-        if (_busyAction.value != null) return
-        viewModelScope.launch {
-            _busyAction.value = "redo"
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.redoDraft(url, tok) }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                _snackbar.tryEmit("Redid: ${res.action.summary}")
-                loadRouteData(_activeRoute.value, forceRefresh = true)
-            }.onFailure { err ->
-                _snackbar.tryEmit(err.message ?: "Unable to redo")
-            }
-            _busyAction.value = null
-        }
+        if (_busyAction.value != null || draftCursor >= draftHistory.size) return
+        val target = draftHistory[draftCursor]
+        draftCursor += 1
+        recomputeMergedViews(recomputeDiff = true)
+        _snackbar.tryEmit("Redid: ${target.summary}")
     }
 
     fun publishDraft() {
         if (_busyAction.value != null) return
+        val ops = LocalDraftEngine.normalizePublishOps(currentMergedState().activeOps)
+        if (ops.isEmpty()) {
+            _snackbar.tryEmit("No changes to publish")
+            return
+        }
         viewModelScope.launch {
             _busyAction.value = "publish"
             runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.publishDraft(url, tok) }
+                repo.withAuthedApi { url, tok -> repo.api.publishDraft(url, tok, ops) }
             }.onSuccess { res ->
+                draftHistory.clear()
+                draftCursor = 0
+                baseState = baseState.copy(
+                    latestPublishedVersion = res.published.version,
+                    latestPublishedHash = res.published.hash,
+                    published = ConfigPublishedPayload(
+                        version = res.published.version,
+                        hash = res.published.hash,
+                        firewallText = res.published.firewallText,
+                        ethersText = res.published.ethersText,
+                        createdAt = res.published.createdAt,
+                        publishedByName = res.published.publishedByName,
+                        restorable = res.published.restorable,
+                        restoredFromVersion = res.published.restoredFromVersion,
+                    ),
+                )
                 repo.updateDraftState(res.draftState)
                 repo.invalidateAllEntityCaches()
+                recomputeMergedViews(recomputeDiff = true)
                 _snackbar.tryEmit("Published v${res.published.version}")
                 loadRouteData(_activeRoute.value, forceRefresh = true)
             }.onFailure { err ->
@@ -335,13 +462,13 @@ class MainViewModel(
                 SwrCacheStore.TtlMs.DASHBOARD,
             )
             if (cached != null) {
-                _overview.update { it.copy(data = cached.data, loading = false, error = null) }
+                ingestDashboardBase(cached.data)
                 if (!forceRefresh && cached.isFresh) return@launch
             }
             _overview.update {
                 it.copy(
-                    loading = cached == null,
-                    refreshing = cached != null,
+                    loading = cached == null && it.data == null,
+                    refreshing = cached != null || it.data != null,
                     error = null,
                 )
             }
@@ -350,7 +477,7 @@ class MainViewModel(
             }.onSuccess { res ->
                 repo.writeCache(SwrCacheStore.Keys.DASHBOARD, DashboardResponse.serializer(), res)
                 repo.updateDraftState(res.draftState)
-                _overview.value = OverviewUiState(data = res)
+                ingestDashboardBase(res)
             }.onFailure { err ->
                 _overview.update {
                     it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load overview.")
@@ -359,36 +486,25 @@ class MainViewModel(
         }
     }
 
-    fun toggleGroupFromOverview(group: Group, enabled: Boolean) {
-        val current = _overview.value.data ?: return
-        val optimisticGroups = current.groups.map { if (it.id == group.id) it.copy(enabled = enabled) else it }
-        _overview.update { it.copy(data = current.copy(groups = optimisticGroups)) }
+    private fun ingestDashboardBase(res: DashboardResponse) {
+        baseState = baseState.copy(
+            dashboard = res,
+            groups = if (baseState.devicesLoaded) baseState.groups else res.groups,
+            latestPublishedVersion = res.draftState.latestPublishedVersion,
+            latestPublishedHash = res.draftState.latestPublishedHash,
+            routerAppliedVersion = res.draftState.routerAppliedVersion,
+            routerOnline = res.draftState.routerOnline,
+            serverAllowAllMode = if (baseState.settings != null) baseState.serverAllowAllMode else res.draftState.allowAllMode,
+        )
+        recomputeMergedViews(recomputeDiff = false)
+    }
 
-        viewModelScope.launch {
-            mutexFor("group:${group.id}").withLock {
-                runCatching {
-                    repo.withAuthedApi { url, tok ->
-                        repo.api.updateGroup(url, tok, group.id, enabled = enabled)
-                    }
-                }.onSuccess { res ->
-                    repo.updateDraftState(res.draftState)
-                    repo.invalidateAllEntityCaches()
-                    loadOverview(forceRefresh = true)
-                }.onFailure { err ->
-                    _overview.update { st ->
-                        val data = st.data ?: return@update st
-                        st.copy(
-                            data = data.copy(
-                                groups = data.groups.map {
-                                    if (it.id == group.id) it.copy(enabled = !enabled) else it
-                                }
-                            )
-                        )
-                    }
-                    _snackbar.tryEmit(err.message ?: "Unable to update group.")
-                }
-            }
-        }
+    fun toggleGroupFromOverview(group: Group, enabled: Boolean) {
+        stageDraftAction(
+            summary = "${if (enabled) "Enabled" else "Disabled"} group ${group.name}",
+            ops = listOf(ClientPublishOp.GroupUpdate(id = group.id, enabled = enabled)),
+        )
+        _snackbar.tryEmit("${group.name} ${if (enabled) "enabled" else "paused"} locally")
     }
 
     // ---- Devices & Groups ----
@@ -401,33 +517,22 @@ class MainViewModel(
                 SwrCacheStore.TtlMs.ENTITIES,
             )
             if (cached != null) {
-                _devices.update {
-                    it.copy(
-                        devices = cached.data.devices,
-                        groups = cached.data.groups ?: it.groups,
-                        loading = false,
-                        error = null,
-                    )
-                }
+                ingestDevicesBase(cached.data)
                 if (!forceRefresh && cached.isFresh) return@launch
             }
             _devices.update {
-                it.copy(loading = cached == null, refreshing = cached != null, error = null)
+                it.copy(
+                    loading = cached == null && !baseState.devicesLoaded,
+                    refreshing = cached != null || baseState.devicesLoaded,
+                    error = null,
+                )
             }
             runCatching {
                 repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
             }.onSuccess { res ->
                 repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), res)
                 repo.updateDraftState(res.draftState)
-                _devices.update {
-                    it.copy(
-                        loading = false,
-                        refreshing = false,
-                        devices = res.devices,
-                        groups = res.groups ?: it.groups,
-                        error = null,
-                    )
-                }
+                ingestDevicesBase(res)
             }.onFailure { err ->
                 _devices.update {
                     it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load devices.")
@@ -436,40 +541,86 @@ class MainViewModel(
         }
     }
 
+    private fun ingestDevicesBase(res: DevicesResponse) {
+        baseState = baseState.copy(
+            devices = res.devices,
+            groups = res.groups ?: baseState.groups,
+            devicesLoaded = true,
+            latestPublishedVersion = res.draftState.latestPublishedVersion,
+            latestPublishedHash = res.draftState.latestPublishedHash,
+            routerAppliedVersion = res.draftState.routerAppliedVersion,
+            routerOnline = res.draftState.routerOnline,
+            serverAllowAllMode = if (baseState.settings != null) baseState.serverAllowAllMode else res.draftState.allowAllMode,
+        )
+        recomputeMergedViews(recomputeDiff = true)
+    }
+
     fun setDeviceSearch(query: String) = _devices.update { it.copy(searchQuery = query) }
     fun setDeviceGroupFilter(groupFilter: String) = _devices.update { it.copy(selectedGroupFilter = groupFilter) }
     fun setDeviceStatusFilter(statusFilter: String) = _devices.update { it.copy(statusFilter = statusFilter) }
 
     fun toggleDevice(device: Device, enabled: Boolean) {
-        _devices.update { st ->
-            st.copy(devices = st.devices.map { if (it.id == device.id) it.copy(enabled = enabled) else it })
-        }
-        viewModelScope.launch {
-            mutexFor("device:${device.id}").withLock {
-                runCatching {
-                    repo.withAuthedApi { url, tok ->
-                        repo.api.updateDevice(url, tok, device.id, enabled = enabled)
-                    }
-                }.onSuccess { res ->
-                    repo.updateDraftState(res.draftState)
-                    repo.invalidateAllEntityCaches()
-                    _devices.update { st ->
-                        st.copy(devices = st.devices.map { if (it.id == res.device.id) res.device else it })
-                    }
-                }.onFailure { err ->
-                    _devices.update { st ->
-                        st.copy(devices = st.devices.map { if (it.id == device.id) it.copy(enabled = !enabled) else it })
-                    }
-                    _snackbar.tryEmit(err.message ?: "Unable to toggle device.")
-                }
-            }
-        }
+        stageDraftAction(
+            summary = "${if (enabled) "Allowed" else "Blocked"} ${device.name}",
+            ops = listOf(ClientPublishOp.DeviceUpdate(id = device.id, enabled = enabled)),
+        )
+        _snackbar.tryEmit("${device.name} ${if (enabled) "allowed" else "blocked"} locally")
     }
 
     suspend fun checkDuplicate(mac: String?, name: String?, excludeId: String?): DuplicateCheckResponse? {
-        return runCatching {
-            repo.withAuthedApi { url, tok -> repo.api.checkDuplicate(url, tok, mac, name, excludeId) }
+        val acc = session.value.account ?: return null
+        val admin = Rbac.isAdmin(acc)
+        val localDevices = currentMergedState().devices
+        val normMac = mac?.let { Validators.normalizeMac(it) }
+        val cleanName = name?.let { Validators.sanitizeEthersName(it) }?.ifEmpty { null }
+
+        val macMatch = normMac?.let { m -> localDevices.firstOrNull { it.mac == m && it.id != excludeId } }
+        val nameMatch = cleanName?.let { n ->
+            localDevices.firstOrNull { it.name.equals(n, ignoreCase = true) && it.id != excludeId }
+        }
+
+        val localMacStatus = if (macMatch != null) {
+            DuplicateFieldStatus(
+                exists = true,
+                hidden = false,
+                message = "Already used by ${macMatch.name}${macMatch.groupName?.let { " in $it" } ?: ""}",
+                deviceId = macMatch.id,
+                deviceName = macMatch.name,
+                groupName = macMatch.groupName,
+            )
+        } else {
+            DuplicateFieldStatus(exists = false, message = if (normMac != null) "MAC available" else "")
+        }
+
+        val localNameStatus = if (nameMatch != null) {
+            DuplicateFieldStatus(
+                exists = true,
+                hidden = false,
+                message = "Already used by ${nameMatch.name}${nameMatch.groupName?.let { " in $it" } ?: ""}",
+                deviceId = nameMatch.id,
+                deviceName = nameMatch.name,
+                groupName = nameMatch.groupName,
+            )
+        } else {
+            DuplicateFieldStatus(exists = false, message = if (cleanName != null) "Name available" else "")
+        }
+
+        val macResolved = admin || normMac == null || localMacStatus.exists
+        val nameResolved = admin || cleanName == null || localNameStatus.exists
+        if (macResolved && nameResolved) {
+            return DuplicateCheckResponse(mac = localMacStatus, name = localNameStatus)
+        }
+
+        val serverRes = runCatching {
+            repo.withAuthedApi { url, tok ->
+                repo.api.checkDuplicate(url, tok, normMac, cleanName, excludeId)
+            }
         }.getOrNull()
+
+        return DuplicateCheckResponse(
+            mac = if (serverRes?.mac?.hidden == true) serverRes.mac else localMacStatus,
+            name = if (serverRes?.name?.hidden == true) serverRes.name else localNameStatus,
+        )
     }
 
     suspend fun saveDevice(
@@ -479,44 +630,149 @@ class MainViewModel(
         enabled: Boolean,
         groupId: String?,
     ): Result<Device> {
-        return runCatching {
-            val res = repo.withAuthedApi { url, tok ->
-                if (editingId == null) {
-                    repo.api.createDevice(url, tok, mac, name, enabled, groupId)
-                } else {
-                    repo.api.updateDevice(
-                        url,
-                        tok,
-                        editingId,
+        val merged = currentMergedState()
+        val macDup = merged.devices.firstOrNull { it.mac == mac && it.id != editingId }
+        if (macDup != null) {
+            return Result.failure(IllegalArgumentException("MAC $mac is already assigned to ${macDup.name}"))
+        }
+        val nameDup = merged.devices.firstOrNull { it.name.equals(name, ignoreCase = true) && it.id != editingId }
+        if (nameDup != null) {
+            return Result.failure(IllegalArgumentException("Device name $name is already in use"))
+        }
+
+        val targetId = editingId ?: LocalDraftEngine.newLocalId("local_dev")
+        if (editingId == null) {
+            stageDraftAction(
+                summary = "Added device $name ($mac)",
+                ops = listOf(
+                    ClientPublishOp.DeviceCreate(
+                        clientId = targetId,
+                        mac = mac,
+                        name = name,
+                        enabled = enabled,
+                        groupId = groupId,
+                    )
+                ),
+            )
+            _snackbar.tryEmit("Added $name locally")
+        } else {
+            stageDraftAction(
+                summary = "Updated device $name",
+                ops = listOf(
+                    ClientPublishOp.DeviceUpdate(
+                        id = editingId,
                         mac = mac,
                         name = name,
                         enabled = enabled,
                         updateGroup = true,
                         groupId = groupId,
                     )
-                }
-            }
-            repo.updateDraftState(res.draftState)
-            repo.invalidateAllEntityCaches()
-            loadDevices(forceRefresh = true)
-            _snackbar.tryEmit(if (editingId == null) "Added ${res.device.name}" else "Updated ${res.device.name}")
-            res.device
+                ),
+            )
+            _snackbar.tryEmit("Updated $name locally")
         }
+
+        val updated = currentMergedState().devices.firstOrNull { it.id == targetId }
+            ?: Device(id = targetId, mac = mac, name = name, enabled = enabled, groupId = groupId)
+        return Result.success(updated)
     }
 
     fun deleteDevice(device: Device) {
-        viewModelScope.launch {
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.deleteDevice(url, tok, device.id) }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                _snackbar.tryEmit("Deleted ${device.name}")
-                loadDevices(forceRefresh = true)
-            }.onFailure { err ->
-                _snackbar.tryEmit(err.message ?: "Unable to delete device.")
+        stageDraftAction(
+            summary = "Removed device ${device.name}",
+            ops = listOf(ClientPublishOp.DeviceDelete(device.id)),
+        )
+        _snackbar.tryEmit("Deleted ${device.name} locally")
+    }
+
+    suspend fun validateBulkImport(text: String): Result<BulkImportResponse> = runCatching {
+        val acc = session.value.account ?: throw IllegalStateException("Not signed in")
+        val admin = Rbac.isAdmin(acc)
+        val parsedRows = Validators.parseBulkImportLines(text)
+        val localDevices = currentMergedState().devices
+        val macMap = localDevices.associateBy { it.mac }
+        val nameMap = localDevices.associateBy { it.name.lowercase() }
+
+        var hiddenMacs = emptyMap<String, DuplicateFieldStatus>()
+        var hiddenNames = emptyMap<String, DuplicateFieldStatus>()
+        if (!admin) {
+            val candMacs = parsedRows.filter { it.error == null && it.mac != null && !macMap.containsKey(it.mac) }.mapNotNull { it.mac }
+            val candNames = parsedRows.filter { it.error == null && it.name.isNotBlank() && !nameMap.containsKey(it.name.lowercase()) }.map { it.name }
+            if (candMacs.isNotEmpty() || candNames.isNotEmpty()) {
+                val res = repo.withAuthedApi { url, tok ->
+                    repo.api.checkDuplicate(url, tok, macs = candMacs, names = candNames)
+                }
+                hiddenMacs = res.existingMacs
+                hiddenNames = res.existingNames
             }
         }
+
+        val report = parsedRows.map { row ->
+            if (row.error != null) {
+                BulkImportParsedLine(
+                    lineNumber = row.lineNumber,
+                    raw = row.raw,
+                    mac = row.mac,
+                    name = row.name,
+                    status = if (row.duplicateInBatch) "duplicate_in_batch" else "invalid",
+                    reason = row.error,
+                )
+            } else {
+                val localMac = row.mac?.let { macMap[it] }
+                val hiddenMac = row.mac?.let { hiddenMacs[it] }?.takeIf { it.hidden }
+                val localName = nameMap[row.name.lowercase()]
+                val hiddenName = hiddenNames[row.name.lowercase()]?.takeIf { it.hidden }
+
+                when {
+                    localMac != null -> BulkImportParsedLine(
+                        lineNumber = row.lineNumber,
+                        raw = row.raw,
+                        mac = row.mac,
+                        name = row.name,
+                        status = "duplicate_in_db",
+                        reason = "MAC already used by ${localMac.name}",
+                    )
+                    hiddenMac != null -> BulkImportParsedLine(
+                        lineNumber = row.lineNumber,
+                        raw = row.raw,
+                        mac = row.mac,
+                        name = row.name,
+                        status = "duplicate_in_db",
+                        reason = "MAC ${hiddenMac.message}",
+                    )
+                    localName != null -> BulkImportParsedLine(
+                        lineNumber = row.lineNumber,
+                        raw = row.raw,
+                        mac = row.mac,
+                        name = row.name,
+                        status = "duplicate_in_db",
+                        reason = "Name already used by ${localName.name}",
+                    )
+                    hiddenName != null -> BulkImportParsedLine(
+                        lineNumber = row.lineNumber,
+                        raw = row.raw,
+                        mac = row.mac,
+                        name = row.name,
+                        status = "duplicate_in_db",
+                        reason = "Name ${hiddenName.message}",
+                    )
+                    else -> BulkImportParsedLine(
+                        lineNumber = row.lineNumber,
+                        raw = row.raw,
+                        mac = row.mac,
+                        name = row.name,
+                        status = "valid",
+                    )
+                }
+            }
+        }
+        val validCount = report.count { it.status == "valid" }
+        BulkImportResponse(
+            importedCount = 0,
+            skippedCount = report.size - validCount,
+            report = report,
+            draftState = _effectiveDraftState.value,
+        )
     }
 
     suspend fun runBulkImport(
@@ -525,18 +781,27 @@ class MainViewModel(
         enabled: Boolean,
         dryRun: Boolean,
     ): Result<BulkImportResponse> {
-        return runCatching {
-            val res = repo.withAuthedApi { url, tok ->
-                repo.api.bulkImportDevices(url, tok, text, groupId, enabled, dryRun)
-            }
-            if (!dryRun && res.importedCount > 0) {
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                loadDevices(forceRefresh = true)
-                _snackbar.tryEmit("Imported ${res.importedCount} devices")
-            }
-            res
+        val checked = validateBulkImport(text).getOrElse { return Result.failure(it) }
+        if (dryRun) return Result.success(checked)
+        val validRows = checked.report.filter { it.status == "valid" && !it.mac.isNullOrBlank() }
+        if (validRows.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No valid unique devices to import."))
         }
+        val ops = validRows.map { row ->
+            ClientPublishOp.DeviceCreate(
+                clientId = LocalDraftEngine.newLocalId("local_dev"),
+                mac = row.mac!!,
+                name = row.name,
+                enabled = enabled,
+                groupId = groupId,
+            )
+        }
+        stageDraftAction(
+            summary = "Bulk imported ${validRows.size} device${if (validRows.size == 1) "" else "s"}",
+            ops = ops,
+        )
+        _snackbar.tryEmit("Staged ${validRows.size} device${if (validRows.size == 1) "" else "s"} locally")
+        return Result.success(checked.copy(importedCount = validRows.size, draftState = _effectiveDraftState.value))
     }
 
     suspend fun saveGroup(
@@ -550,15 +815,40 @@ class MainViewModel(
         stopTime: String?,
         weekdays: List<String>,
     ): Result<Group> {
-        return runCatching {
-            val res = repo.withAuthedApi { url, tok ->
-                if (editingId == null) {
-                    repo.api.createGroup(url, tok, name, description, enabled, startDate, stopDate, startTime, stopTime, weekdays)
-                } else {
-                    repo.api.updateGroup(
-                        url,
-                        tok,
-                        editingId,
+        if (name.isBlank()) {
+            return Result.failure(IllegalArgumentException("Group name is required"))
+        }
+        val merged = currentMergedState()
+        val dup = merged.groups.firstOrNull { it.id != editingId && it.name.equals(name, ignoreCase = true) }
+        if (dup != null) {
+            return Result.failure(IllegalArgumentException("Group \"$name\" already exists"))
+        }
+
+        val targetId = editingId ?: LocalDraftEngine.newLocalId("local_grp")
+        if (editingId == null) {
+            stageDraftAction(
+                summary = "Created group $name",
+                ops = listOf(
+                    ClientPublishOp.GroupCreate(
+                        clientId = targetId,
+                        name = name,
+                        description = description,
+                        enabled = enabled,
+                        startDate = startDate,
+                        stopDate = stopDate,
+                        startTime = startTime,
+                        stopTime = stopTime,
+                        weekdays = weekdays,
+                    )
+                ),
+            )
+            _snackbar.tryEmit("Created group $name locally")
+        } else {
+            stageDraftAction(
+                summary = "Updated group $name",
+                ops = listOf(
+                    ClientPublishOp.GroupUpdate(
+                        id = editingId,
                         name = name,
                         description = description,
                         enabled = enabled,
@@ -569,29 +859,22 @@ class MainViewModel(
                         stopTime = stopTime,
                         weekdays = weekdays,
                     )
-                }
-            }
-            repo.updateDraftState(res.draftState)
-            repo.invalidateAllEntityCaches()
-            loadDevices(forceRefresh = true)
-            _snackbar.tryEmit(if (editingId == null) "Created group ${res.group.name}" else "Updated group ${res.group.name}")
-            res.group
+                ),
+            )
+            _snackbar.tryEmit("Updated group $name locally")
         }
+
+        val saved = currentMergedState().groups.firstOrNull { it.id == targetId }
+            ?: Group(id = targetId, name = name, description = description, enabled = enabled)
+        return Result.success(saved)
     }
 
     fun deleteGroup(group: Group) {
-        viewModelScope.launch {
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.deleteGroup(url, tok, group.id) }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                _snackbar.tryEmit("Deleted group ${group.name}")
-                loadDevices(forceRefresh = true)
-            }.onFailure { err ->
-                _snackbar.tryEmit(err.message ?: "Unable to delete group.")
-            }
-        }
+        stageDraftAction(
+            summary = "Deleted group ${group.name}",
+            ops = listOf(ClientPublishOp.GroupDelete(group.id)),
+        )
+        _snackbar.tryEmit("Deleted group ${group.name} locally")
     }
 
     // ---- Config Preview, Diff & Version History (ADMIN) ----
@@ -608,22 +891,52 @@ class MainViewModel(
                 ConfigVersionsResponse.serializer(),
                 SwrCacheStore.TtlMs.VERSIONS,
             )
-            if (cachedPreview != null) {
-                computeAndSetDiff(cachedPreview.data, cachedVersions?.data?.versions ?: _config.value.versions)
+            val cachedDevices = repo.readCache(
+                SwrCacheStore.Keys.DEVICES,
+                DevicesResponse.serializer(),
+                SwrCacheStore.TtlMs.ENTITIES,
+            )
+            val cachedSettings = repo.readCache(
+                SwrCacheStore.Keys.SETTINGS,
+                AdminSettingsResponse.serializer(),
+                SwrCacheStore.TtlMs.ENTITIES,
+            )
+
+            if (cachedPreview != null && cachedDevices != null && cachedSettings != null) {
+                ingestConfigBase(cachedPreview.data, cachedVersions?.data?.versions, cachedDevices.data, cachedSettings.data)
                 if (!forceRefresh && cachedPreview.isFresh) return@launch
             }
+
             _config.update {
-                it.copy(loading = cachedPreview == null, refreshing = cachedPreview != null, error = null)
+                it.copy(
+                    loading = (cachedPreview == null || baseState.settings == null) && it.preview == null,
+                    refreshing = it.preview != null,
+                    error = null,
+                )
             }
             runCatching {
                 val preview = repo.withAuthedApi { url, tok -> repo.api.getConfigPreview(url, tok) }
                 val versions = repo.withAuthedApi { url, tok -> repo.api.getConfigVersions(url, tok) }
-                preview to versions
-            }.onSuccess { (preview, versions) ->
+                val devicesRes = if (forceRefresh || !baseState.devicesLoaded) {
+                    repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
+                } else null
+                val settingsRes = if (forceRefresh || baseState.settings == null) {
+                    repo.withAuthedApi { url, tok -> repo.api.getAdminSettings(url, tok) }
+                } else null
+                listOf(preview, versions, devicesRes, settingsRes)
+            }.onSuccess { results ->
+                val preview = results[0] as ConfigPreviewResponse
+                val versions = results[1] as ConfigVersionsResponse
+                val devicesRes = results[2] as DevicesResponse?
+                val settingsRes = results[3] as AdminSettingsResponse?
+
                 repo.writeCache(SwrCacheStore.Keys.CONFIG_PREVIEW, ConfigPreviewResponse.serializer(), preview)
                 repo.writeCache(SwrCacheStore.Keys.CONFIG_VERSIONS, ConfigVersionsResponse.serializer(), versions)
+                devicesRes?.let { repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), it) }
+                settingsRes?.let { repo.writeCache(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), it) }
                 preview.draftState?.let { repo.updateDraftState(it) }
-                computeAndSetDiff(preview, versions.versions)
+
+                ingestConfigBase(preview, versions.versions, devicesRes, settingsRes)
             }.onFailure { err ->
                 _config.update {
                     it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load config preview.")
@@ -632,28 +945,26 @@ class MainViewModel(
         }
     }
 
-    private suspend fun computeAndSetDiff(
+    private fun ingestConfigBase(
         preview: ConfigPreviewResponse,
-        versions: List<PublishedConfigMeta>,
+        versions: List<PublishedConfigMeta>?,
+        devicesRes: DevicesResponse?,
+        settingsRes: AdminSettingsResponse?,
     ) {
-        val (fwDiff, ethDiff) = withContext(Dispatchers.Default) {
-            val oldFw = preview.published?.firewallText.orEmpty()
-            val oldEth = preview.published?.ethersText.orEmpty()
-            val fw = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldFw, preview.draft.firewallText))
-            val eth = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldEth, preview.draft.ethersText))
-            fw to eth
+        baseState = baseState.copy(
+            published = preview.published,
+            devices = devicesRes?.devices ?: baseState.devices,
+            groups = devicesRes?.groups ?: baseState.groups,
+            devicesLoaded = baseState.devicesLoaded || devicesRes != null,
+            settings = settingsRes?.settings ?: baseState.settings,
+            serverAllowAllMode = settingsRes?.settings?.allowAllMode ?: baseState.serverAllowAllMode,
+            latestPublishedVersion = preview.published?.version ?: baseState.latestPublishedVersion,
+            latestPublishedHash = preview.published?.hash ?: baseState.latestPublishedHash,
+        )
+        if (versions != null) {
+            _config.update { it.copy(versions = versions) }
         }
-        _config.update {
-            it.copy(
-                loading = false,
-                refreshing = false,
-                preview = preview,
-                versions = versions,
-                firewallDiffRows = fwDiff,
-                ethersDiffRows = ethDiff,
-                error = null,
-            )
-        }
+        recomputeMergedViews(recomputeDiff = true)
     }
 
     fun inspectVersion(version: Int) {
@@ -679,9 +990,18 @@ class MainViewModel(
             runCatching {
                 repo.withAuthedApi { url, tok -> repo.api.applyConfigVersion(url, tok, version) }
             }.onSuccess { res ->
+                draftHistory.clear()
+                draftCursor = 0
+                baseState = baseState.copy(
+                    devicesLoaded = false,
+                    settings = null,
+                    latestPublishedVersion = res.published.version,
+                    latestPublishedHash = res.published.hash,
+                )
                 repo.updateDraftState(res.draftState)
                 repo.invalidateAllEntityCaches()
                 _config.update { it.copy(selectedVersionDetail = null) }
+                recomputeMergedViews(recomputeDiff = true)
                 _snackbar.tryEmit("Applied v${res.restoredFromVersion} as v${res.published.version}")
                 loadConfig(forceRefresh = true)
             }.onFailure { err ->
@@ -808,21 +1128,13 @@ class MainViewModel(
                 SwrCacheStore.TtlMs.ENTITIES,
             )
             if (cachedSettings != null && cachedAccounts != null) {
-                _settings.update {
-                    it.copy(
-                        settings = cachedSettings.data.settings,
-                        accounts = cachedAccounts.data.accounts,
-                        groups = cachedAccounts.data.groups,
-                        loading = false,
-                        error = null,
-                    )
-                }
+                ingestSettingsBase(cachedSettings.data, cachedAccounts.data)
                 if (!forceRefresh && cachedSettings.isFresh && cachedAccounts.isFresh) return@launch
             }
             _settings.update {
                 it.copy(
-                    loading = cachedSettings == null,
-                    refreshing = cachedSettings != null,
+                    loading = (cachedSettings == null && baseState.settings == null),
+                    refreshing = cachedSettings != null || baseState.settings != null,
                     error = null,
                 )
             }
@@ -834,11 +1146,7 @@ class MainViewModel(
                 repo.writeCache(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), s)
                 repo.writeCache(SwrCacheStore.Keys.ACCOUNTS, AdminAccountsResponse.serializer(), a)
                 repo.updateDraftState(s.draftState)
-                _settings.value = SettingsUiState(
-                    settings = s.settings,
-                    accounts = a.accounts,
-                    groups = a.groups,
-                )
+                ingestSettingsBase(s, a)
             }.onFailure { err ->
                 _settings.update {
                     it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load settings.")
@@ -847,43 +1155,44 @@ class MainViewModel(
         }
     }
 
-    fun toggleAllowAllMode(enabled: Boolean) {
-        val current = _settings.value.settings ?: return
-        _settings.update { it.copy(settings = current.copy(allowAllMode = enabled), savingSettings = true) }
-        viewModelScope.launch {
-            runCatching {
-                repo.withAuthedApi { url, tok ->
-                    repo.api.updateAdminSettings(url, tok, allowAllMode = enabled)
-                }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                _settings.update { it.copy(settings = res.settings, savingSettings = false) }
-                _snackbar.tryEmit(if (enabled) "Allow All Mode enabled (draft)" else "Allow All Mode disabled (draft)")
-            }.onFailure { err ->
-                _settings.update { it.copy(settings = current, savingSettings = false) }
-                _snackbar.tryEmit(err.message ?: "Unable to update Allow All Mode.")
-            }
+    private fun ingestSettingsBase(s: AdminSettingsResponse, a: AdminAccountsResponse) {
+        baseState = baseState.copy(
+            settings = s.settings,
+            groups = if (baseState.devicesLoaded) baseState.groups else a.groups,
+            serverAllowAllMode = s.settings.allowAllMode,
+        )
+        _settings.update { st ->
+            st.copy(
+                loading = false,
+                refreshing = false,
+                accounts = a.accounts,
+                groups = a.groups,
+                error = null,
+            )
         }
+        recomputeMergedViews(recomputeDiff = true)
+    }
+
+    fun toggleAllowAllMode(enabled: Boolean) {
+        stageDraftAction(
+            summary = "${if (enabled) "Enabled" else "Disabled"} Allow All Mode",
+            ops = listOf(ClientPublishOp.SettingsUpdate(allowAllMode = enabled)),
+        )
+        _snackbar.tryEmit(
+            if (enabled) "Allow All Mode enabled locally" else "Allow All Mode disabled locally"
+        )
     }
 
     fun saveBaseFirewallTemplate(template: String) {
-        viewModelScope.launch {
-            _settings.update { it.copy(savingSettings = true) }
-            runCatching {
-                repo.withAuthedApi { url, tok ->
-                    repo.api.updateAdminSettings(url, tok, baseFirewallTemplate = template)
-                }
-            }.onSuccess { res ->
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
-                _settings.update { it.copy(settings = res.settings, savingSettings = false) }
-                _snackbar.tryEmit("Base Firewall Template saved to draft")
-            }.onFailure { err ->
-                _settings.update { it.copy(savingSettings = false) }
-                _snackbar.tryEmit(err.message ?: "Unable to save template.")
-            }
+        if (template.isBlank() || !template.contains("config ")) {
+            _snackbar.tryEmit("Base Firewall Template must contain valid OpenWrt UCI directives")
+            return
         }
+        stageDraftAction(
+            summary = "Updated Base Firewall Template",
+            ops = listOf(ClientPublishOp.SettingsUpdate(baseFirewallTemplate = template)),
+        )
+        _snackbar.tryEmit("Base Firewall Template saved locally")
     }
 
     suspend fun saveAccount(

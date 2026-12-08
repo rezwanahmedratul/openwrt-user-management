@@ -1,9 +1,12 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.components
 
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,26 +34,38 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.rezwanahmedratul.openwrtmanager.domain.Account
@@ -63,6 +78,127 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
+
+val LocalAvatarFetcher = staticCompositionLocalOf<(suspend (String) -> ByteArray?)?> { null }
+
+private object AvatarBitmapCache {
+    private val cache = LruCache<String, ImageBitmap>(32)
+
+    fun get(url: String): ImageBitmap? = synchronized(cache) { cache.get(url) }
+
+    fun put(url: String, bitmap: ImageBitmap) {
+        synchronized(cache) { cache.put(url, bitmap) }
+    }
+}
+
+@Composable
+private fun DraftActionControls(
+    hasDraftActions: Boolean,
+    hasUnpublishedChanges: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    busyAction: String?,
+    onHistoryClick: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onPublish: () -> Unit,
+) {
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    val r = LocalStitchRadii.current
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(s.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hasDraftActions) {
+            Box(
+                modifier = Modifier
+                    .size(width = 36.dp, height = 34.dp)
+                    .clip(RoundedCornerShape(r.md))
+                    .background(c.surface)
+                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                    .clickable(enabled = busyAction == null, onClick = onHistoryClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.History,
+                    contentDescription = "Draft history",
+                    tint = c.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(r.md))
+                    .background(c.surface)
+                    .border(1.dp, c.outline, RoundedCornerShape(r.md)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 34.dp)
+                        .clickable(
+                            enabled = canUndo && busyAction == null,
+                            onClick = onUndo,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Undo,
+                        contentDescription = "Undo",
+                        tint = if (canUndo && busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(c.outline),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 34.dp)
+                        .clickable(
+                            enabled = canRedo && busyAction == null,
+                            onClick = onRedo,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Redo,
+                        contentDescription = "Redo",
+                        tint = if (canRedo && busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        if (hasUnpublishedChanges) {
+            Button(
+                onClick = onPublish,
+                enabled = busyAction == null,
+                shape = RoundedCornerShape(r.md),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.primary,
+                    contentColor = c.onPrimary,
+                ),
+                contentPadding = PaddingValues(horizontal = s.md, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+            ) {
+                Text(
+                    text = if (busyAction == "publish") "…" else "Publish",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun StitchTopBar(
@@ -80,7 +216,6 @@ fun StitchTopBar(
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
 
     Column(
         modifier = Modifier
@@ -92,7 +227,7 @@ fun StitchTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = s.lg, vertical = s.md),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(s.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -101,99 +236,21 @@ fun StitchTopBar(
                 color = c.onCanvas,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
 
             if (showDraftControls && (hasDraftActions || hasUnpublishedChanges)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (hasDraftActions) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 36.dp, height = 34.dp)
-                                .clip(RoundedCornerShape(r.md))
-                                .background(c.surface)
-                                .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                                .clickable(enabled = busyAction == null, onClick = onHistoryClick),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = "Draft history",
-                                tint = c.onSurface,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(r.md))
-                                .background(c.surface)
-                                .border(1.dp, c.outline, RoundedCornerShape(r.md)),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 36.dp, height = 34.dp)
-                                    .clickable(
-                                        enabled = canUndo && busyAction == null,
-                                        onClick = onUndo,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Undo,
-                                    contentDescription = "Undo",
-                                    tint = if (canUndo && busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .fillMaxHeight()
-                                    .background(c.outline),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 36.dp, height = 34.dp)
-                                    .clickable(
-                                        enabled = canRedo && busyAction == null,
-                                        onClick = onRedo,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Redo,
-                                    contentDescription = "Redo",
-                                    tint = if (canRedo && busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    if (hasUnpublishedChanges) {
-                        Button(
-                            onClick = onPublish,
-                            enabled = busyAction == null,
-                            shape = RoundedCornerShape(r.md),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = c.primary,
-                                contentColor = c.onPrimary,
-                            ),
-                            contentPadding = PaddingValues(horizontal = s.lg, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Text(
-                                text = if (busyAction == "publish") "…" else "Publish",
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                    }
-                }
+                DraftActionControls(
+                    hasDraftActions = hasDraftActions,
+                    hasUnpublishedChanges = hasUnpublishedChanges,
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    busyAction = busyAction,
+                    onHistoryClick = onHistoryClick,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onPublish = onPublish,
+                )
             }
         }
         HorizontalDivider(color = c.outline, thickness = 1.dp)
@@ -204,6 +261,16 @@ fun StitchTopBar(
 fun StitchBackTopBar(
     title: String,
     onBack: () -> Unit,
+    showDraftControls: Boolean = false,
+    hasDraftActions: Boolean = false,
+    hasUnpublishedChanges: Boolean = false,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    busyAction: String? = null,
+    onHistoryClick: () -> Unit = {},
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
+    onPublish: () -> Unit = {},
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
@@ -244,7 +311,21 @@ fun StitchBackTopBar(
                 color = c.onCanvas,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (showDraftControls && (hasDraftActions || hasUnpublishedChanges)) {
+                DraftActionControls(
+                    hasDraftActions = hasDraftActions,
+                    hasUnpublishedChanges = hasUnpublishedChanges,
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    busyAction = busyAction,
+                    onHistoryClick = onHistoryClick,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onPublish = onPublish,
+                )
+            }
         }
         HorizontalDivider(color = c.outline, thickness = 1.dp)
     }
@@ -611,8 +692,25 @@ fun InitialsAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     textStyle: TextStyle = MaterialTheme.typography.titleMedium,
+    avatarUrl: String? = null,
 ) {
     val c = LocalStitchColors.current
+    val fetcher = LocalAvatarFetcher.current
+    val cleanUrl = avatarUrl?.trim()?.takeIf { it.isNotEmpty() }
+    var loadedBitmap by remember(cleanUrl) {
+        mutableStateOf(cleanUrl?.let { AvatarBitmapCache.get(it) })
+    }
+
+    LaunchedEffect(cleanUrl, fetcher) {
+        if (cleanUrl == null || loadedBitmap != null || fetcher == null) return@LaunchedEffect
+        val bytes = fetcher(cleanUrl) ?: return@LaunchedEffect
+        val bmp = runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull() ?: return@LaunchedEffect
+        AvatarBitmapCache.put(cleanUrl, bmp)
+        loadedBitmap = bmp
+    }
+
     val initials = remember(name) {
         name.trim()
             .split(Regex("\\s+"))
@@ -630,11 +728,21 @@ fun InitialsAvatar(
             .border(1.dp, c.outlineStrong, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = initials,
-            style = textStyle,
-            color = c.onSurface,
-        )
+        val bmp = loadedBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+            )
+        } else {
+            Text(
+                text = initials,
+                style = textStyle,
+                color = c.onSurface,
+            )
+        }
     }
 }
 
@@ -807,6 +915,7 @@ fun MacSegmentInput(
     val s = LocalStitchSpacing.current
     val r = LocalStitchRadii.current
     val focusRequesters = remember { List(6) { FocusRequester() } }
+    val selections = remember { mutableStateOf(List(6) { TextRange.Zero }) }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -815,13 +924,20 @@ fun MacSegmentInput(
     ) {
         for (index in 0 until 6) {
             val value = octets.getOrElse(index) { "" }
+            val currentSel = selections.value.getOrElse(index) { TextRange(value.length) }
+            val clampedSel = TextRange(
+                currentSel.start.coerceIn(0, value.length),
+                currentSel.end.coerceIn(0, value.length),
+            )
             BasicTextField(
-                value = value,
-                onValueChange = { incoming ->
+                value = TextFieldValue(text = value, selection = clampedSel),
+                onValueChange = { incomingTf ->
+                    val incoming = incomingTf.text
                     if (incoming.length > 2) {
                         val smart = Validators.parseSmartPaste(incoming)
                         if (smart.mac != null) {
                             onOctetsChange(smart.octets)
+                            selections.value = smart.octets.map { TextRange(it.length) }
                             if (!smart.name.isNullOrBlank()) {
                                 onSmartPasteName(smart.name)
                             }
@@ -839,7 +955,9 @@ fun MacSegmentInput(
                                 offset += 2
                             }
                             onOctetsChange(next)
-                            focusRequesters[minOf(cursor, 5)].requestFocus()
+                            val targetIdx = minOf(cursor, 5)
+                            selections.value = next.map { TextRange(it.length) }
+                            focusRequesters[targetIdx].requestFocus()
                             return@BasicTextField
                         }
                     }
@@ -847,11 +965,17 @@ fun MacSegmentInput(
                     val hex = incoming.replace(Regex("[^0-9A-Fa-f]"), "").uppercase().take(2)
                     val next = octets.toMutableList()
                     next[index] = hex
+                    val nextSels = selections.value.toMutableList()
+                    nextSels[index] = TextRange(
+                        incomingTf.selection.start.coerceIn(0, hex.length),
+                        incomingTf.selection.end.coerceIn(0, hex.length),
+                    )
+                    selections.value = nextSels
                     onOctetsChange(next)
-                    if (hex.length == 2 && index < 5) {
+                    if (hex.length == 2 && value.length < 2 && index < 5) {
+                        nextSels[index + 1] = TextRange(next[index + 1].length)
+                        selections.value = nextSels
                         focusRequesters[index + 1].requestFocus()
-                    } else if (hex.isEmpty() && value.isNotEmpty() && index > 0) {
-                        focusRequesters[index - 1].requestFocus()
                     }
                 },
                 singleLine = true,
@@ -868,6 +992,27 @@ fun MacSegmentInput(
                     .weight(1f)
                     .height(44.dp)
                     .focusRequester(focusRequesters[index])
+                    .onPreviewKeyEvent { event ->
+                        if (
+                            event.type == KeyEventType.KeyDown &&
+                            event.key == Key.Backspace &&
+                            value.isEmpty() &&
+                            index > 0
+                        ) {
+                            val next = octets.toMutableList()
+                            val prevVal = next[index - 1]
+                            val trimmedPrev = if (prevVal.isNotEmpty()) prevVal.dropLast(1) else ""
+                            next[index - 1] = trimmedPrev
+                            val nextSels = selections.value.toMutableList()
+                            nextSels[index - 1] = TextRange(trimmedPrev.length)
+                            selections.value = nextSels
+                            onOctetsChange(next)
+                            focusRequesters[index - 1].requestFocus()
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     .clip(RoundedCornerShape(r.md))
                     .background(c.canvas)
                     .border(1.dp, c.outline, RoundedCornerShape(r.md)),
@@ -898,11 +1043,12 @@ fun DraftHistoryBottomSheet(
     loading: Boolean,
     error: String?,
     onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
+    onDiscard: () -> Unit,
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
     val r = LocalStitchRadii.current
+    var confirmDiscard by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -931,9 +1077,11 @@ fun DraftHistoryBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Draft History", style = MaterialTheme.typography.headlineMedium, color = c.onSurface)
-                TextButton(onClick = onRefresh) {
-                    Text("Refresh", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceSecondary)
+                Text("Local Changes", style = MaterialTheme.typography.headlineMedium, color = c.onSurface)
+                if (actions.isNotEmpty()) {
+                    TextButton(onClick = { confirmDiscard = true }) {
+                        Text("Discard", style = MaterialTheme.typography.labelMedium, color = c.danger)
+                    }
                 }
             }
 
@@ -950,7 +1098,7 @@ fun DraftHistoryBottomSheet(
                 ErrorBanner(error)
             } else if (actions.isEmpty()) {
                 Text(
-                    text = "No unpublished draft actions.",
+                    text = "No unpublished local changes.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.onSurfaceSecondary,
                     modifier = Modifier.padding(vertical = s.lg),
@@ -982,7 +1130,7 @@ fun DraftHistoryBottomSheet(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = if (item.undone) "Undone" else "#${item.seq}",
+                                    text = if (item.undone) "Undone" else "Local",
                                     style = StitchMonoText.xs,
                                     color = if (item.undone) c.warning else c.onSurfaceSecondary,
                                 )
@@ -992,18 +1140,25 @@ fun DraftHistoryBottomSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = c.onSurfaceMuted,
                             )
-                            if (!item.blockedReason.isNullOrBlank()) {
-                                Text(
-                                    text = item.blockedReason,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.warning,
-                                )
-                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (confirmDiscard) {
+        ConfirmActionDialog(
+            title = "Discard local changes?",
+            message = "Discards all ${actions.size} local unpublished change${if (actions.size == 1) "" else "s"} and clears Undo/Redo history.",
+            confirmLabel = "Discard",
+            isDestructive = true,
+            onConfirm = {
+                confirmDiscard = false
+                onDiscard()
+            },
+            onDismiss = { confirmDiscard = false },
+        )
     }
 }
 
@@ -1091,7 +1246,7 @@ fun MoreMenuBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(s.md),
             ) {
-                InitialsAvatar(name = account.name, size = 48.dp)
+                InitialsAvatar(name = account.name, size = 48.dp, avatarUrl = account.avatarUrl)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),

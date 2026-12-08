@@ -96,11 +96,8 @@ internal open class FakeOpenWrtApi : OpenWrtApi {
     var refreshCalls = 0
     var logoutLocalCalls = 0
     var logoutAllCalls = 0
-    var updateDeviceHandler: suspend (String, Boolean?) -> DeviceMutationResponse = { id, enabled ->
-        DeviceMutationResponse(
-            device = Device(id = id, mac = "AA:BB:CC:DD:EE:FF", name = "dev", enabled = enabled ?: true),
-            draftState = DraftStateSummary(hasUnpublishedChanges = true, pendingActionCount = 1),
-        )
+    var publishHandler: suspend (List<ClientPublishOp>) -> PublishResponse = { _ ->
+        PublishResponse(PublishedConfig(version = 2, hash = "abc"), DraftStateSummary())
     }
 
     override suspend fun getAuthConfig(serverUrl: String): AuthConfigResponse = authConfigResult
@@ -135,47 +132,21 @@ internal open class FakeOpenWrtApi : OpenWrtApi {
 
     override suspend fun getDashboard(serverUrl: String, token: String): DashboardResponse = DashboardResponse()
     override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse = DevicesResponse()
-    override suspend fun checkDuplicate(serverUrl: String, token: String, mac: String?, name: String?, excludeId: String?): DuplicateCheckResponse =
-        DuplicateCheckResponse()
-
-    override suspend fun createDevice(serverUrl: String, token: String, mac: String, name: String, enabled: Boolean, groupId: String?): DeviceMutationResponse =
-        updateDeviceHandler("d-new", enabled)
-
-    override suspend fun updateDevice(
+    override suspend fun checkDuplicate(
         serverUrl: String,
         token: String,
-        id: String,
         mac: String?,
         name: String?,
-        enabled: Boolean?,
-        updateGroup: Boolean,
-        groupId: String?,
-    ): DeviceMutationResponse = updateDeviceHandler(id, enabled)
+        excludeId: String?,
+        macs: List<String>?,
+        names: List<String>?,
+    ): DuplicateCheckResponse = DuplicateCheckResponse()
 
-    override suspend fun deleteDevice(serverUrl: String, token: String, id: String): OkDraftResponse =
-        OkDraftResponse(draftState = DraftStateSummary())
-
-    override suspend fun bulkImportDevices(serverUrl: String, token: String, text: String, groupId: String?, enabled: Boolean, dryRun: Boolean): BulkImportResponse =
-        BulkImportResponse()
-
-    override suspend fun createGroup(serverUrl: String, token: String, name: String, description: String, enabled: Boolean, startDate: String?, stopDate: String?, startTime: String?, stopTime: String?, weekdays: List<String>): GroupMutationResponse =
-        GroupMutationResponse(Group("g1", name), DraftStateSummary())
-
-    override suspend fun updateGroup(serverUrl: String, token: String, id: String, name: String?, description: String?, enabled: Boolean?, includeSchedule: Boolean, startDate: String?, stopDate: String?, startTime: String?, stopTime: String?, weekdays: List<String>?): GroupMutationResponse =
-        GroupMutationResponse(Group(id, name ?: "g"), DraftStateSummary())
-
-    override suspend fun deleteGroup(serverUrl: String, token: String, id: String): OkDraftResponse =
-        OkDraftResponse(draftState = DraftStateSummary())
-
-    override suspend fun getDraftActions(serverUrl: String, token: String): DraftActionsResponse = DraftActionsResponse()
-    override suspend fun undoDraft(serverUrl: String, token: String): UndoRedoResponse =
-        UndoRedoResponse(draftState = DraftStateSummary())
-
-    override suspend fun redoDraft(serverUrl: String, token: String): UndoRedoResponse =
-        UndoRedoResponse(draftState = DraftStateSummary())
-
-    override suspend fun publishDraft(serverUrl: String, token: String): PublishResponse =
-        PublishResponse(PublishedConfig(version = 2, hash = "abc"), DraftStateSummary())
+    override suspend fun publishDraft(
+        serverUrl: String,
+        token: String,
+        operations: List<ClientPublishOp>,
+    ): PublishResponse = publishHandler(operations)
 
     override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse = ConfigPreviewResponse()
     override suspend fun getConfigVersions(serverUrl: String, token: String): ConfigVersionsResponse = ConfigVersionsResponse()
@@ -204,9 +175,6 @@ internal open class FakeOpenWrtApi : OpenWrtApi {
     override suspend fun deleteAccount(serverUrl: String, token: String, id: String) = Unit
     override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
         AdminSettingsResponse(RouterSettings(), DraftStateSummary())
-
-    override suspend fun updateAdminSettings(serverUrl: String, token: String, baseFirewallTemplate: String?, allowAllMode: Boolean?): AdminSettingsResponse =
-        AdminSettingsResponse(RouterSettings(allowAllMode = allowAllMode ?: false), DraftStateSummary())
 }
 
 class OpenWrtRepositoryTest {

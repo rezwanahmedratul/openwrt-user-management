@@ -8,7 +8,6 @@ import io.github.rezwanahmedratul.openwrtmanager.data.StoredCredentials
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -16,10 +15,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.Instant
-import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModelTest {
@@ -76,7 +76,7 @@ class MainViewModelTest {
     }
 
     @Test
-    fun toggleDevice_serializesConcurrentTapsPerEntity() = runTest(testDispatcher) {
+    fun localDraft_stagesMutationsInMemoryAndUploadsOnlyOnPublish() = runTest(testDispatcher) {
         val store = FakeSessionStorage().apply {
             creds = StoredCredentials(
                 serverUrl = "https://panel.example.com",
@@ -85,33 +85,23 @@ class MainViewModelTest {
             )
         }
         val cache = FakeCacheStorage()
-        val device = Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:FF", name = "Phone", enabled = false)
-        val inFlight = AtomicInteger(0)
-        val maxConcurrent = AtomicInteger(0)
-        val recordedStates = mutableListOf<Boolean>()
+        val group = Group(id = "grp_1", name = "Family", enabled = true)
+        val device = Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:FF", name = "Phone", enabled = false, groupId = "grp_1")
+        val publishedOpsLog = mutableListOf<List<ClientPublishOp>>()
 
         val api = object : FakeOpenWrtApi() {
             override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
-                DevicesResponse(devices = listOf(device), groups = emptyList(), draftState = DraftStateSummary())
+                DevicesResponse(devices = listOf(device), groups = listOf(group), draftState = DraftStateSummary(latestPublishedVersion = 1))
 
-            override suspend fun updateDevice(
+            override suspend fun publishDraft(
                 serverUrl: String,
                 token: String,
-                id: String,
-                mac: String?,
-                name: String?,
-                enabled: Boolean?,
-                updateGroup: Boolean,
-                groupId: String?,
-            ): DeviceMutationResponse {
-                val active = inFlight.incrementAndGet()
-                maxConcurrent.updateAndGet { maxOf(it, active) }
-                delay(50)
-                if (enabled != null) recordedStates.add(enabled)
-                inFlight.decrementAndGet()
-                return DeviceMutationResponse(
-                    device = device.copy(enabled = enabled ?: device.enabled),
-                    draftState = DraftStateSummary(hasUnpublishedChanges = true),
+                operations: List<ClientPublishOp>,
+            ): PublishResponse {
+                publishedOpsLog.add(operations)
+                return PublishResponse(
+                    published = PublishedConfig(version = 2, hash = "newhash"),
+                    draftState = DraftStateSummary(latestPublishedVersion = 2),
                 )
             }
         }
@@ -123,12 +113,67 @@ class MainViewModelTest {
         vm.loadDevices(forceRefresh = true)
         advanceUntilIdle()
 
+        // Toggle device locally -> zero server calls, instant UI update, Publish becomes available
         vm.toggleDevice(device, true)
-        vm.toggleDevice(device.copy(enabled = true), false)
+        assertEquals(0, publishedOpsLog.size)
+        assertTrue(vm.devices.value.devices.first().enabled)
+        assertTrue(vm.effectiveDraftState.value.hasUnpublishedChanges)
+        assertTrue(vm.effectiveDraftState.value.canUndo)
+
+        // Undo locally
+        vm.undoDraft()
+        assertFalse(vm.devices.value.devices.first().enabled)
+        assertFalse(vm.effectiveDraftState.value.hasUnpublishedChanges)
+        assertTrue(vm.effectiveDraftState.value.canRedo)
+
+        // Redo and Publish
+        vm.redoDraft()
+        assertTrue(vm.devices.value.devices.first().enabled)
+        assertTrue(vm.effectiveDraftState.value.hasUnpublishedChanges)
+
+        vm.publishDraft()
         advanceUntilIdle()
 
-        assertEquals(1, maxConcurrent.get())
-        assertEquals(listOf(true, false), recordedStates)
-        assertEquals(false, vm.devices.value.devices.first().enabled)
+        assertEquals(1, publishedOpsLog.size)
+        assertEquals(1, publishedOpsLog.first().size)
+        assertFalse(vm.hasAnyLocalEdits.value)
+        assertFalse(vm.effectiveDraftState.value.hasUnpublishedChanges)
+    }
+
+    @Test
+    fun localDraft_emptyGroupKeepsPublishHiddenUntilConfigChanges() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(devices = emptyList(), groups = emptyList(), draftState = DraftStateSummary(latestPublishedVersion = 1))
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo)
+        advanceUntilIdle()
+
+        vm.loadDevices(forceRefresh = true)
+        advanceUntilIdle()
+
+        val groupRes = vm.saveGroup(null, "EmptyGroup", "", true, null, null, null, null, emptyList())
+        assertTrue(groupRes.isSuccess)
+        assertTrue(vm.hasAnyLocalEdits.value)
+        assertFalse(vm.effectiveDraftState.value.hasUnpublishedChanges)
+
+        val grpId = groupRes.getOrThrow().id
+        val devRes = vm.saveDevice(null, "AA:BB:CC:DD:EE:01", "Laptop", true, grpId)
+        assertTrue(devRes.isSuccess)
+        assertTrue(vm.effectiveDraftState.value.hasUnpublishedChanges)
+
+        vm.discardDraft()
+        assertFalse(vm.hasAnyLocalEdits.value)
+        assertEquals(0, vm.devices.value.groups.size)
     }
 }

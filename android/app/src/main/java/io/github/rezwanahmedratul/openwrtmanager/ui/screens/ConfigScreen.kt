@@ -41,6 +41,7 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 @Composable
 fun ConfigScreen(
     state: ConfigUiState,
+    hasAnyLocalEdits: Boolean = false,
     onRefresh: () -> Unit,
     onInspectVersion: (Int) -> Unit,
     onClearInspectVersion: () -> Unit,
@@ -489,9 +490,12 @@ fun ConfigScreen(
     }
 
     confirmApplyVersion?.let { ver ->
+        val localWarn = if (hasAnyLocalEdits || state.preview?.hasChanges == true) {
+            " Any unpublished local changes will be discarded."
+        } else ""
         ConfirmActionDialog(
             title = "Apply Published Config v$ver?",
-            message = "Restores v$ver, discards any unpublished draft actions, and publishes a new version for the router.",
+            message = "Restores v$ver and publishes a new version for the router.$localWarn",
             confirmLabel = "Apply v$ver",
             isDestructive = true,
             onConfirm = {

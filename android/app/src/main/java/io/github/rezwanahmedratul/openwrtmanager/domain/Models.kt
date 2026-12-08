@@ -220,6 +220,8 @@ data class DuplicateFieldStatus(
 data class DuplicateCheckResponse(
     val mac: DuplicateFieldStatus = DuplicateFieldStatus(),
     val name: DuplicateFieldStatus = DuplicateFieldStatus(),
+    val existingMacs: Map<String, DuplicateFieldStatus> = emptyMap(),
+    val existingNames: Map<String, DuplicateFieldStatus> = emptyMap(),
 )
 
 @Immutable
