@@ -354,7 +354,6 @@ fun OpenWrtNavRoot(
                 ConfigScreen(
                     state = configState,
                     hasAnyLocalEdits = hasAnyLocalEdits,
-                    routerAppliedVersion = draft.routerAppliedVersion,
                     onRefresh = { requestRefresh(AppRoute.CONFIG) },
                     onInspectVersion = { viewModel.inspectVersion(it) },
                     onClearInspectVersion = { viewModel.clearInspectedVersion() },

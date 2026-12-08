@@ -42,7 +42,6 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 fun ConfigScreen(
     state: ConfigUiState,
     hasAnyLocalEdits: Boolean = false,
-    routerAppliedVersion: Int? = null,
     onRefresh: () -> Unit,
     onInspectVersion: (Int) -> Unit,
     onClearInspectVersion: () -> Unit,
@@ -145,7 +144,6 @@ fun ConfigScreen(
                         val liveVersion = state.preview?.published?.version
                         items(state.versions, key = { it.version }) { meta ->
                             val isLive = liveVersion != null && meta.version == liveVersion
-                            val isOnRouter = routerAppliedVersion != null && meta.version == routerAppliedVersion
                             val canApply = meta.restorable && (!isLive || hasAnyLocalEdits)
                             StitchCard {
                                 Row(
@@ -173,13 +171,6 @@ fun ConfigScreen(
                                                     text = "Current",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = c.success,
-                                                )
-                                            }
-                                            if (isOnRouter) {
-                                                Text(
-                                                    text = if (isLive) "· On Router" else "On Router",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = c.primary,
                                                 )
                                             }
                                         }
