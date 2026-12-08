@@ -3,7 +3,10 @@ package io.github.rezwanahmedratul.openwrtmanager.ui.screens
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,20 +21,21 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.ConfigUiState
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.ConfirmActionDialog
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.EmptyStateCard
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.ErrorBanner
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.HairlineCard
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalOpenWrtColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
+import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,7 +47,9 @@ fun ConfigScreen(
     onApplyVersion: (Int) -> Unit,
     onNotify: (String) -> Unit,
 ) {
-    val c = LocalOpenWrtColors.current
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    val r = LocalStitchRadii.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -71,29 +77,51 @@ fun ConfigScreen(
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = s.lg),
+        ) {
+            Spacer(Modifier.height(s.xl))
+
+            // Stitch Underline 3-Tab Switcher
+            Row(
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                listOf("firewall" to "Firewall", "ethers" to "Ethers", "versions" to "Versions").forEachIndexed { idx, (key, label) ->
-                    SegmentedButton(
-                        selected = cardTab == key,
-                        onClick = { cardTab = key },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
-                        label = { Text(label) },
-                    )
+                listOf("firewall" to "Firewall", "ethers" to "Ethers", "versions" to "Versions").forEach { (key, label) ->
+                    val selected = cardTab == key
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { cardTab = key },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) c.onCanvas else c.onSurfaceMuted,
+                            modifier = Modifier.padding(bottom = s.md),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (selected) 2.dp else 1.dp)
+                                .background(if (selected) c.primary else c.outline),
+                        )
+                    }
                 }
             }
 
+            Spacer(Modifier.height(s.xl))
+
             if (!state.error.isNullOrBlank()) {
-                Box(Modifier.padding(horizontal = 16.dp)) { ErrorBanner(state.error) }
+                ErrorBanner(state.error)
+                Spacer(Modifier.height(s.lg))
             }
 
             if (state.loading && state.preview == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(strokeWidth = 2.dp)
+                    CircularProgressIndicator(strokeWidth = 2.dp, color = c.primary)
                 }
                 return@PullToRefreshBox
             }
@@ -101,8 +129,8 @@ fun ConfigScreen(
             if (cardTab == "versions") {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = s.xl),
+                    verticalArrangement = Arrangement.spacedBy(s.sm),
                 ) {
                     if (state.versions.isEmpty()) {
                         item {
@@ -113,38 +141,62 @@ fun ConfigScreen(
                         }
                     } else {
                         items(state.versions, key = { it.version }) { meta ->
-                            HairlineCard(contentPadding = PaddingValues(14.dp)) {
+                            StitchCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = s.md),
+                                        verticalArrangement = Arrangement.spacedBy(s.xs),
+                                    ) {
                                         Text(
-                                            text = "v${meta.version}" + (meta.restoredFromVersion?.let { " (restored from v$it)" } ?: ""),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontFamily = MonoFontFamily,
-                                            color = c.ink,
+                                            text = "v${meta.version}" + (meta.restoredFromVersion?.let { " · restored from v$it" } ?: ""),
+                                            style = StitchMonoText.md,
+                                            color = c.onSurface,
                                         )
                                         Text(
                                             text = "${meta.publishedByName ?: meta.publishedByLabel ?: "Admin"} · ${Formatters.relativeTime(meta.createdAt)}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = c.inkMuted,
+                                            color = c.onSurfaceSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             text = meta.hash.take(12),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = MonoFontFamily,
-                                            color = c.inkSubtle,
+                                            style = StitchMonoText.xs,
+                                            color = c.onSurfaceMuted,
                                         )
                                     }
-                                    Row {
-                                        TextButton(onClick = { onInspectVersion(meta.version) }) {
-                                            Text("View", color = c.inkMuted)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(s.xs)) {
+                                        OutlinedButton(
+                                            onClick = { onInspectVersion(meta.version) },
+                                            shape = RoundedCornerShape(r.sm),
+                                            border = BorderStroke(1.dp, c.outline),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = c.surfaceElevated,
+                                                contentColor = c.onSurface,
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = s.md, vertical = 0.dp),
+                                            modifier = Modifier.height(34.dp),
+                                        ) {
+                                            Text("View", style = MaterialTheme.typography.labelSmall)
                                         }
                                         if (meta.restorable) {
-                                            TextButton(onClick = { confirmApplyVersion = meta.version }) {
-                                                Text("Apply", color = c.ink)
+                                            Button(
+                                                onClick = { confirmApplyVersion = meta.version },
+                                                shape = RoundedCornerShape(r.sm),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = c.primary,
+                                                    contentColor = c.onPrimary,
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = s.md, vertical = 0.dp),
+                                                modifier = Modifier.height(34.dp),
+                                            ) {
+                                                Text("Apply", style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
                                     }
@@ -160,103 +212,136 @@ fun ConfigScreen(
                 val diffRows = if (cardTab == "firewall") state.firewallDiffRows else state.ethersDiffRows
                 val fileName = if (cardTab == "firewall") "firewall" else "ethers"
 
+                // Mode Switcher & Minimal Export Controls
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(r.md))
+                            .background(c.surface)
+                            .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                            .padding(s.xs),
+                        horizontalArrangement = Arrangement.spacedBy(s.xs),
+                    ) {
                         listOf("unified" to "Diff", "draft" to "Draft", "published" to "Live").forEach { (key, label) ->
-                            FilterChip(
-                                selected = viewMode == key,
-                                onClick = { viewMode = key },
-                                label = { Text(label) },
-                            )
+                            val selected = viewMode == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(r.xs))
+                                    .background(if (selected) c.surfaceElevated else Color.Transparent)
+                                    .clickable { viewMode = key }
+                                    .padding(horizontal = s.md, vertical = s.xs),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) c.onSurface else c.onSurfaceMuted,
+                                )
+                            }
                         }
                     }
-                    Row {
-                        IconButton(onClick = {
-                            val exportText = if (viewMode == "published") publishedText else draftText
-                            clipboard.setText(AnnotatedString(exportText))
-                            onNotify("Copied $fileName")
-                        }) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy $fileName", tint = c.inkMuted)
-                        }
-                        IconButton(onClick = {
-                            val exportText = if (viewMode == "published") publishedText else draftText
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "OpenWrt $fileName")
-                                putExtra(Intent.EXTRA_TEXT, exportText)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share $fileName"))
-                        }) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Share $fileName", tint = c.inkMuted)
-                        }
-                        IconButton(onClick = {
-                            pendingSaveContent = if (viewMode == "published") publishedText else draftText
-                            saveFileLauncher.launch(fileName)
-                        }) {
-                            Icon(Icons.Outlined.Download, contentDescription = "Save $fileName", tint = c.inkMuted)
-                        }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(s.xs)) {
+                        ExportSquareButton(
+                            icon = Icons.Outlined.ContentCopy,
+                            contentDescription = "Copy $fileName",
+                            onClick = {
+                                val exportText = if (viewMode == "published") publishedText else draftText
+                                clipboard.setText(AnnotatedString(exportText))
+                                onNotify("Copied $fileName")
+                            },
+                        )
+                        ExportSquareButton(
+                            icon = Icons.Outlined.Share,
+                            contentDescription = "Share $fileName",
+                            onClick = {
+                                val exportText = if (viewMode == "published") publishedText else draftText
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "OpenWrt $fileName")
+                                    putExtra(Intent.EXTRA_TEXT, exportText)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share $fileName"))
+                            },
+                        )
+                        ExportSquareButton(
+                            icon = Icons.Outlined.Download,
+                            contentDescription = "Download $fileName",
+                            onClick = {
+                                pendingSaveContent = if (viewMode == "published") publishedText else draftText
+                                saveFileLauncher.launch(fileName)
+                            },
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(s.lg))
 
                 if (viewMode == "unified") {
                     if (diffRows.isEmpty()) {
-                        Box(Modifier.padding(16.dp)) {
-                            EmptyStateCard(
-                                title = "No changes in $fileName",
-                                subtitle = "Draft matches the latest Published Config.",
-                            )
-                        }
+                        EmptyStateCard(
+                            title = "No changes in $fileName",
+                            subtitle = "Draft matches the latest Published Config.",
+                        )
                     } else {
                         val hScroll = rememberScrollState()
-                        LazyColumn(
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp),
-                            contentPadding = PaddingValues(bottom = 16.dp),
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(bottom = s.lg)
+                                .clip(RoundedCornerShape(r.lg))
+                                .background(c.surface)
+                                .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
                         ) {
-                            items(diffRows.size) { idx ->
-                                val row = diffRows[idx]
-                                val bg = when (row.type) {
-                                    DiffRowType.ADDED -> c.diffAddBg
-                                    DiffRowType.REMOVED -> c.diffDelBg
-                                    DiffRowType.HUNK -> c.surface2
-                                    DiffRowType.CONTEXT -> Color.Transparent
-                                }
-                                val prefix = when (row.type) {
-                                    DiffRowType.ADDED -> "+"
-                                    DiffRowType.REMOVED -> "-"
-                                    DiffRowType.HUNK -> "⋯"
-                                    DiffRowType.CONTEXT -> " "
-                                }
-                                val txtColor = when (row.type) {
-                                    DiffRowType.ADDED -> c.statusOk
-                                    DiffRowType.REMOVED -> c.statusErr
-                                    DiffRowType.HUNK -> c.inkSubtle
-                                    DiffRowType.CONTEXT -> c.ink
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(bg)
-                                        .horizontalScroll(hScroll)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = "${row.oldLine?.toString()?.padStart(3) ?: "   "} ${row.newLine?.toString()?.padStart(3) ?: "   "} $prefix ${row.text}",
-                                        fontFamily = MonoFontFamily,
-                                        fontSize = 12.sp,
-                                        color = txtColor,
-                                        softWrap = false,
-                                    )
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(vertical = s.sm),
+                            ) {
+                                items(diffRows.size) { idx ->
+                                    val row = diffRows[idx]
+                                    val bg = when (row.type) {
+                                        DiffRowType.ADDED -> c.successContainer
+                                        DiffRowType.REMOVED -> c.dangerContainer
+                                        DiffRowType.HUNK -> c.surfaceElevated
+                                        DiffRowType.CONTEXT -> Color.Transparent
+                                    }
+                                    val prefix = when (row.type) {
+                                        DiffRowType.ADDED -> "+"
+                                        DiffRowType.REMOVED -> "-"
+                                        DiffRowType.HUNK -> "⋯"
+                                        DiffRowType.CONTEXT -> " "
+                                    }
+                                    val txtColor = when (row.type) {
+                                        DiffRowType.ADDED -> c.onSuccessContainer
+                                        DiffRowType.REMOVED -> c.onDangerContainer
+                                        DiffRowType.HUNK -> c.onSurfaceMuted
+                                        DiffRowType.CONTEXT -> c.onSurfaceSecondary
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(bg)
+                                            .horizontalScroll(hScroll)
+                                            .padding(horizontal = s.md, vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                                    ) {
+                                        Text(
+                                            text = "${row.oldLine?.toString()?.padStart(3) ?: "   "} ${row.newLine?.toString()?.padStart(3) ?: "   "}",
+                                            style = StitchMonoText.xs,
+                                            color = c.onSurfaceMuted,
+                                            softWrap = false,
+                                        )
+                                        Text(
+                                            text = "$prefix ${row.text}",
+                                            style = StitchMonoText.xs,
+                                            color = txtColor,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -266,26 +351,40 @@ fun ConfigScreen(
                         (if (viewMode == "published") publishedText else draftText).split("\n")
                     }
                     val hScroll = rememberScrollState()
-                    LazyColumn(
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(bottom = s.lg)
+                            .clip(RoundedCornerShape(r.lg))
+                            .background(c.surface)
+                            .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
                     ) {
-                        items(rawLines.size) { idx ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(hScroll)
-                                    .padding(horizontal = 6.dp, vertical = 1.dp),
-                            ) {
-                                Text(
-                                    text = "${(idx + 1).toString().padStart(3)}  ${rawLines[idx]}",
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 12.sp,
-                                    color = c.ink,
-                                    softWrap = false,
-                                )
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = s.sm),
+                        ) {
+                            items(rawLines.size) { idx ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(hScroll)
+                                        .padding(horizontal = s.md, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(s.sm),
+                                ) {
+                                    Text(
+                                        text = (idx + 1).toString().padStart(3),
+                                        style = StitchMonoText.xs,
+                                        color = c.onSurfaceMuted,
+                                        softWrap = false,
+                                    )
+                                    Text(
+                                        text = rawLines[idx],
+                                        style = StitchMonoText.xs,
+                                        color = c.onSurface,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
@@ -301,86 +400,131 @@ fun ConfigScreen(
         } else {
             detail.ethersText.ifBlank { "(empty ethers)" }
         }
-        AlertDialog(
-            onDismissRequest = onClearInspectVersion,
-            containerColor = c.surface,
-            title = { Text("Published Config v${detail.version}", fontFamily = MonoFontFamily) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Hash: ${detail.hash.take(16)} · ${Formatters.relativeTime(detail.createdAt)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = MonoFontFamily,
-                        color = c.inkMuted,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("firewall" to "Firewall", "ethers" to "Ethers").forEach { (key, label) ->
-                                FilterChip(
-                                    selected = inspectTab == key,
-                                    onClick = { inspectTab = key },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                        IconButton(onClick = {
-                            clipboard.setText(AnnotatedString(inspectText))
-                            onNotify("Copied v${detail.version} $inspectTab")
-                        }) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy $inspectTab", tint = c.inkMuted)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
-                            .background(c.canvas, RoundedCornerShape(8.dp))
-                            .padding(10.dp),
-                    ) {
-                        Text(
-                            text = inspectText,
-                            fontFamily = MonoFontFamily,
-                            fontSize = 11.sp,
-                            color = c.ink,
-                            softWrap = false,
-                        )
-                    }
+        StitchDialogCard(
+            title = "Config v${detail.version}",
+            onDismiss = onClearInspectVersion,
+            scrollable = false,
+        ) {
+            Text(
+                text = "Hash: ${detail.hash.take(16)} · ${Formatters.relativeTime(detail.createdAt)}",
+                style = StitchMonoText.xs,
+                color = c.onSurfaceMuted,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StitchSegmentedControl(
+                    options = listOf("firewall" to "Firewall", "ethers" to "Ethers"),
+                    selected = inspectTab,
+                    onSelect = { inspectTab = it },
+                    containerColor = c.canvas,
+                    modifier = Modifier.weight(1f),
+                )
+                ExportSquareButton(
+                    icon = Icons.Outlined.ContentCopy,
+                    contentDescription = "Copy $inspectTab",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(inspectText))
+                        onNotify("Copied v${detail.version} $inspectTab")
+                    },
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .clip(RoundedCornerShape(r.md))
+                    .background(c.canvas)
+                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                    .verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState())
+                    .padding(s.md),
+            ) {
+                Text(
+                    text = inspectText,
+                    style = StitchMonoText.xs,
+                    color = c.onSurface,
+                    softWrap = false,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(s.sm),
+            ) {
+                OutlinedButton(
+                    onClick = onClearInspectVersion,
+                    shape = RoundedCornerShape(r.md),
+                    border = BorderStroke(1.dp, c.outlineStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = c.surfaceElevated,
+                        contentColor = c.onSurface,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                ) {
+                    Text("Close", style = MaterialTheme.typography.labelLarge)
                 }
-            },
-            confirmButton = {
-                if (detail.restorable) {
-                    Button(
-                        onClick = { confirmApplyVersion = detail.version },
-                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                    ) {
-                        Text("Apply v${detail.version}")
-                    }
+                Button(
+                    onClick = {
+                        val ver = detail.version
+                        onClearInspectVersion()
+                        confirmApplyVersion = ver
+                    },
+                    shape = RoundedCornerShape(r.md),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.primary,
+                        contentColor = c.onPrimary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                ) {
+                    Text("Apply v${detail.version}", style = MaterialTheme.typography.labelLarge)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = onClearInspectVersion) {
-                    Text("Close", color = c.inkMuted)
-                }
-            },
-        )
+            }
+        }
     }
 
-    confirmApplyVersion?.let { v ->
+    confirmApplyVersion?.let { ver ->
         ConfirmActionDialog(
-            title = "Apply Published Config v$v?",
-            message = "Restores devices, groups, template, and Allow All Mode from v$v, discards unpublished drafts, and publishes a new version.",
-            confirmLabel = "Apply v$v",
+            title = "Apply Published Config v$ver?",
+            message = "Restores v$ver, discards any unpublished draft actions, and publishes a new version for the router.",
+            confirmLabel = "Apply v$ver",
+            isDestructive = true,
             onConfirm = {
-                onApplyVersion(v)
                 confirmApplyVersion = null
+                onApplyVersion(ver)
             },
             onDismiss = { confirmApplyVersion = null },
+        )
+    }
+}
+
+@Composable
+private fun ExportSquareButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val c = LocalStitchColors.current
+    val r = LocalStitchRadii.current
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(r.md))
+            .background(c.surface)
+            .border(1.dp, c.outline, RoundedCornerShape(r.md))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = c.onSurfaceSecondary,
+            modifier = Modifier.size(18.dp),
         )
     }
 }
