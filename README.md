@@ -84,12 +84,12 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 │   ├── sync-config.sh              # OpenWrt router polling, validation & rollback script
 │   └── vercel-ignore.sh            # Skips Vercel web builds on Android/docs/CI-only commits
 ├── src/
-│   ├── components/                 # AppShell, AccessControlCard, Modals, MacSegmentInput, ToggleSwitch
-│   ├── lib/                        # API client, app-context, local-draft, client cache, prefetch, RBAC, validators, tests
+│   ├── components/                 # AppShell, AccessControlCard, Dialog, Modals, MacSegmentInput, ToggleSwitch
+│   ├── lib/                        # API client, app-context, local-draft, allow-all-policy, device-duplicate, client cache, prefetch, RBAC, validators, tests
 │   ├── pages/                      # Dashboard, Devices, Config Preview, Router, Logs, Settings, Profile
 │   ├── routes/                     # TanStack Router file routes + /api/$ Nitro catch-all
-│   └── server/                     # api-handler, auth, cache, db, draft-engine, firebase-verify
-├── supabase/migrations/            # Consolidated 0001 initial schema, RLS & seed SQL
+│   └── server/                     # account-store, api-handler, auth, cache, config-store, db, draft-engine, firebase-verify, telemetry-store
+├── supabase/migrations/            # 0001 initial schema, 0002 manager/member roles, 0003 timed allow-all mode
 ├── GLOSSARY.md                     # Canonical domain terminology
 ├── shell.nix                       # NixOS development shell (Bun, Node, psql, OpenSSL, etc.)
 └── vite.config.ts                  # TanStack Start + Nitro + Tailwind v4 configuration
