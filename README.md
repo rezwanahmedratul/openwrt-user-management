@@ -30,7 +30,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
   - **ADMIN**: Full control over **Group**s, **Ungrouped** **DEVICE**s, **Account** invites, **Group Permission**s (`VIEW` / `MANAGE`), **Base Firewall Template**, **Allow All Mode** (indefinite or timed), **Audit Log**s, **Router Heartbeat** telemetry, and version rollbacks.
   - **MANAGER**: Scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with group metadata/schedule edits, draft undo/redo, publish, and timed **Allow All Mode** up to 7 days).
   - **MEMBER**: Scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with device edits, draft undo/redo, publish, and timed **Allow All Mode** up to 3 days).
-- **Native Android Client (`OpenWrt Access`)** — Open-source **Kotlin + Jetpack Compose** app under [`android/`](android/README.md) (`minSdk 30`, `targetSdk 35`, 4 GB+ RAM) with BYO-**Server Instance** Chrome Custom Tab + PKCE sign-in, 30-day sliding encrypted sessions, and split local vs. all-devices sign-out.
+- **Native Android Client (`OpenWrt Access`)** — Open-source **Kotlin + Jetpack Compose** app under [`android/`](android/README.md) (`minSdk 30`, `targetSdk 35`, 4 GB+ RAM) with BYO-**Server Instance** system browser + PKCE sign-in, 30-day sliding encrypted sessions, GitHub Releases in-app updater, and split local vs. all-devices sign-out.
 - **Automated Router Sync & WAN Rollback** — [`scripts/sync-config.sh`](scripts/sync-config.sh) polls `/api/config/*`, verifies `uci` syntax and combined SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails.
 
 ---
@@ -66,7 +66,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 | **Caching** | Client `localStorage` SWR + in-memory TTL cache & idle warmup ([`client-cache.ts`](src/lib/client-cache.ts), [`prefetch.ts`](src/lib/prefetch.ts)), server `DbClient` micro-cache ([`cache.ts`](src/server/cache.ts)), and strong `ETag` (`304 Not Modified`) |
 | **Database** | PostgreSQL on **Supabase** via `pg.Pool` ([`src/server/db.ts`](src/server/db.ts)) with raw parameterized SQL & RLS in [`supabase/migrations/`](supabase/migrations/) |
 | **Authentication** | **Firebase Auth** (Google Sign-In + server-side RS256 X.509 verification) + HMAC-SHA256 `HttpOnly` cookies + Bearer tokens (including BYO-Server Android PKCE handoff) |
-| **Android Client** | Native **Kotlin + Jetpack Compose (Material 3)** ([`android/`](android/README.md)) using OkHttp, Tink AEAD, DataStore, and Chrome Custom Tabs |
+| **Android Client** | Native **Kotlin + Jetpack Compose (Material 3)** ([`android/`](android/README.md)) using OkHttp, Tink AEAD, DataStore, and system browser PKCE sign-in |
 | **Router Client** | POSIX `ash` script ([`scripts/sync-config.sh`](scripts/sync-config.sh)) |
 
 ---
@@ -77,14 +77,15 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 ├── android/                        # Native Kotlin + Jetpack Compose Android client (OpenWrt Access)
 ├── docs/
 │   ├── adr/                        # Architecture Decision Records (ADR-0003 to ADR-0010)
+│   ├── android-stitch-ui-spec.md   # Android Material 3 UI/UX specification
 │   ├── deployment.md               # Step-by-step production deployment guide
 │   └── design-spec.md              # Product goals, RBAC rules, UI & caching architecture
 ├── scripts/
 │   ├── sync-config.sh              # OpenWrt router polling, validation & rollback script
 │   └── vercel-ignore.sh            # Skips Vercel web builds on Android/docs/CI-only commits
 ├── src/
-│   ├── components/                 # AppShell, Modals, MacSegmentInput, ToggleSwitch
-│   ├── lib/                        # API client, client cache, prefetch, RBAC, validators, tests
+│   ├── components/                 # AppShell, AccessControlCard, Modals, MacSegmentInput, ToggleSwitch
+│   ├── lib/                        # API client, app-context, local-draft, client cache, prefetch, RBAC, validators, tests
 │   ├── pages/                      # Dashboard, Devices, Config Preview, Router, Logs, Settings, Profile
 │   ├── routes/                     # TanStack Router file routes + /api/$ Nitro catch-all
 │   └── server/                     # api-handler, auth, cache, db, draft-engine, firebase-verify

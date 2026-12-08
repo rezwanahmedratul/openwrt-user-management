@@ -18,12 +18,15 @@ Single-context repo:
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0002-draft-publish-config-model.md
 │   ├── 0003-tanstack-start-pg-and-cert-auth.md
 │   ├── 0004-bun-runtime-and-toolchain.md
 │   ├── 0005-optimistic-session-boot-and-prod-db-checks.md
 │   ├── 0006-three-role-rbac-model.md
-│   └── 0007-kotlin-android-byo-server-and-pkce-auth.md
+│   ├── 0007-kotlin-android-byo-server-and-pkce-auth.md
+│   ├── 0008-client-local-draft-staging-and-batch-publish.md
+│   ├── 0009-github-releases-in-app-updater.md
+│   └── 0010-timed-allow-all-server-expiry.md
+├── android/
 └── src/
 ```
 

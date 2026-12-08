@@ -30,7 +30,7 @@ Support **Dark Mode** (primary), **Light Mode**, and **System** (do not use Andr
 ### Typography & Component Rules
 - **UI Font**: `Plus Jakarta Sans` (with tabular numerals on counters/metrics).
 - **Technical Font**: `IBM Plex Mono` for MAC addresses (`AA:BB:CC:DD:EE:FF`), device hostnames (`Living_Room_TV`), config versions/hashes (`v14 · Draft (3)`), server URLs, code diffs, and templates.
-- **Avatars**: Initials-only circular monograms (e.g., `RA`) — no profile photos.
+- **Avatars**: Google `avatarUrl` profile photos cached via OkHttp with `InitialsAvatar` circular monograms (e.g., `RA`) as fallback.
 - **Scope Exclusions**: No camera MAC/QR scanner and no home-screen widgets.
 - **Feedback**: Pull-to-refresh on primary screens, clear empty/loading/error states, and concise snackbars after actions.
 
@@ -52,12 +52,12 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 ### Persistent Shell (Authenticated)
 - **Top Header**:
   - Current screen title + live version/sync status (`v14 · Synced` vs `v14 · Draft (3)` in amber).
-  - **Draft Controls** (visible only if the user can publish): `Draft History`, `Undo`, `Redo`, and `Publish` CTA. Design these so they feel clean, spacious, and one-handed—never cramped.
+  - **Draft Controls** (visible only if the user can publish and local `Draft Action`s exist): `Draft History`, `Undo`, `Redo`, and `Publish` (shown when rendered `firewall`/`ethers` or `Allow All Mode` timer changes exist). Design these so they feel clean, spacious, and one-handed—never cramped.
 - **Bottom Navigation**:
   - **`ADMIN`**: `Home` (Overview), `Devices`, `Config`, `More` (opens access to `Router`, `Audit Log`, `Settings`, `Account`).
   - **`MANAGER` & `MEMBER` (`MANAGE`)**: `Home` (Overview), `Devices`, `Settings`, `Account`.
   - **`MANAGER` & `MEMBER` (`VIEW`-only)**: `Home` (Overview), `Devices`, `Account`.
-- **Draft History Sheet**: List of pending `Draft Action`s showing sequence `#seq` (or `Undone` badge), summary, operator name, relative time, and an amber warning if an item cannot be undone out of order; includes Refresh and empty state.
+- **Draft History Sheet**: List of client-local `Draft Action`s showing sequence `#seq` (or `Undone` badge), summary, and a confirmation-gated `Discard` action, plus an empty state.
 - **Publish Confirmation Dialog**: Shows pending draft count + an explicit warning banner if `Allow All Mode` is currently ON.
 
 ---
@@ -139,7 +139,7 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 ---
 
 ### G. Settings (`Settings` — `ADMIN` & `MANAGE`-capable `MANAGER`/`MEMBER`)
-- **Access Control Pause (`Allow All Mode`) Card**: Strictly monochrome (`canvas`/`surface`/`hairline`, no extra colors) with plain, jargon-free copy and `12-hour AM/PM` timestamps. Shows active state (`Off`, `Active · Indefinite`, or `Active until <date, h:mm AM/PM>`), **Hours** (`1–12`), **Days** (`1–3` `MEMBER`, `1–7` `MANAGER`, `1–30` `ADMIN`), and **Pick a date and time** (calendar starting Today + `12-hour AM/PM` time picker) with **Save to Draft** and **Turn Off** actions (respecting max-wins / role-precedence rules and showing an inline cap prompt + max-select option when `MANAGER`/`MEMBER` exceed their limit). `ADMIN` also retains the **Indefinite** switch (with confirmation when turning ON).
+- **Access Control Pause (`Allow All Mode`) Card**: Strictly monochrome (`canvas`/`surface`/`hairline`, no extra colors) with plain, jargon-free copy and `12-hour AM/PM` timestamps. Shows active state (`Off`, `Active · Indefinite`, or `Active until <date, h:mm AM/PM>`), **Hours** (`1, 2, 3, 6, 8, 12`), and **Pick a date and time** (calendar starting Today + `12-hour AM/PM` time picker, capped at 7 days for `MANAGER` and 3 days for `MEMBER`) with **Save to Draft** and **Turn Off** actions (respecting max-wins / role-precedence rules and showing an inline cap prompt + max-select option when `MANAGER`/`MEMBER` exceed their limit). `ADMIN` also retains the **Indefinite** switch (with confirmation when turning ON).
 - **Accounts Management (`ADMIN` only)**:
   - Header with count + `Invite` CTA.
   - Account cards showing name (`(You)` badge on self), monospace email, `Role · Status · Group count`, and `Edit` / `Delete` actions (no self-delete; Delete shows confirmation).
@@ -153,4 +153,5 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 - **Access Scope Card**: Full-access summary for `ADMIN`; list of assigned `Group`s with `VIEW` / `MANAGE` badges for `MANAGER` & `MEMBER`.
 - **Appearance**: `System` | `Dark` | `Light` selector.
 - **Server Instance**: Current URL + `Change` button (confirmation dialog warning it signs out and clears cache).
+- **App Update**: Displays current app version, manual **Check for Updates** action, and one-tap **Update** download/SHA-256 verification/install flow from GitHub Releases (per [ADR-0009](adr/0009-github-releases-in-app-updater.md)).
 - **Session Management**: `Sign Out` (this device only) and destructive `Sign Out All Devices` (confirmation dialog warning it revokes all browser and mobile sessions).

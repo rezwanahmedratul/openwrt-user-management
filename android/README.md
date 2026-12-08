@@ -7,7 +7,7 @@ Open-source, low-resource native **Kotlin + Jetpack Compose (Material 3)** Andro
 - **Bring-Your-Own-Server (BYO-Server)**: Connect the prebuilt APK to any self-hosted **Server Instance** URL (`https://<your-deployment>.vercel.app`) without rebuilding or bundling Firebase credentials in the APK.
 - **Zero-Bloat Native Architecture**: Pure Kotlin + Jetpack Compose + OkHttp + `kotlinx.serialization` + Android Keystore (Tink AEAD) + DataStore + lightweight JSON SWR cache. No Firebase SDK, no Google Play Services, no Room/SQLite, no Hilt/Kapt, and no background polling timers.
 - **Full Role-Scoped Parity**: Supports `ADMIN`, `MANAGER`, and `MEMBER` roles across all 7 views (`Overview`, `Devices`, `Config`, `Router`, `Audit Log`, `Settings`, `Account`) plus sticky Draft controls (`Draft History`, `Undo`, `Redo`, `Publish`).
-- **Chrome Custom Tab + PKCE Auth**: Authenticates against your Server Instance via Google Sign-In in a Chrome Custom Tab, returns strictly to `openwrtmanager://auth/callback`, exchanges the short-lived PKCE code for a 30-day sliding HMAC Bearer session token stored encrypted on-device, and supports split logout (this device vs. sign out all devices).
+- **System Browser + PKCE Auth & In-App Updater**: Authenticates against your Server Instance via Google Sign-In in the system browser (`Intent.ACTION_VIEW`), returns strictly to `openwrtmanager://auth/callback`, exchanges the short-lived PKCE code for a 30-day sliding HMAC Bearer session token stored encrypted on-device, supports split logout (this device vs. sign out all devices), and checks GitHub Releases directly with SHA-256 APK verification.
 
 ## Local Development
 
