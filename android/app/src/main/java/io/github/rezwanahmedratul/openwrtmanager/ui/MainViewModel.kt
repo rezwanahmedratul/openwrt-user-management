@@ -55,6 +55,7 @@ data class ConfigUiState(
     val selectedVersionDetail: PublishedConfig? = null,
     val firewallDiffRows: List<UnifiedDiffRow> = emptyList(),
     val ethersDiffRows: List<UnifiedDiffRow> = emptyList(),
+    val diffSummary: String? = null,
     val error: String? = null,
 )
 
@@ -122,6 +123,7 @@ class MainViewModel(
     private val autoCheckUpdatesOnLaunch: Boolean = !BuildConfig.DEBUG,
     private val installedVersionName: String = BuildConfig.VERSION_NAME,
     private val githubReleaseRepo: String = BuildConfig.GITHUB_RELEASE_REPO,
+    private val defaultDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     val session = repo.session
@@ -178,6 +180,8 @@ class MainViewModel(
     private val draftHistory = mutableListOf<LocalDraftAction>()
     private var draftCursor = 0
     private var localSeq = 1
+    private val versionDetailCache = mutableMapOf<Int, PublishedConfig>()
+    private var previousPublishedConfig: PublishedConfig? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var sessionDismissedUpdateTag: String? = null
@@ -266,13 +270,43 @@ class MainViewModel(
 
         val preview = merged.configPreview
         if (preview != null && recomputeDiff) {
+            val prevSnapshot = previousPublishedConfig?.takeIf {
+                preview.published != null && it.version < preview.published.version
+            }
             viewModelScope.launch {
-                val (fwDiff, ethDiff) = withContext(Dispatchers.Default) {
-                    val oldFw = preview.published?.firewallText.orEmpty()
-                    val oldEth = preview.published?.ethersText.orEmpty()
-                    val fw = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldFw, preview.draft.firewallText))
-                    val eth = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldEth, preview.draft.ethersText))
-                    fw to eth
+                val (fwDiff, ethDiff, summary) = withContext(defaultDispatcher) {
+                    val isDraftDiff = preview.hasChanges || preview.published == null
+                    val oldFw: String
+                    val oldEth: String
+                    val newFw: String
+                    val newEth: String
+                    val diffLabel: String?
+                    if (isDraftDiff) {
+                        oldFw = preview.published?.firewallText.orEmpty()
+                        oldEth = preview.published?.ethersText.orEmpty()
+                        newFw = preview.draft.firewallText
+                        newEth = preview.draft.ethersText
+                        diffLabel = if (preview.published != null) {
+                            "v${preview.published.version} → Draft"
+                        } else {
+                            "New → Draft"
+                        }
+                    } else if (prevSnapshot != null) {
+                        oldFw = prevSnapshot.firewallText
+                        oldEth = prevSnapshot.ethersText
+                        newFw = preview.published.firewallText
+                        newEth = preview.published.ethersText
+                        diffLabel = "v${prevSnapshot.version} → v${preview.published.version}"
+                    } else {
+                        oldFw = preview.published.firewallText
+                        oldEth = preview.published.ethersText
+                        newFw = preview.published.firewallText
+                        newEth = preview.published.ethersText
+                        diffLabel = null
+                    }
+                    val fw = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldFw, newFw))
+                    val eth = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldEth, newEth))
+                    Triple(fw, eth, diffLabel)
                 }
                 _config.update {
                     it.copy(
@@ -281,6 +315,7 @@ class MainViewModel(
                         preview = preview,
                         firewallDiffRows = fwDiff,
                         ethersDiffRows = ethDiff,
+                        diffSummary = summary,
                         error = null,
                     )
                 }
@@ -415,6 +450,8 @@ class MainViewModel(
         draftHistory.clear()
         draftCursor = 0
         baseState = LocalDraftBaseState()
+        versionDetailCache.clear()
+        previousPublishedConfig = null
         _activeRoute.value = AppRoute.OVERVIEW
         _overview.value = OverviewUiState()
         _devices.value = DevicesUiState()
@@ -483,6 +520,20 @@ class MainViewModel(
             }.onSuccess { res ->
                 draftHistory.clear()
                 draftCursor = 0
+                baseState.published?.takeIf { it.version < res.published.version }?.let { prev ->
+                    val prevConfig = PublishedConfig(
+                        version = prev.version,
+                        hash = prev.hash,
+                        publishedByName = prev.publishedByName,
+                        restorable = prev.restorable,
+                        restoredFromVersion = prev.restoredFromVersion,
+                        createdAt = prev.createdAt,
+                        firewallText = prev.firewallText,
+                        ethersText = prev.ethersText,
+                    )
+                    versionDetailCache[prevConfig.version] = prevConfig
+                    previousPublishedConfig = prevConfig
+                }
                 baseState = baseState.copy(
                     latestPublishedVersion = res.published.version,
                     latestPublishedHash = res.published.hash,
@@ -960,6 +1011,12 @@ class MainViewModel(
             )
 
             if (cachedPreview != null && cachedDevices != null && cachedSettings != null) {
+                val cachedPrevMeta = cachedPreview.data.published?.let { pub ->
+                    cachedVersions?.data?.versions
+                        ?.filter { it.version < pub.version }
+                        ?.maxByOrNull { it.version }
+                }
+                previousPublishedConfig = cachedPrevMeta?.let { readCachedConfigVersion(it.version) }
                 ingestConfigBase(cachedPreview.data, cachedVersions?.data?.versions, cachedDevices.data, cachedSettings.data)
                 if (!forceRefresh && cachedPreview.isFresh) return@launch
             }
@@ -993,6 +1050,17 @@ class MainViewModel(
                 settingsRes?.let { repo.writeCache(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), it) }
                 preview.draftState?.let { repo.updateDraftState(it) }
 
+                val prevMeta = preview.published?.let { pub ->
+                    versions.versions
+                        .filter { it.version < pub.version }
+                        .maxByOrNull { it.version }
+                }
+                previousPublishedConfig = if (prevMeta != null) {
+                    runCatching { fetchOrReadConfigVersion(prevMeta.version) }.getOrNull()
+                } else {
+                    null
+                }
+
                 ingestConfigBase(preview, versions.versions, devicesRes, settingsRes)
             }.onFailure { err ->
                 _config.update {
@@ -1024,12 +1092,37 @@ class MainViewModel(
         recomputeMergedViews(recomputeDiff = true)
     }
 
+    private suspend fun readCachedConfigVersion(version: Int): PublishedConfig? {
+        versionDetailCache[version]?.let { return it }
+        val cached = repo.readCache(
+            SwrCacheStore.Keys.configVersion(version),
+            PublishedConfig.serializer(),
+            SwrCacheStore.TtlMs.MAX_STALE,
+        )?.data
+        if (cached != null) {
+            versionDetailCache[version] = cached
+        }
+        return cached
+    }
+
+    private suspend fun fetchOrReadConfigVersion(version: Int): PublishedConfig {
+        readCachedConfigVersion(version)?.let { return it }
+        val res = repo.withAuthedApi { url, tok -> repo.api.getConfigVersion(url, tok, version) }
+        versionDetailCache[version] = res.version
+        repo.writeCache(
+            SwrCacheStore.Keys.configVersion(version),
+            PublishedConfig.serializer(),
+            res.version,
+        )
+        return res.version
+    }
+
     fun inspectVersion(version: Int) {
         viewModelScope.launch {
             runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.getConfigVersion(url, tok, version) }
-            }.onSuccess { res ->
-                _config.update { it.copy(selectedVersionDetail = res.version) }
+                fetchOrReadConfigVersion(version)
+            }.onSuccess { detail ->
+                _config.update { it.copy(selectedVersionDetail = detail) }
             }.onFailure { err ->
                 _snackbar.tryEmit(err.message ?: "Unable to load v$version")
             }
@@ -1049,6 +1142,20 @@ class MainViewModel(
             }.onSuccess { res ->
                 draftHistory.clear()
                 draftCursor = 0
+                baseState.published?.takeIf { it.version < res.published.version }?.let { prev ->
+                    val prevConfig = PublishedConfig(
+                        version = prev.version,
+                        hash = prev.hash,
+                        publishedByName = prev.publishedByName,
+                        restorable = prev.restorable,
+                        restoredFromVersion = prev.restoredFromVersion,
+                        createdAt = prev.createdAt,
+                        firewallText = prev.firewallText,
+                        ethersText = prev.ethersText,
+                    )
+                    versionDetailCache[prevConfig.version] = prevConfig
+                    previousPublishedConfig = prevConfig
+                }
                 baseState = baseState.copy(
                     devicesLoaded = false,
                     settings = null,

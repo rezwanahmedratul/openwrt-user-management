@@ -320,4 +320,153 @@ class MainViewModelTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun loadConfig_diffsPreviousAndCurrentPublishedWhenNoDraftChanges_andCachesPreviousVersion() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val group = Group(id = "grp_1", name = "Family", enabled = true)
+        val device = Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:FF", name = "Phone", enabled = true, groupId = "grp_1")
+        val settings = RouterSettings(baseFirewallTemplate = "config defaults\n", allowAllMode = false)
+
+        val v2Fw = ConfigGenerator.generateFirewall(settings.baseFirewallTemplate, listOf(group), listOf(device), false)
+        val v2Eth = ConfigGenerator.generateEthers(listOf(device))
+        val v2Hash = ConfigGenerator.computeConfigHash(v2Fw, v2Eth)
+
+        val v1Device = device.copy(enabled = false)
+        val v1Fw = ConfigGenerator.generateFirewall(settings.baseFirewallTemplate, listOf(group), listOf(v1Device), false)
+        val v1Eth = ConfigGenerator.generateEthers(listOf(v1Device))
+        val v1Hash = ConfigGenerator.computeConfigHash(v1Fw, v1Eth)
+
+        var getVersionCalls = 0
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse =
+                ConfigPreviewResponse(
+                    draft = ConfigDraftPayload(firewallText = v2Fw, ethersText = v2Eth, hash = v2Hash),
+                    published = ConfigPublishedPayload(
+                        version = 2,
+                        hash = v2Hash,
+                        firewallText = v2Fw,
+                        ethersText = v2Eth,
+                    ),
+                    hasChanges = false,
+                    allowAllMode = false,
+                )
+
+            override suspend fun getConfigVersions(serverUrl: String, token: String): ConfigVersionsResponse =
+                ConfigVersionsResponse(
+                    versions = listOf(
+                        PublishedConfigMeta(version = 2, hash = v2Hash, restorable = true),
+                        PublishedConfigMeta(version = 1, hash = v1Hash, restorable = true),
+                    )
+                )
+
+            override suspend fun getConfigVersion(serverUrl: String, token: String, version: Int): ConfigVersionDetailResponse {
+                getVersionCalls++
+                return ConfigVersionDetailResponse(
+                    version = PublishedConfig(
+                        version = 1,
+                        hash = v1Hash,
+                        firewallText = v1Fw,
+                        ethersText = v1Eth,
+                        restorable = true,
+                    )
+                )
+            }
+
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(
+                    devices = listOf(device),
+                    groups = listOf(group),
+                    draftState = DraftStateSummary(latestPublishedVersion = 2),
+                )
+
+            override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
+                AdminSettingsResponse(
+                    settings = settings,
+                    draftState = DraftStateSummary(latestPublishedVersion = 2),
+                )
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.loadConfig(forceRefresh = true)
+        advanceUntilIdle()
+
+        assertEquals("v1 → v2", vm.config.value.diffSummary)
+        assertTrue(vm.config.value.firewallDiffRows.any { it.type == DiffRowType.ADDED || it.type == DiffRowType.REMOVED })
+        assertEquals(1, getVersionCalls)
+
+        // Force refresh again: v1 should be served from memory/SwrCacheStore without another API call
+        vm.loadConfig(forceRefresh = true)
+        advanceUntilIdle()
+        assertEquals(1, getVersionCalls)
+
+        // Staging a local draft edit switches diff to v2 -> Draft
+        vm.toggleDevice(device, enabled = false)
+        advanceUntilIdle()
+        assertEquals("v2 → Draft", vm.config.value.diffSummary)
+        assertTrue(vm.config.value.firewallDiffRows.any { it.type == DiffRowType.ADDED || it.type == DiffRowType.REMOVED })
+    }
+
+    @Test
+    fun loadConfig_withoutPreviousVersion_leavesDiffEmpty() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val group = Group(id = "grp_1", name = "Family", enabled = true)
+        val device = Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:FF", name = "Phone", enabled = true, groupId = "grp_1")
+        val settings = RouterSettings(baseFirewallTemplate = "config defaults\n", allowAllMode = false)
+        val v1Fw = ConfigGenerator.generateFirewall(settings.baseFirewallTemplate, listOf(group), listOf(device), false)
+        val v1Eth = ConfigGenerator.generateEthers(listOf(device))
+        val v1Hash = ConfigGenerator.computeConfigHash(v1Fw, v1Eth)
+
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse =
+                ConfigPreviewResponse(
+                    draft = ConfigDraftPayload(firewallText = v1Fw, ethersText = v1Eth, hash = v1Hash),
+                    published = ConfigPublishedPayload(version = 1, hash = v1Hash, firewallText = v1Fw, ethersText = v1Eth),
+                    hasChanges = false,
+                )
+
+            override suspend fun getConfigVersions(serverUrl: String, token: String): ConfigVersionsResponse =
+                ConfigVersionsResponse(versions = listOf(PublishedConfigMeta(version = 1, hash = v1Hash)))
+
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(
+                    devices = listOf(device),
+                    groups = listOf(group),
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                )
+
+            override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
+                AdminSettingsResponse(
+                    settings = settings,
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                )
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.loadConfig(forceRefresh = true)
+        advanceUntilIdle()
+
+        assertNull(vm.config.value.diffSummary)
+        assertTrue(vm.config.value.firewallDiffRows.isEmpty())
+    }
 }

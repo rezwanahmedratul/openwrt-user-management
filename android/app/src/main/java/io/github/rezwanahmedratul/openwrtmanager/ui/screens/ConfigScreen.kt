@@ -297,10 +297,51 @@ fun ConfigScreen(
                 Spacer(Modifier.height(s.lg))
 
                 if (viewMode == "unified") {
+                    state.diffSummary?.let { summary ->
+                        val addedCount = remember(diffRows) { diffRows.count { it.type == DiffRowType.ADDED } }
+                        val removedCount = remember(diffRows) { diffRows.count { it.type == DiffRowType.REMOVED } }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = s.sm),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = summary,
+                                style = StitchMonoText.xs,
+                                color = c.onSurfaceSecondary,
+                            )
+                            if (addedCount > 0 || removedCount > 0) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(s.sm)) {
+                                    if (addedCount > 0) {
+                                        Text(
+                                            text = "+$addedCount",
+                                            style = StitchMonoText.xs,
+                                            color = c.onSuccessContainer,
+                                        )
+                                    }
+                                    if (removedCount > 0) {
+                                        Text(
+                                            text = "-$removedCount",
+                                            style = StitchMonoText.xs,
+                                            color = c.onDangerContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (diffRows.isEmpty()) {
+                        val emptySubtitle = when {
+                            state.diffSummary != null -> "No differences between ${state.diffSummary} for $fileName."
+                            preview?.published != null -> "No previous Published Config to compare against v${preview.published.version}."
+                            else -> "Draft matches the latest Published Config."
+                        }
                         EmptyStateCard(
                             title = "No changes in $fileName",
-                            subtitle = "Draft matches the latest Published Config.",
+                            subtitle = emptySubtitle,
                         )
                     } else {
                         val hScroll = rememberScrollState()

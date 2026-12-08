@@ -51,6 +51,8 @@ class SwrCacheStore(context: Context) : CacheStorage {
         const val ROUTER = "router"
         const val SETTINGS = "settings"
         const val ACCOUNTS = "accounts"
+
+        fun configVersion(version: Int): String = "config_version_$version"
     }
 
     object TtlMs {
