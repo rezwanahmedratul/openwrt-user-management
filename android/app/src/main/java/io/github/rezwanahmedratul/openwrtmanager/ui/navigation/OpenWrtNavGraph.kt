@@ -176,15 +176,16 @@ fun OpenWrtNavRoot(
         containerColor = c.canvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if (isAuthenticatedDest && currentAppRoute != null) {
-                val useBackHeader = currentAppRoute in setOf(
+            if (isAuthenticatedDest) {
+                val activeAppRoute = currentAppRoute!!
+                val useBackHeader = activeAppRoute in setOf(
                     AppRoute.ROUTER,
                     AppRoute.LOGS,
                     AppRoute.SETTINGS,
-                ) || (currentAppRoute == AppRoute.ACCOUNT && isAdmin)
+                ) || (activeAppRoute == AppRoute.ACCOUNT && isAdmin)
 
                 if (useBackHeader) {
-                    val backTitle = when (currentAppRoute) {
+                    val backTitle = when (activeAppRoute) {
                         AppRoute.ROUTER -> "Router Telemetry"
                         AppRoute.LOGS -> "Audit Log"
                         AppRoute.SETTINGS -> "Settings"
@@ -196,14 +197,14 @@ fun OpenWrtNavRoot(
                         onBack = { navigateBackToOverviewOrPop(navController) },
                     )
                 } else {
-                    val mainTitle = when (currentAppRoute) {
+                    val mainTitle = when (activeAppRoute) {
                         AppRoute.OVERVIEW -> "Overview"
                         AppRoute.DEVICES -> "Devices"
                         AppRoute.CONFIG -> "Config"
                         AppRoute.ACCOUNT -> "Account & Preferences"
                         else -> "Overview"
                     }
-                    val showDraftControls = canPublish && currentAppRoute in setOf(
+                    val showDraftControls = canPublish && activeAppRoute in setOf(
                         AppRoute.OVERVIEW,
                         AppRoute.DEVICES,
                         AppRoute.CONFIG,
@@ -225,10 +226,10 @@ fun OpenWrtNavRoot(
             }
         },
         bottomBar = {
-            if (isAuthenticatedDest && currentAppRoute != null) {
+            if (isAuthenticatedDest) {
                 StitchBottomBar(
                     isAdmin = isAdmin,
-                    activeRoute = currentAppRoute,
+                    activeRoute = currentAppRoute!!,
                     moreSheetOpen = moreSheetOpen,
                     onSelectRoute = { navigateTopTab(it) },
                     onOpenMore = { moreSheetOpen = true },
