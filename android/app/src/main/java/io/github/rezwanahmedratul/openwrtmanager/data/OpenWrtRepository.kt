@@ -38,10 +38,22 @@ data class SessionState(
     val isRefreshingSession: Boolean = false,
 )
 
+data class ConfigBundle(
+    val preview: ConfigPreviewResponse,
+    val versions: List<PublishedConfigMeta>,
+    val devices: DevicesResponse? = null,
+    val settings: AdminSettingsResponse? = null,
+)
+
+data class AdminSettingsBundle(
+    val settings: AdminSettingsResponse,
+    val accounts: AdminAccountsResponse,
+)
+
 class OpenWrtRepository(
     private val secureStore: SessionStorage,
     private val cacheStore: CacheStorage,
-    val api: OpenWrtApi,
+    private val api: OpenWrtApi,
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshMutex = Mutex()
@@ -245,7 +257,7 @@ class OpenWrtRepository(
         }
     }
 
-    suspend fun <T> withAuthedApi(block: suspend (serverUrl: String, token: String) -> T): T {
+    private suspend fun <T> withAuthedApi(block: suspend (serverUrl: String, token: String) -> T): T {
         val serverUrl = _session.value.serverUrl
             ?: throw ApiException(401, "No Server Instance configured.")
         val token = activeToken
@@ -265,21 +277,272 @@ class OpenWrtRepository(
         }
     }
 
-    suspend fun <T> readCache(
+    private suspend fun <T> fetchWithSwr(
         key: String,
         serializer: KSerializer<T>,
         ttlMs: Long,
-    ): SwrCacheStore.ReadResult<T>? = cacheStore.read(key, serializer, ttlMs)
-
-    suspend fun <T> writeCache(key: String, serializer: KSerializer<T>, value: T) {
-        cacheStore.write(key, serializer, value)
+        forceRefresh: Boolean,
+        onCached: (T) -> Unit,
+        extractDraftState: (T) -> DraftStateSummary? = { null },
+        fetch: suspend (serverUrl: String, token: String) -> T,
+    ): Result<T> {
+        var hasCached = false
+        if (!forceRefresh) {
+            val cached = cacheStore.read(key, serializer, ttlMs)
+            if (cached != null) {
+                hasCached = true
+                onCached(cached.data)
+                if (cached.isFresh) {
+                    return Result.success(cached.data)
+                }
+            }
+        }
+        return runCatching {
+            val fresh = withAuthedApi(fetch)
+            cacheStore.write(key, serializer, fresh)
+            extractDraftState(fresh)?.let { updateDraftState(it) }
+            fresh
+        }.recoverCatching { err ->
+            if (hasCached) {
+                throw err
+            }
+            throw err
+        }
     }
 
-    suspend fun invalidateCaches(vararg keys: String) {
-        cacheStore.invalidate(*keys)
+    suspend fun fetchAvatarBytes(url: String): ByteArray? = api.fetchImageBytes(url)
+
+    suspend fun loadOverview(
+        forceRefresh: Boolean = false,
+        onCached: (DashboardResponse) -> Unit = {},
+    ): Result<DashboardResponse> = fetchWithSwr(
+        key = SwrCacheStore.Keys.DASHBOARD,
+        serializer = DashboardResponse.serializer(),
+        ttlMs = SwrCacheStore.TtlMs.DASHBOARD,
+        forceRefresh = forceRefresh,
+        onCached = onCached,
+        extractDraftState = { it.draftState },
+        fetch = { url, tok -> api.getDashboard(url, tok) },
+    )
+
+    suspend fun loadDevices(
+        forceRefresh: Boolean = false,
+        onCached: (DevicesResponse) -> Unit = {},
+    ): Result<DevicesResponse> = fetchWithSwr(
+        key = SwrCacheStore.Keys.DEVICES,
+        serializer = DevicesResponse.serializer(),
+        ttlMs = SwrCacheStore.TtlMs.ENTITIES,
+        forceRefresh = forceRefresh,
+        onCached = onCached,
+        extractDraftState = { it.draftState },
+        fetch = { url, tok -> api.getDevicesWithGroups(url, tok) },
+    )
+
+    suspend fun loadConfigBundle(
+        forceRefresh: Boolean = false,
+        onCached: (ConfigBundle) -> Unit = {},
+    ): Result<ConfigBundle> {
+        if (!forceRefresh) {
+            val cachedPreview = cacheStore.read(
+                SwrCacheStore.Keys.CONFIG_PREVIEW,
+                ConfigPreviewResponse.serializer(),
+                SwrCacheStore.TtlMs.PREVIEW,
+            )
+            val cachedVersions = cacheStore.read(
+                SwrCacheStore.Keys.CONFIG_VERSIONS,
+                ConfigVersionsResponse.serializer(),
+                SwrCacheStore.TtlMs.VERSIONS,
+            )
+            if (cachedPreview != null && cachedVersions != null) {
+                val cachedDevices = cacheStore.read(
+                    SwrCacheStore.Keys.DEVICES,
+                    DevicesResponse.serializer(),
+                    SwrCacheStore.TtlMs.ENTITIES,
+                )?.data
+                val cachedSettings = cacheStore.read(
+                    SwrCacheStore.Keys.SETTINGS,
+                    AdminSettingsResponse.serializer(),
+                    SwrCacheStore.TtlMs.ENTITIES,
+                )?.data
+                val bundle = ConfigBundle(
+                    preview = cachedPreview.data,
+                    versions = cachedVersions.data.versions,
+                    devices = cachedDevices,
+                    settings = cachedSettings,
+                )
+                onCached(bundle)
+                if (cachedPreview.isFresh && cachedVersions.isFresh && cachedDevices != null && cachedSettings != null) {
+                    return Result.success(bundle)
+                }
+            }
+        }
+        return runCatching {
+            val preview = withAuthedApi { url, tok -> api.getConfigPreview(url, tok) }
+            val versions = withAuthedApi { url, tok -> api.getConfigVersions(url, tok) }
+            val devicesRes = runCatching { withAuthedApi { url, tok -> api.getDevicesWithGroups(url, tok) } }.getOrNull()
+            val settingsRes = runCatching { withAuthedApi { url, tok -> api.getAdminSettings(url, tok) } }.getOrNull()
+            cacheStore.write(SwrCacheStore.Keys.CONFIG_PREVIEW, ConfigPreviewResponse.serializer(), preview)
+            cacheStore.write(SwrCacheStore.Keys.CONFIG_VERSIONS, ConfigVersionsResponse.serializer(), versions)
+            devicesRes?.let { cacheStore.write(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), it) }
+            settingsRes?.let { cacheStore.write(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), it) }
+            preview.draftState?.let { updateDraftState(it) }
+            ConfigBundle(
+                preview = preview,
+                versions = versions.versions,
+                devices = devicesRes,
+                settings = settingsRes,
+            )
+        }
     }
 
-    suspend fun invalidateAllEntityCaches() {
+    suspend fun loadConfigVersionDetail(version: Int): Result<PublishedConfig> {
+        val cached = cacheStore.read(
+            SwrCacheStore.Keys.configVersion(version),
+            ConfigVersionDetailResponse.serializer(),
+            Long.MAX_VALUE / 2,
+        )
+        if (cached != null) {
+            return Result.success(cached.data.version)
+        }
+        return runCatching {
+            val res = withAuthedApi { url, tok -> api.getConfigVersion(url, tok, version) }
+            cacheStore.write(
+                SwrCacheStore.Keys.configVersion(version),
+                ConfigVersionDetailResponse.serializer(),
+                res,
+            )
+            res.version
+        }
+    }
+
+    suspend fun loadRouterStatus(
+        limit: Int = 25,
+        offset: Int = 0,
+        forceRefresh: Boolean = false,
+        onCached: (AdminRouterResponse) -> Unit = {},
+    ): Result<AdminRouterResponse> = fetchWithSwr(
+        key = SwrCacheStore.Keys.ROUTER,
+        serializer = AdminRouterResponse.serializer(),
+        ttlMs = SwrCacheStore.TtlMs.TELEMETRY,
+        forceRefresh = forceRefresh,
+        onCached = onCached,
+        fetch = { url, tok -> api.getAdminRouter(url, tok, limit = limit, offset = offset) },
+    )
+
+    suspend fun simulateRouterSync(limit: Int = 25): Result<AdminRouterResponse> = runCatching {
+        val res = withAuthedApi { url, tok -> api.simulateRouterSync(url, tok, limit = limit) }
+        cacheStore.write(SwrCacheStore.Keys.ROUTER, AdminRouterResponse.serializer(), res)
+        res.draftState?.let { updateDraftState(it) }
+        cacheStore.invalidate(SwrCacheStore.Keys.DASHBOARD)
+        res
+    }
+
+    suspend fun loadAuditLogs(
+        limit: Int = 25,
+        offset: Int = 0,
+        targetType: String = "ALL",
+        search: String = "",
+    ): Result<AdminLogsResponse> = runCatching {
+        withAuthedApi { url, tok -> api.getAdminLogs(url, tok, limit, offset, targetType, search) }
+    }
+
+    suspend fun loadAccessControlSettings(
+        forceRefresh: Boolean = false,
+        onCached: (AccessControlSettingsResponse) -> Unit = {},
+    ): Result<AccessControlSettingsResponse> = fetchWithSwr(
+        key = SwrCacheStore.Keys.ACCESS_CONTROL,
+        serializer = AccessControlSettingsResponse.serializer(),
+        ttlMs = SwrCacheStore.TtlMs.ENTITIES,
+        forceRefresh = forceRefresh,
+        onCached = onCached,
+        extractDraftState = { it.draftState },
+        fetch = { url, tok -> api.getAccessControlSettings(url, tok) },
+    )
+
+    suspend fun loadAdminSettingsBundle(
+        forceRefresh: Boolean = false,
+        onCached: (AdminSettingsBundle) -> Unit = {},
+    ): Result<AdminSettingsBundle> {
+        if (!forceRefresh) {
+            val cachedSettings = cacheStore.read(
+                SwrCacheStore.Keys.SETTINGS,
+                AdminSettingsResponse.serializer(),
+                SwrCacheStore.TtlMs.ENTITIES,
+            )
+            val cachedAccounts = cacheStore.read(
+                SwrCacheStore.Keys.ACCOUNTS,
+                AdminAccountsResponse.serializer(),
+                SwrCacheStore.TtlMs.ENTITIES,
+            )
+            if (cachedSettings != null && cachedAccounts != null) {
+                val bundle = AdminSettingsBundle(cachedSettings.data, cachedAccounts.data)
+                onCached(bundle)
+                if (cachedSettings.isFresh && cachedAccounts.isFresh) {
+                    return Result.success(bundle)
+                }
+            }
+        }
+        return runCatching {
+            val s = withAuthedApi { url, tok -> api.getAdminSettings(url, tok) }
+            val a = withAuthedApi { url, tok -> api.getAdminAccounts(url, tok) }
+            cacheStore.write(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), s)
+            cacheStore.write(SwrCacheStore.Keys.ACCOUNTS, AdminAccountsResponse.serializer(), a)
+            updateDraftState(s.draftState)
+            AdminSettingsBundle(s, a)
+        }
+    }
+
+    suspend fun publishDraft(operations: List<ClientPublishOp>): Result<PublishResponse> = runCatching {
+        val res = withAuthedApi { url, tok -> api.publishDraft(url, tok, operations) }
+        updateDraftState(res.draftState)
+        invalidateAllEntityCaches()
+        res
+    }
+
+    suspend fun applyConfigVersion(version: Int): Result<ApplyConfigVersionResponse> = runCatching {
+        val res = withAuthedApi { url, tok -> api.applyConfigVersion(url, tok, version) }
+        updateDraftState(res.draftState)
+        invalidateAllEntityCaches()
+        res
+    }
+
+    suspend fun checkDuplicate(
+        mac: String? = null,
+        name: String? = null,
+        excludeId: String? = null,
+        macs: List<String> = emptyList(),
+        names: List<String> = emptyList(),
+    ): Result<DuplicateCheckResponse> = runCatching {
+        withAuthedApi { url, tok ->
+            api.checkDuplicate(url, tok, mac = mac, name = name, excludeId = excludeId, macs = macs, names = names)
+        }
+    }
+
+    suspend fun saveAccount(
+        editingId: String?,
+        email: String,
+        name: String,
+        role: AccountRole,
+        status: AccountStatus,
+        permissions: List<GroupPermissionInput>,
+    ): Result<AccountMutationResponse> = runCatching {
+        val res = withAuthedApi { url, tok ->
+            if (editingId == null) {
+                api.inviteAccount(url, tok, email, name, role, permissions)
+            } else {
+                api.updateAccount(url, tok, editingId, name, role, status, permissions)
+            }
+        }
+        cacheStore.invalidate(SwrCacheStore.Keys.ACCOUNTS)
+        res
+    }
+
+    suspend fun deleteAccount(accountId: String): Result<Unit> = runCatching {
+        withAuthedApi { url, tok -> api.deleteAccount(url, tok, accountId) }
+        cacheStore.invalidate(SwrCacheStore.Keys.ACCOUNTS)
+    }
+
+    private suspend fun invalidateAllEntityCaches() {
         cacheStore.invalidate(
             SwrCacheStore.Keys.DASHBOARD,
             SwrCacheStore.Keys.DEVICES,

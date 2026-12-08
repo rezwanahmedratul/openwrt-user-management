@@ -32,9 +32,13 @@ interface CacheStorage {
     suspend fun clearAll()
 }
 
-class SwrCacheStore(context: Context) : CacheStorage {
-    private val cacheDir = File(context.applicationContext.cacheDir, "swr_cache").apply {
-        mkdirs()
+class SwrCacheStore(
+    private val cacheDir: File,
+) : CacheStorage {
+    constructor(context: Context) : this(File(context.applicationContext.cacheDir, "swr_cache"))
+
+    init {
+        cacheDir.mkdirs()
     }
     private val json = Json {
         ignoreUnknownKeys = true

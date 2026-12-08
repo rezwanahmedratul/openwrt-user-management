@@ -283,7 +283,7 @@ class OpenWrtRepositoryTest {
     }
 
     @Test
-    fun withAuthedApi_clearsAuthOn401() = runTest {
+    fun loadOverview_clearsAuthOn401() = runTest {
         val store = FakeSessionStorage().apply {
             creds = StoredCredentials(
                 serverUrl = "https://panel.example.com",
@@ -291,17 +291,16 @@ class OpenWrtRepositoryTest {
                 expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
             )
         }
-        val repo = OpenWrtRepository(store, FakeCacheStorage(), FakeOpenWrtApi())
-        repo.boot()
-
-        var thrown: ApiException? = null
-        try {
-            repo.withAuthedApi<Unit> { _, _ ->
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getDashboard(serverUrl: String, token: String): DashboardResponse {
                 throw ApiException(401, "Session has been revoked.")
             }
-        } catch (e: ApiException) {
-            thrown = e
         }
+        val repo = OpenWrtRepository(store, FakeCacheStorage(), api)
+        repo.boot()
+
+        val result = repo.loadOverview(forceRefresh = true)
+        val thrown = result.exceptionOrNull() as? ApiException
 
         assertEquals(401, thrown?.status)
         assertEquals(AuthPhase.NEEDS_SIGN_IN, repo.session.value.authPhase)

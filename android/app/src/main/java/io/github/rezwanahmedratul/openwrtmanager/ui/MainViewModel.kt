@@ -10,7 +10,6 @@ import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateService
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateUiState
 import io.github.rezwanahmedratul.openwrtmanager.data.CacheStorage
 import io.github.rezwanahmedratul.openwrtmanager.data.OpenWrtRepository
-import io.github.rezwanahmedratul.openwrtmanager.data.SwrCacheStore
 import io.github.rezwanahmedratul.openwrtmanager.data.UpdatePreferencesStore
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import kotlinx.coroutines.Dispatchers
@@ -200,7 +199,7 @@ class MainViewModel(
         }
     }
 
-    suspend fun fetchAvatarBytes(url: String): ByteArray? = repo.api.fetchImageBytes(url)
+    suspend fun fetchAvatarBytes(url: String): ByteArray? = repo.fetchAvatarBytes(url)
 
     private fun currentMergedState(): MergedLocalState =
         LocalDraftEngine.buildMergedState(baseState, draftHistory.toList(), draftCursor)
@@ -506,9 +505,7 @@ class MainViewModel(
         val versionBeforePublish = baseState.latestPublishedVersion
         viewModelScope.launch {
             _busyAction.value = "publish"
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.publishDraft(url, tok, ops) }
-            }.onSuccess { res ->
+            repo.publishDraft(ops).onSuccess { res ->
                 clearLocalDraftState()
                 baseState.published?.takeIf { it.version < res.published.version }?.let { prev ->
                     val prevConfig = PublishedConfig(
@@ -546,21 +543,14 @@ class MainViewModel(
                         restoredFromVersion = res.published.restoredFromVersion,
                     ),
                 )
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
                 recomputeMergedViews(recomputeDiff = true)
                 _snackbar.tryEmit("Published v${res.published.version}")
                 loadRouteData(_activeRoute.value, forceRefresh = true)
             }.onFailure { err ->
                 val shouldProbeServer = err is ApiException && (err.status == 0 || err.status == 409 || err.status >= 500)
                 if (shouldProbeServer) {
-                    val devicesRes = runCatching {
-                        repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
-                    }.getOrNull()
+                    val devicesRes = repo.loadDevices(forceRefresh = true).getOrNull()
                     if (devicesRes != null && devicesRes.draftState.latestPublishedVersion > versionBeforePublish) {
-                        repo.invalidateAllEntityCaches()
-                        repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), devicesRes)
-                        repo.updateDraftState(devicesRes.draftState)
                         ingestDevicesBase(devicesRes, notifyReconciled = false)
                         if (draftHistory.isEmpty()) {
                             _snackbar.tryEmit("Published v${devicesRes.draftState.latestPublishedVersion}")
@@ -580,42 +570,34 @@ class MainViewModel(
 
     fun loadOverview(forceRefresh: Boolean) {
         viewModelScope.launch {
-            val cached = repo.readCache(
-                SwrCacheStore.Keys.DASHBOARD,
-                DashboardResponse.serializer(),
-                SwrCacheStore.TtlMs.DASHBOARD,
-            )
-            if (cached != null) {
-                ingestDashboardBase(cached.data)
-                if (!forceRefresh && cached.isFresh) return@launch
-            }
+            var hadCached = false
             _overview.update {
                 it.copy(
-                    loading = cached == null && it.data == null,
-                    refreshing = cached != null || it.data != null,
+                    loading = it.data == null,
+                    refreshing = it.data != null,
                     error = null,
                 )
             }
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.getDashboard(url, tok) }
-            }.onSuccess { res ->
+            repo.loadOverview(
+                forceRefresh = forceRefresh,
+                onCached = { cached ->
+                    hadCached = true
+                    ingestDashboardBase(cached)
+                    _overview.update { it.copy(loading = false, refreshing = forceRefresh, error = null) }
+                },
+            ).onSuccess { res ->
                 val prevVersion = baseState.latestPublishedVersion
-                repo.writeCache(SwrCacheStore.Keys.DASHBOARD, DashboardResponse.serializer(), res)
-                repo.updateDraftState(res.draftState)
                 ingestDashboardBase(res)
                 if (draftHistory.isNotEmpty() && res.draftState.latestPublishedVersion > prevVersion) {
-                    val devRes = runCatching {
-                        repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
-                    }.getOrNull()
-                    if (devRes != null) {
-                        repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), devRes)
-                        repo.updateDraftState(devRes.draftState)
-                        ingestDevicesBase(devRes)
-                    }
+                    repo.loadDevices(forceRefresh = true).getOrNull()?.let { ingestDevicesBase(it) }
                 }
             }.onFailure { err ->
                 _overview.update {
-                    it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load overview.")
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = if (hadCached || it.data != null) null else (err.message ?: "Failed to load overview."),
+                    )
                 }
             }
         }
@@ -648,31 +630,30 @@ class MainViewModel(
 
     fun loadDevices(forceRefresh: Boolean) {
         viewModelScope.launch {
-            val cached = repo.readCache(
-                SwrCacheStore.Keys.DEVICES,
-                DevicesResponse.serializer(),
-                SwrCacheStore.TtlMs.ENTITIES,
-            )
-            if (cached != null) {
-                ingestDevicesBase(cached.data)
-                if (!forceRefresh && cached.isFresh) return@launch
-            }
+            var hadCached = false
             _devices.update {
                 it.copy(
-                    loading = cached == null && !baseState.devicesLoaded,
-                    refreshing = cached != null || baseState.devicesLoaded,
+                    loading = !baseState.devicesLoaded,
+                    refreshing = baseState.devicesLoaded,
                     error = null,
                 )
             }
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
-            }.onSuccess { res ->
-                repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), res)
-                repo.updateDraftState(res.draftState)
+            repo.loadDevices(
+                forceRefresh = forceRefresh,
+                onCached = { cached ->
+                    hadCached = true
+                    ingestDevicesBase(cached)
+                    _devices.update { it.copy(loading = false, refreshing = forceRefresh, error = null) }
+                },
+            ).onSuccess { res ->
                 ingestDevicesBase(res)
             }.onFailure { err ->
                 _devices.update {
-                    it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load devices.")
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = if (hadCached || baseState.devicesLoaded) null else (err.message ?: "Failed to load devices."),
+                    )
                 }
             }
         }
@@ -755,11 +736,11 @@ class MainViewModel(
             return DuplicateCheckResponse(mac = localMacStatus, name = localNameStatus)
         }
 
-        val serverRes = runCatching {
-            repo.withAuthedApi { url, tok ->
-                repo.api.checkDuplicate(url, tok, normMac, cleanName, excludeId)
-            }
-        }.getOrNull()
+        val serverRes = repo.checkDuplicate(
+            mac = normMac,
+            name = cleanName,
+            excludeId = excludeId,
+        ).getOrNull()
 
         return DuplicateCheckResponse(
             mac = if (serverRes?.mac?.hidden == true) serverRes.mac else localMacStatus,
@@ -843,9 +824,7 @@ class MainViewModel(
             val candMacs = parsedRows.filter { it.error == null && it.mac != null && !macMap.containsKey(it.mac) }.mapNotNull { it.mac }
             val candNames = parsedRows.filter { it.error == null && it.name.isNotBlank() && !nameMap.containsKey(it.name.lowercase()) }.map { it.name }
             if (candMacs.isNotEmpty() || candNames.isNotEmpty()) {
-                val res = repo.withAuthedApi { url, tok ->
-                    repo.api.checkDuplicate(url, tok, macs = candMacs, names = candNames)
-                }
+                val res = repo.checkDuplicate(macs = candMacs, names = candNames).getOrThrow()
                 hiddenMacs = res.existingMacs
                 hiddenNames = res.existingNames
             }
@@ -1025,83 +1004,43 @@ class MainViewModel(
 
     fun loadConfig(forceRefresh: Boolean) {
         viewModelScope.launch {
-            val cachedPreview = repo.readCache(
-                SwrCacheStore.Keys.CONFIG_PREVIEW,
-                ConfigPreviewResponse.serializer(),
-                SwrCacheStore.TtlMs.PREVIEW,
-            )
-            val cachedVersions = repo.readCache(
-                SwrCacheStore.Keys.CONFIG_VERSIONS,
-                ConfigVersionsResponse.serializer(),
-                SwrCacheStore.TtlMs.VERSIONS,
-            )
-            val cachedDevices = repo.readCache(
-                SwrCacheStore.Keys.DEVICES,
-                DevicesResponse.serializer(),
-                SwrCacheStore.TtlMs.ENTITIES,
-            )
-            val cachedSettings = repo.readCache(
-                SwrCacheStore.Keys.SETTINGS,
-                AdminSettingsResponse.serializer(),
-                SwrCacheStore.TtlMs.ENTITIES,
-            )
-
-            if (cachedPreview != null && cachedDevices != null && cachedSettings != null) {
-                val cachedPrevMeta = cachedPreview.data.published?.let { pub ->
-                    cachedVersions?.data?.versions
-                        ?.filter { it.version < pub.version }
-                        ?.maxByOrNull { it.version }
-                }
-                previousPublishedConfig = cachedPrevMeta?.let { readCachedConfigVersion(it.version) }
-                ingestConfigBase(cachedPreview.data, cachedVersions?.data?.versions, cachedDevices.data, cachedSettings.data)
-                if (!forceRefresh && cachedPreview.isFresh) return@launch
-            }
-
+            var hadCached = false
             _config.update {
                 it.copy(
-                    loading = (cachedPreview == null || baseState.settings == null) && it.preview == null,
+                    loading = (baseState.settings == null) && it.preview == null,
                     refreshing = it.preview != null,
                     error = null,
                 )
             }
-            runCatching {
-                val preview = repo.withAuthedApi { url, tok -> repo.api.getConfigPreview(url, tok) }
-                val versions = repo.withAuthedApi { url, tok -> repo.api.getConfigVersions(url, tok) }
-                val versionChanged = (preview.published?.version ?: 0) != baseState.latestPublishedVersion
-                val devicesRes = if (forceRefresh || !baseState.devicesLoaded || versionChanged) {
-                    repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
-                } else null
-                val settingsRes = if (forceRefresh || baseState.settings == null || versionChanged) {
-                    repo.withAuthedApi { url, tok -> repo.api.getAdminSettings(url, tok) }
-                } else null
-                listOf(preview, versions, devicesRes, settingsRes)
-            }.onSuccess { results ->
-                val preview = results[0] as ConfigPreviewResponse
-                val versions = results[1] as ConfigVersionsResponse
-                val devicesRes = results[2] as DevicesResponse?
-                val settingsRes = results[3] as AdminSettingsResponse?
-
-                repo.writeCache(SwrCacheStore.Keys.CONFIG_PREVIEW, ConfigPreviewResponse.serializer(), preview)
-                repo.writeCache(SwrCacheStore.Keys.CONFIG_VERSIONS, ConfigVersionsResponse.serializer(), versions)
-                devicesRes?.let { repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), it) }
-                settingsRes?.let { repo.writeCache(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), it) }
-                preview.draftState?.let { repo.updateDraftState(it) }
-
-                val prevMeta = preview.published?.let { pub ->
-                    versions.versions
-                        .filter { it.version < pub.version }
-                        .maxByOrNull { it.version }
+            repo.loadConfigBundle(
+                forceRefresh = forceRefresh,
+                onCached = { bundle ->
+                    hadCached = true
+                    val prevMeta = bundle.preview.published?.let { pub ->
+                        bundle.versions.filter { it.version < pub.version }.maxByOrNull { it.version }
+                    }
+                    if (prevMeta != null) {
+                        previousPublishedConfig = versionDetailCache[prevMeta.version]
+                    }
+                    ingestConfigBase(bundle.preview, bundle.versions, bundle.devices, bundle.settings)
+                },
+            ).onSuccess { bundle ->
+                val prevMeta = bundle.preview.published?.let { pub ->
+                    bundle.versions.filter { it.version < pub.version }.maxByOrNull { it.version }
                 }
                 previousPublishedConfig = if (prevMeta != null) {
                     runCatching { fetchOrReadConfigVersion(prevMeta.version) }.getOrNull()
                 } else {
                     null
                 }
-
-                ingestConfigBase(preview, versions.versions, devicesRes, settingsRes)
+                ingestConfigBase(bundle.preview, bundle.versions, bundle.devices, bundle.settings)
             }.onFailure { err ->
                 _config.update {
-                    it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load config preview.")
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = if (hadCached || it.preview != null) null else (err.message ?: "Failed to load config preview."),
+                    )
                 }
             }
         }
@@ -1136,29 +1075,11 @@ class MainViewModel(
         }
     }
 
-    private suspend fun readCachedConfigVersion(version: Int): PublishedConfig? {
-        versionDetailCache[version]?.let { return it }
-        val cached = repo.readCache(
-            SwrCacheStore.Keys.configVersion(version),
-            PublishedConfig.serializer(),
-            SwrCacheStore.TtlMs.MAX_STALE,
-        )?.data
-        if (cached != null) {
-            versionDetailCache[version] = cached
-        }
-        return cached
-    }
-
     private suspend fun fetchOrReadConfigVersion(version: Int): PublishedConfig {
-        readCachedConfigVersion(version)?.let { return it }
-        val res = repo.withAuthedApi { url, tok -> repo.api.getConfigVersion(url, tok, version) }
-        versionDetailCache[version] = res.version
-        repo.writeCache(
-            SwrCacheStore.Keys.configVersion(version),
-            PublishedConfig.serializer(),
-            res.version,
-        )
-        return res.version
+        versionDetailCache[version]?.let { return it }
+        val detail = repo.loadConfigVersionDetail(version).getOrThrow()
+        versionDetailCache[version] = detail
+        return detail
     }
 
     fun inspectVersion(version: Int) {
@@ -1181,9 +1102,7 @@ class MainViewModel(
         if (_busyAction.value != null) return
         viewModelScope.launch {
             _busyAction.value = "apply"
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.applyConfigVersion(url, tok, version) }
-            }.onSuccess { res ->
+            repo.applyConfigVersion(version).onSuccess { res ->
                 clearLocalDraftState()
                 baseState.published?.takeIf { it.version < res.published.version }?.let { prev ->
                     val prevConfig = PublishedConfig(
@@ -1208,8 +1127,6 @@ class MainViewModel(
                     latestPublishedVersion = res.published.version,
                     latestPublishedHash = res.published.hash,
                 )
-                repo.updateDraftState(res.draftState)
-                repo.invalidateAllEntityCaches()
                 _config.update { it.copy(selectedVersionDetail = null) }
                 recomputeMergedViews(recomputeDiff = true)
                 _snackbar.tryEmit("Applied v${res.restoredFromVersion} as v${res.published.version}")
@@ -1225,24 +1142,23 @@ class MainViewModel(
 
     fun loadRouter(forceRefresh: Boolean) {
         viewModelScope.launch {
-            val cached = repo.readCache(
-                SwrCacheStore.Keys.ROUTER,
-                AdminRouterResponse.serializer(),
-                SwrCacheStore.TtlMs.TELEMETRY,
-            )
-            if (cached != null) {
-                _router.update { it.copy(data = cached.data, loading = false, error = null) }
-                if (!forceRefresh && cached.isFresh) return@launch
-            }
-            _router.update { it.copy(loading = cached == null, refreshing = cached != null, error = null) }
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.getAdminRouter(url, tok, limit = 25, offset = 0) }
-            }.onSuccess { res ->
-                repo.writeCache(SwrCacheStore.Keys.ROUTER, AdminRouterResponse.serializer(), res)
+            var hadCached = false
+            _router.update { it.copy(loading = it.data == null, refreshing = it.data != null, error = null) }
+            repo.loadRouterStatus(
+                forceRefresh = forceRefresh,
+                onCached = { cached ->
+                    hadCached = true
+                    _router.update { it.copy(data = cached, loading = false, error = null) }
+                },
+            ).onSuccess { res ->
                 _router.value = RouterUiState(data = res)
             }.onFailure { err ->
                 _router.update {
-                    it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load router status.")
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = if (hadCached || it.data != null) null else (err.message ?: "Failed to load router status."),
+                    )
                 }
             }
         }
@@ -1251,12 +1167,7 @@ class MainViewModel(
     fun simulateRouterSync() {
         viewModelScope.launch {
             _router.update { it.copy(simulating = true) }
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.simulateRouterSync(url, tok, limit = 25) }
-            }.onSuccess { res ->
-                repo.writeCache(SwrCacheStore.Keys.ROUTER, AdminRouterResponse.serializer(), res)
-                res.draftState?.let { repo.updateDraftState(it) }
-                repo.invalidateCaches(SwrCacheStore.Keys.DASHBOARD)
+            repo.simulateRouterSync(limit = 25).onSuccess { res ->
                 _router.value = RouterUiState(data = res)
                 _snackbar.tryEmit("Simulated router sync recorded")
             }.onFailure { err ->
@@ -1286,18 +1197,12 @@ class MainViewModel(
             )
         }
         viewModelScope.launch {
-            runCatching {
-                repo.withAuthedApi { url, tok ->
-                    repo.api.getAdminLogs(
-                        url,
-                        tok,
-                        limit = 25,
-                        offset = nextOffset,
-                        targetType = targetType,
-                        search = searchQuery,
-                    )
-                }
-            }.onSuccess { res ->
+            repo.loadAuditLogs(
+                limit = 25,
+                offset = nextOffset,
+                targetType = targetType,
+                search = searchQuery,
+            ).onSuccess { res ->
                 _logs.update { st ->
                     val merged = if (nextOffset == 0) res.items else st.items + res.items
                     st.copy(
@@ -1331,69 +1236,57 @@ class MainViewModel(
 
         viewModelScope.launch {
             if (!Rbac.isAdmin(acc)) {
-                val cachedAccess = repo.readCache(
-                    SwrCacheStore.Keys.ACCESS_CONTROL,
-                    AccessControlSettingsResponse.serializer(),
-                    SwrCacheStore.TtlMs.ENTITIES,
-                )
-                if (cachedAccess != null) {
-                    ingestAccessControlBase(cachedAccess.data)
-                    if (!forceRefresh && cachedAccess.isFresh) return@launch
-                }
+                var hadCached = false
                 _settings.update {
                     it.copy(
-                        loading = (cachedAccess == null && !baseState.serverAllowAllMode && baseState.serverAllowAllUntil == null),
-                        refreshing = cachedAccess != null,
+                        loading = (!baseState.serverAllowAllMode && baseState.serverAllowAllUntil == null),
+                        refreshing = false,
                         error = null,
                     )
                 }
-                runCatching {
-                    repo.withAuthedApi { url, tok -> repo.api.getAccessControlSettings(url, tok) }
-                }.onSuccess { res ->
-                    repo.writeCache(SwrCacheStore.Keys.ACCESS_CONTROL, AccessControlSettingsResponse.serializer(), res)
-                    repo.updateDraftState(res.draftState)
+                repo.loadAccessControlSettings(
+                    forceRefresh = forceRefresh,
+                    onCached = { cached ->
+                        hadCached = true
+                        ingestAccessControlBase(cached)
+                    },
+                ).onSuccess { res ->
                     ingestAccessControlBase(res)
                 }.onFailure { err ->
                     _settings.update {
-                        it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load settings.")
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            error = if (hadCached) null else (err.message ?: "Failed to load settings."),
+                        )
                     }
                 }
                 return@launch
             }
 
-            val cachedSettings = repo.readCache(
-                SwrCacheStore.Keys.SETTINGS,
-                AdminSettingsResponse.serializer(),
-                SwrCacheStore.TtlMs.ENTITIES,
-            )
-            val cachedAccounts = repo.readCache(
-                SwrCacheStore.Keys.ACCOUNTS,
-                AdminAccountsResponse.serializer(),
-                SwrCacheStore.TtlMs.ENTITIES,
-            )
-            if (cachedSettings != null && cachedAccounts != null) {
-                ingestSettingsBase(cachedSettings.data, cachedAccounts.data)
-                if (!forceRefresh && cachedSettings.isFresh && cachedAccounts.isFresh) return@launch
-            }
+            var hadCached = false
             _settings.update {
                 it.copy(
-                    loading = (cachedSettings == null && baseState.settings == null),
-                    refreshing = cachedSettings != null || baseState.settings != null,
+                    loading = baseState.settings == null,
+                    refreshing = baseState.settings != null,
                     error = null,
                 )
             }
-            runCatching {
-                val s = repo.withAuthedApi { url, tok -> repo.api.getAdminSettings(url, tok) }
-                val a = repo.withAuthedApi { url, tok -> repo.api.getAdminAccounts(url, tok) }
-                s to a
-            }.onSuccess { (s, a) ->
-                repo.writeCache(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), s)
-                repo.writeCache(SwrCacheStore.Keys.ACCOUNTS, AdminAccountsResponse.serializer(), a)
-                repo.updateDraftState(s.draftState)
-                ingestSettingsBase(s, a)
+            repo.loadAdminSettingsBundle(
+                forceRefresh = forceRefresh,
+                onCached = { bundle ->
+                    hadCached = true
+                    ingestSettingsBase(bundle.settings, bundle.accounts)
+                },
+            ).onSuccess { bundle ->
+                ingestSettingsBase(bundle.settings, bundle.accounts)
             }.onFailure { err ->
                 _settings.update {
-                    it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load settings.")
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = if (hadCached || baseState.settings != null) null else (err.message ?: "Failed to load settings."),
+                    )
                 }
             }
         }
@@ -1507,15 +1400,7 @@ class MainViewModel(
         status: AccountStatus,
         permissions: List<GroupPermissionInput>,
     ): Result<Account> {
-        return runCatching {
-            val res = repo.withAuthedApi { url, tok ->
-                if (editingId == null) {
-                    repo.api.inviteAccount(url, tok, email, name, role, permissions)
-                } else {
-                    repo.api.updateAccount(url, tok, editingId, name, role, status, permissions)
-                }
-            }
-            repo.invalidateCaches(SwrCacheStore.Keys.ACCOUNTS)
+        return repo.saveAccount(editingId, email, name, role, status, permissions).map { res ->
             loadSettings(forceRefresh = true)
             _snackbar.tryEmit(if (editingId == null) "Invited ${res.account.email}" else "Updated ${res.account.name}")
             res.account
@@ -1524,10 +1409,7 @@ class MainViewModel(
 
     fun deleteAccount(account: Account) {
         viewModelScope.launch {
-            runCatching {
-                repo.withAuthedApi { url, tok -> repo.api.deleteAccount(url, tok, account.id) }
-            }.onSuccess {
-                repo.invalidateCaches(SwrCacheStore.Keys.ACCOUNTS)
+            repo.deleteAccount(account.id).onSuccess {
                 _snackbar.tryEmit("Deleted ${account.email}")
                 loadSettings(forceRefresh = true)
             }.onFailure { err ->

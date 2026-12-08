@@ -375,54 +375,6 @@ data class DevicesResponse(
 
 @Immutable
 @Serializable
-data class GroupsResponse(
-    val groups: List<Group> = emptyList(),
-    val draftState: DraftStateSummary = DraftStateSummary(),
-)
-
-@Immutable
-@Serializable
-data class DeviceMutationResponse(
-    val device: Device,
-    val draftState: DraftStateSummary,
-)
-
-@Immutable
-@Serializable
-data class GroupMutationResponse(
-    val group: Group,
-    val draftState: DraftStateSummary,
-)
-
-@Immutable
-@Serializable
-data class OkDraftResponse(
-    val ok: Boolean = true,
-    val draftState: DraftStateSummary,
-)
-
-@Immutable
-@Serializable
-data class DraftActionSummaryRef(
-    val summary: String = "",
-)
-
-@Immutable
-@Serializable
-data class UndoRedoResponse(
-    val action: DraftActionSummaryRef = DraftActionSummaryRef(),
-    val draftState: DraftStateSummary,
-)
-
-@Immutable
-@Serializable
-data class DraftActionsResponse(
-    val actions: List<DraftActionListItem> = emptyList(),
-    val draftState: DraftStateSummary = DraftStateSummary(),
-)
-
-@Immutable
-@Serializable
 data class PublishResponse(
     val published: PublishedConfig,
     val draftState: DraftStateSummary,
