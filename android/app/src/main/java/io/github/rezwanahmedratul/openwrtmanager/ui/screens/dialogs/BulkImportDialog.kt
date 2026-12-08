@@ -222,8 +222,8 @@ fun BulkImportDialog(
 
             // Dry-Run Validation Report
             report?.let { res ->
-                val valid = res.parsed.count { it.status == "valid" }
-                val skipped = res.parsed.size - valid
+                val valid = res.report.count { it.status == "valid" }
+                val skipped = res.report.size - valid
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -238,9 +238,9 @@ fun BulkImportDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = c.onSurface,
                     )
-                    res.parsed.take(8).forEach { line ->
+                    res.report.take(8).forEach { line ->
                         Text(
-                            text = "L${line.lineNumber}: ${line.mac.ifBlank { "?" }} ${line.name} — ${line.status}",
+                            text = "L${line.lineNumber}: ${line.mac.orEmpty().ifBlank { "?" }} ${line.name} — ${line.status}",
                             style = StitchMonoText.xs,
                             color = if (line.status == "valid") c.success else c.warning,
                         )
