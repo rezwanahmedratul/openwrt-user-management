@@ -20,9 +20,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import io.github.rezwanahmedratul.openwrtmanager.BuildConfig
 import io.github.rezwanahmedratul.openwrtmanager.data.AuthPhase
 import io.github.rezwanahmedratul.openwrtmanager.domain.Rbac
 import io.github.rezwanahmedratul.openwrtmanager.ui.AppRoute
+import io.github.rezwanahmedratul.openwrtmanager.ui.AppUpdateStatus
 import io.github.rezwanahmedratul.openwrtmanager.ui.MainViewModel
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.screens.*
@@ -67,6 +69,7 @@ object NavRoutes {
 fun OpenWrtNavRoot(
     viewModel: MainViewModel,
     onLaunchSignInBrowser: (String) -> Unit,
+    onOpenUnknownSourcesSettings: () -> Unit = {},
 ) {
     val c = LocalStitchColors.current
     val navController = rememberNavController()
@@ -86,6 +89,7 @@ fun OpenWrtNavRoot(
     val routerState by viewModel.router.collectAsStateWithLifecycle()
     val logsState by viewModel.logs.collectAsStateWithLifecycle()
     val settingsState by viewModel.settings.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdate.collectAsStateWithLifecycle()
 
     var moreSheetOpen by remember { mutableStateOf(false) }
     var confirmPublishOpen by remember { mutableStateOf(false) }
@@ -405,8 +409,11 @@ fun OpenWrtNavRoot(
                     serverUrl = session.serverUrl.orEmpty(),
                     themeMode = session.themeMode,
                     hasAnyLocalEdits = hasAnyLocalEdits,
+                    appUpdateState = appUpdateState,
                     onSetThemeMode = { viewModel.setThemeMode(it) },
                     onChangeServer = { viewModel.changeServer() },
+                    onCheckForUpdates = { viewModel.checkForUpdatesManual() },
+                    onOpenUpdatePrompt = { viewModel.openUpdatePrompt() },
                     onSignOutLocal = { viewModel.signOutLocal() },
                     onSignOutAll = { viewModel.signOutAllDevices() },
                 )
@@ -474,6 +481,26 @@ fun OpenWrtNavRoot(
             ),
             onOpenAccount = { navigateSecondary(AppRoute.ACCOUNT) },
             onDismiss = { moreSheetOpen = false },
+        )
+    }
+
+    val pendingUpdate = appUpdateState.availableUpdate
+    if (appUpdateState.promptVisible && pendingUpdate != null) {
+        UpdatePromptDialog(
+            versionName = pendingUpdate.versionName,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            isDownloading = appUpdateState.status == AppUpdateStatus.DOWNLOADING,
+            isVerifying = appUpdateState.status == AppUpdateStatus.VERIFYING,
+            awaitingInstallPermission = appUpdateState.status == AppUpdateStatus.AWAITING_INSTALL_PERMISSION,
+            bytesDownloaded = appUpdateState.bytesDownloaded,
+            totalBytes = appUpdateState.totalBytes,
+            errorMessage = appUpdateState.errorMessage,
+            hasAnyLocalEdits = hasAnyLocalEdits,
+            onConfirmDownload = { viewModel.startUpdateDownload() },
+            onCancelDownload = { viewModel.cancelUpdateDownload() },
+            onLater = { viewModel.dismissUpdatePromptForSession() },
+            onSkipVersion = { viewModel.skipCurrentUpdateVersion() },
+            onOpenSettings = onOpenUnknownSourcesSettings,
         )
     }
     }

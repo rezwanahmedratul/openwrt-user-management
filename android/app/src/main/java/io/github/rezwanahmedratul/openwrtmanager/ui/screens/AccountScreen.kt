@@ -14,9 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.rezwanahmedratul.openwrtmanager.BuildConfig
 import io.github.rezwanahmedratul.openwrtmanager.domain.Account
 import io.github.rezwanahmedratul.openwrtmanager.domain.Rbac
 import io.github.rezwanahmedratul.openwrtmanager.domain.ThemeMode
+import io.github.rezwanahmedratul.openwrtmanager.ui.AppUpdateStatus
+import io.github.rezwanahmedratul.openwrtmanager.ui.AppUpdateUiState
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.ConfirmActionDialog
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.InitialsAvatar
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchCard
@@ -32,8 +35,11 @@ fun AccountScreen(
     serverUrl: String,
     themeMode: ThemeMode,
     hasAnyLocalEdits: Boolean = false,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onSetThemeMode: (ThemeMode) -> Unit,
     onChangeServer: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdatePrompt: () -> Unit = {},
     onSignOutLocal: () -> Unit,
     onSignOutAll: () -> Unit,
 ) {
@@ -209,6 +215,133 @@ fun AccountScreen(
                             modifier = Modifier.height(34.dp),
                         ) {
                             Text("Change", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        // App Update
+        item(key = "app_update") {
+            val cleanVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug")
+            val versionLabel = if (BuildConfig.DEBUG) "v$cleanVersion (debug)" else "v$cleanVersion"
+            val isBusy = appUpdateState.status == AppUpdateStatus.CHECKING ||
+                appUpdateState.status == AppUpdateStatus.DOWNLOADING ||
+                appUpdateState.status == AppUpdateStatus.VERIFYING
+            val availableVer = appUpdateState.availableUpdate?.versionName
+
+            val statusText = when (appUpdateState.status) {
+                AppUpdateStatus.CHECKING -> "Checking…"
+                AppUpdateStatus.UP_TO_DATE -> "Up to date"
+                AppUpdateStatus.AVAILABLE,
+                AppUpdateStatus.AWAITING_INSTALL_PERMISSION ->
+                    if (availableVer != null) "v$availableVer available" else "Update available"
+                AppUpdateStatus.DOWNLOADING ->
+                    if (availableVer != null) "Downloading v$availableVer…" else "Downloading…"
+                AppUpdateStatus.VERIFYING -> "Verifying checksum…"
+                AppUpdateStatus.ERROR -> "Check failed"
+                AppUpdateStatus.IDLE ->
+                    if (BuildConfig.DEBUG) "Auto-prompts disabled in debug" else "Checks automatically on launch"
+            }
+            val statusColor = when (appUpdateState.status) {
+                AppUpdateStatus.AVAILABLE,
+                AppUpdateStatus.AWAITING_INSTALL_PERMISSION,
+                AppUpdateStatus.DOWNLOADING,
+                AppUpdateStatus.VERIFYING -> c.primary
+                AppUpdateStatus.ERROR -> c.danger
+                else -> c.onSurfaceSecondary
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                Text(
+                    text = "App Update",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.onSurface,
+                )
+                StitchCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = s.md),
+                                verticalArrangement = Arrangement.spacedBy(s.xs),
+                            ) {
+                                Text(
+                                    text = "Installed Version",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.onSurfaceMuted,
+                                )
+                                Text(
+                                    text = versionLabel,
+                                    style = StitchMonoText.sm,
+                                    color = c.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = statusColor,
+                            )
+                        }
+
+                        if (appUpdateState.status == AppUpdateStatus.ERROR && !appUpdateState.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = appUpdateState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.danger,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(s.sm),
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(r.md),
+                                border = BorderStroke(1.dp, c.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = c.surfaceElevated,
+                                    contentColor = c.onSurface,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp),
+                            ) {
+                                Text(
+                                    text = if (appUpdateState.status == AppUpdateStatus.CHECKING) "Checking…" else "Check for Updates",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            if (appUpdateState.availableUpdate != null &&
+                                (appUpdateState.status == AppUpdateStatus.AVAILABLE ||
+                                    appUpdateState.status == AppUpdateStatus.AWAITING_INSTALL_PERMISSION)
+                            ) {
+                                Button(
+                                    onClick = onOpenUpdatePrompt,
+                                    shape = RoundedCornerShape(r.md),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = c.primary,
+                                        contentColor = c.onPrimary,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp),
+                                ) {
+                                    Text(
+                                        text = "Apply v${appUpdateState.availableUpdate.versionName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

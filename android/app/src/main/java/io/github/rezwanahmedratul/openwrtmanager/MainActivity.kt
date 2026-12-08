@@ -3,9 +3,11 @@ package io.github.rezwanahmedratul.openwrtmanager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.core.content.FileProvider
@@ -27,6 +29,12 @@ class MainActivity : ComponentActivity() {
         MainViewModel.Factory(app.repository, app.appUpdateService)
     }
 
+    private val unknownSourcesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        viewModel.onInstallPermissionResult(packageManager.canRequestPackageInstalls())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -46,6 +54,7 @@ class MainActivity : ComponentActivity() {
                 OpenWrtNavRoot(
                     viewModel = viewModel,
                     onLaunchSignInBrowser = { url -> launchSignInBrowser(url) },
+                    onOpenUnknownSourcesSettings = { launchUnknownSourcesSettings() },
                 )
             }
         }
@@ -99,6 +108,18 @@ class MainActivity : ComponentActivity() {
         runCatching {
             startActivity(installIntent)
             viewModel.onInstallerLaunched()
+        }
+    }
+
+    private fun launchUnknownSourcesSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${BuildConfig.APPLICATION_ID}"),
+        )
+        runCatching {
+            unknownSourcesLauncher.launch(intent)
+        }.onFailure {
+            viewModel.onInstallPermissionResult(false)
         }
     }
 }

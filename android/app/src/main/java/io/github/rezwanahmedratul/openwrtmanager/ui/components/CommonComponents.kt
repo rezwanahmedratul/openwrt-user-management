@@ -1407,3 +1407,216 @@ fun ConfirmActionDialog(
         }
     }
 }
+
+@Composable
+fun UpdatePromptDialog(
+    versionName: String,
+    currentVersionName: String,
+    isDownloading: Boolean,
+    isVerifying: Boolean,
+    awaitingInstallPermission: Boolean,
+    bytesDownloaded: Long,
+    totalBytes: Long,
+    errorMessage: String?,
+    hasAnyLocalEdits: Boolean,
+    onConfirmDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onLater: () -> Unit,
+    onSkipVersion: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    val r = LocalStitchRadii.current
+    val cleanCurrent = currentVersionName.removeSuffix("-debug")
+
+    val title = when {
+        isVerifying -> "Verifying update"
+        isDownloading -> "Downloading update"
+        awaitingInstallPermission -> "Allow app installs"
+        else -> "Update available"
+    }
+
+    val dismissAction: () -> Unit = when {
+        isDownloading || isVerifying -> onCancelDownload
+        else -> onLater
+    }
+
+    StitchDialogCard(
+        title = title,
+        onDismiss = dismissAction,
+        scrollable = false,
+    ) {
+        when {
+            isDownloading || isVerifying -> {
+                val hasProgress = isDownloading && totalBytes > 0L
+                val progress = if (hasProgress) {
+                    (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val pct = if (hasProgress) {
+                    ((bytesDownloaded * 100L) / totalBytes).coerceIn(0L, 100L)
+                } else {
+                    0L
+                }
+                Text(
+                    text = when {
+                        isVerifying -> "Verifying SHA-256 checksum for v$versionName…"
+                        hasProgress -> "Downloading v$versionName… $pct%"
+                        else -> "Downloading v$versionName…"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.onSurfaceSecondary,
+                )
+                if (hasProgress) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = c.primary,
+                        trackColor = c.surfaceElevated,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = c.primary,
+                        trackColor = c.surfaceElevated,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCancelDownload,
+                    shape = RoundedCornerShape(r.md),
+                    border = BorderStroke(1.dp, c.outlineStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = c.surfaceElevated,
+                        contentColor = c.onSurface,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                ) {
+                    Text("Cancel", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+
+            awaitingInstallPermission -> {
+                Text(
+                    text = "Allow \"Install unknown apps\" for OpenWrt Access in Settings to install v$versionName.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.onSurfaceSecondary,
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.danger,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(s.md),
+                ) {
+                    OutlinedButton(
+                        onClick = onLater,
+                        shape = RoundedCornerShape(r.md),
+                        border = BorderStroke(1.dp, c.outlineStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.onSurface,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Text("Later", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Button(
+                        onClick = onOpenSettings,
+                        shape = RoundedCornerShape(r.md),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.primary,
+                            contentColor = c.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Text("Open Settings", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+                    Text(
+                        text = "Version v$versionName is ready (current: v$cleanCurrent).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.onSurfaceSecondary,
+                    )
+                    if (hasAnyLocalEdits) {
+                        Text(
+                            text = "Warning: Applying this update restarts the app and discards your unpublished local changes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.danger,
+                        )
+                    }
+                    if (!errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.danger,
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+                    Button(
+                        onClick = onConfirmDownload,
+                        shape = RoundedCornerShape(r.md),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.primary,
+                            contentColor = c.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                    ) {
+                        Text("Yes, download and apply", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(s.md),
+                    ) {
+                        OutlinedButton(
+                            onClick = onLater,
+                            shape = RoundedCornerShape(r.md),
+                            border = BorderStroke(1.dp, c.outlineStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = c.surfaceElevated,
+                                contentColor = c.onSurface,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
+                            Text("Later", style = MaterialTheme.typography.labelLarge)
+                        }
+                        OutlinedButton(
+                            onClick = onSkipVersion,
+                            shape = RoundedCornerShape(r.md),
+                            border = BorderStroke(1.dp, c.outline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = c.surface,
+                                contentColor = c.onSurfaceSecondary,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
+                            Text("Skip this version", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
