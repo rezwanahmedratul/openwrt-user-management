@@ -286,7 +286,12 @@ class MainViewModel(
             }
             viewModelScope.launch {
                 val (fwDiff, ethDiff, summary) = withContext(defaultDispatcher) {
-                    val isDraftDiff = preview.hasChanges || preview.published == null
+                    val isDraftDiff = preview.published == null || (
+                        merged.activeOps.isNotEmpty() &&
+                            preview.hasChanges &&
+                            (preview.draft.firewallText != preview.published.firewallText ||
+                                preview.draft.ethersText != preview.published.ethersText)
+                        )
                     val oldFw: String
                     val oldEth: String
                     val newFw: String

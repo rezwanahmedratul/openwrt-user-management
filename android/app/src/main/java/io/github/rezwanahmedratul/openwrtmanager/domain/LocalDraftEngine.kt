@@ -407,12 +407,19 @@ object LocalDraftEngine {
                 effectiveAllowAll,
             )
             val fullHash = ConfigGenerator.computeConfigHash(fullFw, effEth)
-            val hasDiff = base.published == null || base.published.hash != fullHash
+            val textChanged = if (base.published == null) {
+                true
+            } else if (base.devicesLoaded) {
+                fullFw != base.published.firewallText || effEth != base.published.ethersText
+            } else {
+                baseFw != effFw || baseEth != effEth
+            }
+            val hasDiff = base.published == null || (activeOps.isNotEmpty() && textChanged)
             ConfigPreviewResponse(
                 draft = ConfigDraftPayload(
-                    firewallText = fullFw,
-                    ethersText = effEth,
-                    hash = fullHash,
+                    firewallText = if (activeOps.isEmpty() && base.published != null) base.published.firewallText else fullFw,
+                    ethersText = if (activeOps.isEmpty() && base.published != null) base.published.ethersText else effEth,
+                    hash = if (activeOps.isEmpty() && base.published != null) base.published.hash else fullHash,
                 ),
                 published = base.published,
                 hasChanges = hasDiff,

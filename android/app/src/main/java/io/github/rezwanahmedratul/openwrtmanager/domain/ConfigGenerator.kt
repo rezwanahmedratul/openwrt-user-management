@@ -1,16 +1,23 @@
 package io.github.rezwanahmedratul.openwrtmanager.domain
 
 import java.security.MessageDigest
+import java.text.Collator
+import java.util.Locale
 
 object ConfigGenerator {
+    private val ethersNameCollator: Collator = Collator.getInstance(Locale.ENGLISH).apply {
+        strength = Collator.SECONDARY
+    }
+
     private fun escapeUciSingleQuoted(value: String): String =
         value.replace("'", "").replace(Regex("[\\r\\n]"), " ").trim()
 
     fun generateEthers(devices: List<Device>): String {
         if (devices.isEmpty()) return ""
-        val sorted = devices.sortedWith(
-            compareBy<Device> { it.name.lowercase() }.thenBy { it.mac }
-        )
+        val sorted = devices.sortedWith { a, b ->
+            val byName = ethersNameCollator.compare(a.name, b.name)
+            if (byName != 0) byName else a.mac.compareTo(b.mac)
+        }
         return sorted.joinToString("\n", postfix = "\n") { "${it.mac} ${it.name}" }
     }
 

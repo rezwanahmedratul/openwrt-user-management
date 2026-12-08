@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { generateEthers, generateFirewall } from '../config-generator';
 import {
   buildMergedLocalState,
   createEmptyBaseState,
@@ -192,4 +193,61 @@ test('local draft staging marks Publish eligible for timed Allow All Mode extens
   expect(turnedOff.hasPublishableChanges).toBe(true);
   expect(turnedOff.pendingAllowAllDuration).toBeNull();
   expect(turnedOff.draftState.allowAllMode).toBe(false);
+});
+
+test('configPreview.hasChanges stays false when draft is empty or has no config text diff', () => {
+  const fw = generateFirewall({
+    baseFirewallTemplate: sampleSettings.baseFirewallTemplate,
+    groups: [sampleGroup],
+    devices: [sampleDevice],
+    allowAllMode: false,
+  });
+  const eth = generateEthers([sampleDevice]);
+  const base = {
+    ...createEmptyBaseState(),
+    groups: [sampleGroup],
+    devices: [sampleDevice],
+    devicesLoaded: true,
+    settings: sampleSettings,
+    published: {
+      version: 2,
+      hash: 'server_v2_hash',
+      firewallText: fw,
+      ethersText: eth,
+      createdAt: '2026-12-08T00:00:00.000Z',
+    },
+  };
+
+  // Empty draft -> hasChanges must be false even if published.hash differs
+  const emptyMerged = buildMergedLocalState(base, [], 0);
+  expect(emptyMerged.configPreview?.hasChanges).toBe(false);
+
+  // Non-config empty group -> hasChanges stays false
+  const emptyGroupAct = createLocalDraftAction('Created group EmptyGroup', 'Admin', [
+    {
+      kind: 'group.create',
+      clientId: 'local_grp_empty',
+      name: 'EmptyGroup',
+      description: '',
+      enabled: true,
+      startDate: null,
+      stopDate: null,
+      startTime: null,
+      stopTime: null,
+      weekdays: [],
+    },
+  ]);
+  const nonConfigMerged = buildMergedLocalState(base, [emptyGroupAct], 1);
+  expect(nonConfigMerged.configPreview?.hasChanges).toBe(false);
+
+  // Real device toggle -> hasChanges becomes true
+  const toggleAct = createLocalDraftAction('Enabled Phone', 'Admin', [
+    {
+      kind: 'device.update',
+      id: sampleDevice.id,
+      patch: { enabled: true },
+    },
+  ]);
+  const configChangedMerged = buildMergedLocalState(base, [emptyGroupAct, toggleAct], 2);
+  expect(configChangedMerged.configPreview?.hasChanges).toBe(true);
 });

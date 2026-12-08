@@ -737,4 +737,76 @@ class MainViewModelTest {
         advanceUntilIdle()
         assertEquals(1, fetchCalls)
     }
+
+    @Test
+    fun configDiff_showsPreviousToCurrentWhenDraftEmpty_andSwitchesToDraftOnlyWhenConfigChanges() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val settings = RouterSettings(baseFirewallTemplate = "config defaults\n\toption forward 'REJECT'\n", allowAllMode = false)
+        val group = Group(id = "grp_1", name = "Family", enabled = true)
+        val device = Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:01", name = "Phone_1", enabled = true, groupId = "grp_1")
+        val v1Fw = ConfigGenerator.generateFirewall(settings.baseFirewallTemplate, emptyList(), emptyList(), false)
+        val v2Fw = ConfigGenerator.generateFirewall(settings.baseFirewallTemplate, listOf(group), listOf(device), false)
+        val v2Eth = ConfigGenerator.generateEthers(listOf(device))
+
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse =
+                ConfigPreviewResponse(
+                    draft = ConfigDraftPayload(firewallText = v2Fw, ethersText = v2Eth, hash = "server_v2_hash"),
+                    // Intentionally different hash to simulate client/server hash mismatch when draft is empty
+                    published = ConfigPublishedPayload(version = 2, hash = "server_v2_hash", firewallText = v2Fw, ethersText = v2Eth),
+                    hasChanges = false,
+                )
+
+            override suspend fun getConfigVersions(serverUrl: String, token: String): ConfigVersionsResponse =
+                ConfigVersionsResponse(
+                    versions = listOf(
+                        PublishedConfigMeta(version = 2, hash = "server_v2_hash"),
+                        PublishedConfigMeta(version = 1, hash = "server_v1_hash"),
+                    )
+                )
+
+            override suspend fun getConfigVersion(serverUrl: String, token: String, version: Int): ConfigVersionDetailResponse =
+                ConfigVersionDetailResponse(
+                    version = PublishedConfig(version = 1, hash = "server_v1_hash", firewallText = v1Fw, ethersText = "")
+                )
+
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(devices = listOf(device), groups = listOf(group), draftState = DraftStateSummary(latestPublishedVersion = 2))
+
+            override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
+                AdminSettingsResponse(settings = settings, draftState = DraftStateSummary(latestPublishedVersion = 2))
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.loadConfig(forceRefresh = true)
+        advanceUntilIdle()
+
+        // Empty draft -> must show v1 -> v2, NOT v2 -> Draft
+        assertEquals("v1 → v2", vm.config.value.diffSummary)
+
+        // Stage a non-config-changing empty group -> still v1 -> v2
+        vm.saveGroup(null, "EmptyGroup", "", true, null, null, null, null, emptyList())
+        advanceUntilIdle()
+        assertEquals("v1 → v2", vm.config.value.diffSummary)
+
+        // Stage a real config change -> switches to v2 -> Draft
+        vm.toggleDevice(device, false)
+        advanceUntilIdle()
+        assertEquals("v2 → Draft", vm.config.value.diffSummary)
+
+        // Discard draft -> reverts to v1 -> v2
+        vm.discardDraft()
+        advanceUntilIdle()
+        assertEquals("v1 → v2", vm.config.value.diffSummary)
+    }
 }

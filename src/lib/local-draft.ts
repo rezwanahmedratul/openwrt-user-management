@@ -378,12 +378,20 @@ export function buildMergedLocalState(
       allowAllMode: effectiveAllowAllMode,
     });
     const fullHash = computeConfigHash(fullFw, effectiveEth);
-    const hasDiffAgainstPublished = !base.published || base.published.hash !== fullHash;
+    const textChanged = !base.published
+      ? true
+      : base.devicesLoaded
+        ? fullFw !== base.published.firewallText || effectiveEth !== base.published.ethersText
+        : baseFw !== effectiveFwForDiff || baseEth !== effectiveEth;
+    const hasDiffAgainstPublished =
+      !base.published || (activeOps.length > 0 && textChanged);
     configPreview = {
       draft: {
-        firewallText: fullFw,
-        ethersText: effectiveEth,
-        hash: fullHash,
+        firewallText:
+          activeOps.length === 0 && base.published ? base.published.firewallText : fullFw,
+        ethersText:
+          activeOps.length === 0 && base.published ? base.published.ethersText : effectiveEth,
+        hash: activeOps.length === 0 && base.published ? base.published.hash : fullHash,
       },
       published: base.published,
       hasChanges: hasDiffAgainstPublished,
