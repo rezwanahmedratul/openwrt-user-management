@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardPaste, X } from 'lucide-react';
 import { api } from '../lib/api-client';
+import {
+  checkLocalDeviceDuplicate,
+  resolveDeviceDuplicate,
+} from '../lib/device-duplicate';
 import { newLocalId } from '../lib/local-draft';
-import { canManageGroup, formatDuplicateResult, isAdmin } from '../lib/rbac';
+import { canManageGroup, isAdmin } from '../lib/rbac';
 import type {
   Account,
   ClientPublishOp,
@@ -10,8 +14,8 @@ import type {
   DuplicateCheckResponse,
   Group,
 } from '../lib/types';
-import { useDialogA11y } from '../lib/ui-hooks';
 import { macToOctets, normalizeMac, parseSmartPaste, sanitizeEthersName } from '../lib/validators';
+import { Dialog } from './Dialog';
 import { MacSegmentInput, type MacSegmentInputHandle } from './MacSegmentInput';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -52,8 +56,6 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
   const [checkingDup, setCheckingDup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogA11y(open, onClose, dialogRef, submitting);
 
   useEffect(() => {
     if (!open) return;
@@ -101,50 +103,16 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
       return;
     }
 
-    const localDevices = existingDevices;
-
-    const macMatch = combinedMac
-      ? localDevices.find((d) => d.mac === combinedMac && d.id !== device?.id) ?? null
-      : null;
-    const nameMatch = sanitizedName
-      ? localDevices.find(
-          (d) =>
-            d.name.toLowerCase() === sanitizedName.toLowerCase() &&
-            d.id !== device?.id
-        ) ?? null
-      : null;
-
-    const localMacResult = formatDuplicateResult(
+    const local = checkLocalDeviceDuplicate({
       account,
-      macMatch
-        ? {
-            id: macMatch.id,
-            name: macMatch.name,
-            groupId: macMatch.groupId,
-            groupName: macMatch.groupName ?? null,
-          }
-        : null,
-      'MAC available'
-    );
-    const localNameResult = formatDuplicateResult(
-      account,
-      nameMatch
-        ? {
-            id: nameMatch.id,
-            name: nameMatch.name,
-            groupId: nameMatch.groupId,
-            groupName: nameMatch.groupName ?? null,
-          }
-        : null,
-      'Name available'
-    );
+      mac: combinedMac,
+      name: sanitizedName,
+      excludeDeviceId: device?.id,
+      localDevices: existingDevices,
+    });
 
-    // ADMIN sees all devices locally; MEMBER trusts local matches and checks server only for hidden-group collisions
-    const macResolvedLocally = admin || !combinedMac || localMacResult.exists;
-    const nameResolvedLocally = admin || !sanitizedName || localNameResult.exists;
-
-    if (macResolvedLocally && nameResolvedLocally) {
-      setDupStatus({ mac: localMacResult, name: localNameResult });
+    if (!local.needsServerCheck) {
+      setDupStatus({ mac: local.mac, name: local.name });
       setCheckingDup(false);
       return;
     }
@@ -153,20 +121,20 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     setCheckingDup(true);
     const timer = window.setTimeout(async () => {
       try {
-        const res = await api.checkDuplicate({
-          mac: combinedMac ?? undefined,
-          name: sanitizedName || undefined,
-          excludeId: device?.id,
+        const res = await resolveDeviceDuplicate({
+          account,
+          mac: combinedMac,
+          name: sanitizedName,
+          excludeDeviceId: device?.id,
+          localDevices: existingDevices,
+          serverCheck: (params) => api.checkDuplicate(params),
         });
         if (!cancelled) {
-          setDupStatus({
-            mac: res.mac.hidden ? res.mac : localMacResult,
-            name: res.name.hidden ? res.name : localNameResult,
-          });
+          setDupStatus(res);
         }
       } catch {
         if (!cancelled) {
-          setDupStatus({ mac: localMacResult, name: localNameResult });
+          setDupStatus({ mac: local.mac, name: local.name });
         }
       } finally {
         if (!cancelled) setCheckingDup(false);
@@ -177,7 +145,7 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, combinedMac, sanitizedName, device?.id, existingDevices, account, admin]);
+  }, [open, combinedMac, sanitizedName, device?.id, existingDevices, account]);
 
   useEffect(() => {
     if (!open) return;
@@ -311,23 +279,15 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-      <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
-        onClick={() => {
-          if (!submitting) onClose();
-        }}
-        aria-hidden="true"
-      />
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="device-modal-title"
-        className="relative z-10 w-full sm:max-w-md max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl float-surface overflow-hidden"
-      >
-        <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
+    <Dialog
+      open={open}
+      onClose={() => {
+        if (!submitting) onClose();
+      }}
+      titleId="device-modal-title"
+      autoFocus={!submitting}
+    >
+      <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
 
         <div className="px-5 py-3.5 sm:py-4 border-b border-hairline flex items-center justify-between gap-4 shrink-0">
           <h2 id="device-modal-title" className="text-base font-semibold text-ink">
@@ -500,7 +460,6 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 };

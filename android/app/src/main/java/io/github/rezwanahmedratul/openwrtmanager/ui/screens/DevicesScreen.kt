@@ -75,24 +75,12 @@ fun DevicesScreen(
     var showBulkImportDialog by remember { mutableStateOf(false) }
 
     val filteredDevices = remember(state.devices, state.selectedGroupFilter, state.statusFilter, state.searchQuery) {
-        val q = state.searchQuery.trim().lowercase()
-        state.devices.filter { d ->
-            val groupMatch = when (state.selectedGroupFilter) {
-                "ALL" -> true
-                "UNGROUPED" -> d.groupId == null
-                else -> d.groupId == state.selectedGroupFilter
-            }
-            val statusMatch = when (state.statusFilter) {
-                "ALLOWED" -> d.enabled
-                "BLOCKED" -> !d.enabled
-                else -> true
-            }
-            val searchMatch = q.isEmpty() ||
-                d.name.lowercase().contains(q) ||
-                d.mac.lowercase().contains(q) ||
-                (d.groupName?.lowercase()?.contains(q) == true)
-            groupMatch && statusMatch && searchMatch
-        }
+        DeviceFilter.filter(
+            devices = state.devices,
+            selectedGroupFilter = state.selectedGroupFilter,
+            statusFilter = state.statusFilter,
+            searchQuery = state.searchQuery,
+        )
     }
 
     val selectedGroupObj = state.groups.firstOrNull { it.id == state.selectedGroupFilter }

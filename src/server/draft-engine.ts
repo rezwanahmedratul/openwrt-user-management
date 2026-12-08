@@ -1,17 +1,20 @@
 import {
+  type AllowAllPolicyError,
+  validateAllowAllDuration,
+  validateAllowAllTarget,
+  validateAllowAllTurnOff,
+} from '../lib/allow-all-policy.js';
+import {
   computeConfigHash,
   generateEthers,
   generateFirewall,
 } from '../lib/config-generator.js';
-import { formatDateTime12h } from '../lib/format.js';
 import {
   canAccessSettings,
   canEditGroup,
   canManageGroup,
   canPublish,
   formatDuplicateResult,
-  getAllowAllMaxDays,
-  getRoleRank,
 } from '../lib/rbac.js';
 import type {
   Account,
@@ -1176,20 +1179,10 @@ async function handleDeviceDelete(
   });
 }
 
-function assertMaxWinsForNonAdmin(
-  acc: PublishStateAccumulator,
-  targetMs: number
-): void {
-  if (acc.account.role === 'ADMIN' || !acc.liveAllowAllMode) return;
-  if (!acc.liveAllowAllUntil) {
-    throw new DraftConflictError('Unlimited access is currently active.');
-  }
-  const liveUntilMs = Date.parse(acc.liveAllowAllUntil);
-  if (Number.isFinite(liveUntilMs) && targetMs < liveUntilMs) {
-    throw new DraftConflictError(
-      `A longer access window is already active until ${formatDateTime12h(acc.liveAllowAllUntil)}.`
-    );
-  }
+function throwAllowAllPolicyError(err: AllowAllPolicyError): never {
+  if (err.code === 'permission') throw new DraftPermissionError(err.error);
+  if (err.code === 'conflict') throw new DraftConflictError(err.error);
+  throw new DraftValidationError(err.error, 400);
 }
 
 function resolveAllowAllPatch(
@@ -1200,56 +1193,33 @@ function resolveAllowAllPatch(
   allowAllUntil?: string | null;
   allowAllSetByRole?: AccountRole | null;
 } {
-  const publishNowMs = Date.now();
-  const maxDays = getAllowAllMaxDays(acc.account.role);
-
   if (patch.allowAllMode === false) {
-    if (acc.account.role !== 'ADMIN' && acc.liveAllowAllMode) {
-      if (!acc.liveAllowAllUntil) {
-        throw new DraftConflictError(
-          'Unlimited access is active and can only be turned off by an ADMIN.'
-        );
-      }
-      if (getRoleRank(acc.account.role) < getRoleRank(acc.liveAllowAllSetByRole)) {
-        throw new DraftConflictError(
-          `Access control is currently paused by ${acc.liveAllowAllSetByRole} until ${formatDateTime12h(acc.liveAllowAllUntil)} and cannot be turned off early.`
-        );
-      }
-    }
+    const res = validateAllowAllTurnOff({
+      role: acc.account.role,
+      liveAllowAllMode: acc.liveAllowAllMode,
+      liveAllowAllUntil: acc.liveAllowAllUntil,
+      liveAllowAllSetByRole: acc.liveAllowAllSetByRole,
+    });
+    if (!res.valid) throw new DraftConflictError(res.error);
     return { allowAllMode: false, allowAllUntil: null, allowAllSetByRole: null };
   }
 
   if (patch.allowAllDuration != null) {
     const dur = patch.allowAllDuration;
-    if (
-      typeof dur !== 'object' ||
-      (dur.unit !== 'hours' && dur.unit !== 'days') ||
-      !Number.isInteger(dur.value) ||
-      dur.value < 1
-    ) {
+    if (typeof dur !== 'object') {
       throw new DraftValidationError('Invalid duration preset', 400);
     }
-    let targetMs: number;
-    if (dur.unit === 'hours') {
-      if (dur.value > 12) {
-        throw new DraftValidationError('Hours selection must be between 1 and 12', 400);
-      }
-      targetMs = publishNowMs + dur.value * 3_600_000;
-    } else {
-      if (maxDays !== null && dur.value > maxDays) {
-        throw new DraftPermissionError(
-          `${acc.account.role} can pause access control for at most ${maxDays} days`
-        );
-      }
-      if (dur.value > 3650) {
-        throw new DraftValidationError('Days selection exceeds allowed range', 400);
-      }
-      targetMs = publishNowMs + dur.value * 86_400_000;
-    }
-    assertMaxWinsForNonAdmin(acc, targetMs);
+    const res = validateAllowAllDuration({
+      role: acc.account.role,
+      unit: dur.unit,
+      value: dur.value,
+      liveAllowAllMode: acc.liveAllowAllMode,
+      liveAllowAllUntil: acc.liveAllowAllUntil,
+    });
+    if (!res.valid) throwAllowAllPolicyError(res);
     return {
       allowAllMode: true,
-      allowAllUntil: new Date(targetMs).toISOString(),
+      allowAllUntil: res.targetIso,
       allowAllSetByRole: acc.account.role,
     };
   }
@@ -1261,27 +1231,16 @@ function resolveAllowAllPatch(
       }
       return { allowAllMode: true, allowAllUntil: null, allowAllSetByRole: 'ADMIN' };
     }
-    const targetMs = Date.parse(patch.allowAllUntil);
-    if (!Number.isFinite(targetMs)) {
-      throw new DraftValidationError('Invalid expiration date and time', 400);
-    }
-    if (targetMs <= publishNowMs) {
-      throw new DraftValidationError(
-        'Chosen end date and time has already passed. Pick a future time.',
-        400
-      );
-    }
-    if (maxDays !== null && targetMs > publishNowMs + maxDays * 86_400_000) {
-      throw new DraftPermissionError(
-        `${acc.account.role} can only choose up to ${formatDateTime12h(
-          new Date(publishNowMs + maxDays * 86_400_000).toISOString()
-        )}`
-      );
-    }
-    assertMaxWinsForNonAdmin(acc, targetMs);
+    const res = validateAllowAllTarget({
+      role: acc.account.role,
+      targetMs: Date.parse(patch.allowAllUntil),
+      liveAllowAllMode: acc.liveAllowAllMode,
+      liveAllowAllUntil: acc.liveAllowAllUntil,
+    });
+    if (!res.valid) throwAllowAllPolicyError(res);
     return {
       allowAllMode: true,
-      allowAllUntil: new Date(targetMs).toISOString(),
+      allowAllUntil: res.targetIso,
       allowAllSetByRole: acc.account.role,
     };
   }

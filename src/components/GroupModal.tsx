@@ -1,9 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { newLocalId } from '../lib/local-draft';
 import type { ClientPublishOp, Group, Weekday } from '../lib/types';
-import { useDialogA11y } from '../lib/ui-hooks';
-import { ALL_WEEKDAYS, validateGroupSchedule } from '../lib/validators';
+import {
+  ALL_WEEKDAYS,
+  MAX_GROUP_DESCRIPTION_LENGTH,
+  MAX_GROUP_NAME_LENGTH,
+  validateGroupSchedule,
+} from '../lib/validators';
+import { Dialog } from './Dialog';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface GroupModalProps {
@@ -36,8 +41,6 @@ export const GroupModal: React.FC<GroupModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogA11y(open, onClose, dialogRef, submitting);
 
   useEffect(() => {
     if (!open) return;
@@ -88,8 +91,13 @@ export const GroupModal: React.FC<GroupModalProps> = ({
     e.preventDefault();
     setError(null);
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Group name is required.');
+    if (!trimmedName || trimmedName.length > MAX_GROUP_NAME_LENGTH) {
+      setError(`Group name is required (max ${MAX_GROUP_NAME_LENGTH} characters).`);
+      return;
+    }
+    const trimmedDesc = description.trim();
+    if (trimmedDesc.length > MAX_GROUP_DESCRIPTION_LENGTH) {
+      setError(`Description must be ${MAX_GROUP_DESCRIPTION_LENGTH} characters or less.`);
       return;
     }
     const dup = existingGroups.find(
@@ -158,22 +166,14 @@ export const GroupModal: React.FC<GroupModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-      <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
-        onClick={() => {
-          if (!submitting) onClose();
-        }}
-        aria-hidden="true"
-      />
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="group-modal-title"
-        className="relative z-10 w-full sm:max-w-md max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl float-surface overflow-hidden"
-      >
+    <Dialog
+      open={open}
+      onClose={() => {
+        if (!submitting) onClose();
+      }}
+      titleId="group-modal-title"
+      autoFocus={!submitting}
+    >
         <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
 
         <div className="px-5 py-3.5 sm:py-4 border-b border-hairline flex items-center justify-between gap-4 shrink-0">
@@ -434,7 +434,6 @@ export const GroupModal: React.FC<GroupModalProps> = ({
             )}
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 };

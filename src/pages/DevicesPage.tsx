@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { formatScheduleSummary } from '../lib/format';
-import { canEditGroup, canManageGroup, isAdmin } from '../lib/rbac';
+import { canEditGroup, canManageGroup, canPublish, isAdmin } from '../lib/rbac';
 import type { Account, ClientPublishOp, Device, Group } from '../lib/types';
 import { useDialogA11y, useIsMobile } from '../lib/ui-hooks';
 
@@ -49,8 +49,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   onNotify,
 }) => {
   const admin = isAdmin(account);
-  const canManageAny =
-    admin || account.groupPermissions.some((p) => p.permission === 'MANAGE');
+  const canManageAny = canPublish(account);
 
   const [selectedGroup, setSelectedGroup] = useState<string>(initialGroupFilter);
   const [statusFilter, setStatusFilter] = useState<'all' | 'allowed' | 'blocked'>(
@@ -333,7 +332,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
               label={`Enable group ${activeSelectedGroup.name}`}
               size="sm"
             />
-            {canManageGroup(account, activeSelectedGroup.id) && (
+            {canEditGroup(account, activeSelectedGroup.id) && (
               <button
                 type="button"
                 onClick={() => {

@@ -248,7 +248,7 @@ fun AccountEditorDialog(
                 Button(
                     onClick = {
                         val trimmedEmail = email.trim()
-                        if (editing == null && !trimmedEmail.matches(Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))) {
+                        if (editing == null && !Validators.isValidEmail(trimmedEmail)) {
                             emailError = "Enter a valid email address."
                             return@Button
                         }

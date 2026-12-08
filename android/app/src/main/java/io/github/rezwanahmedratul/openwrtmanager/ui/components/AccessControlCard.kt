@@ -32,20 +32,6 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-private enum class Meridiem { AM, PM }
-
-private fun to24Hour(hour12: Int, meridiem: Meridiem): Int = when (meridiem) {
-    Meridiem.AM -> if (hour12 == 12) 0 else hour12
-    Meridiem.PM -> if (hour12 == 12) 12 else hour12 + 12
-}
-
-private fun from24Hour(hour24: Int): Pair<Int, Meridiem> = when {
-    hour24 == 0 -> 12 to Meridiem.AM
-    hour24 < 12 -> hour24 to Meridiem.AM
-    hour24 == 12 -> 12 to Meridiem.PM
-    else -> (hour24 - 12) to Meridiem.PM
-}
-
 @Composable
 fun AccessControlCard(
     currentAccount: Account,
@@ -72,7 +58,7 @@ fun AccessControlCard(
     var hour12MenuOpen by remember { mutableStateOf(false) }
     var minuteMenuOpen by remember { mutableStateOf(false) }
 
-    val today = remember { LocalDate.now(zone) }
+    val today = LocalDate.now(zone)
     var viewMonth by remember { mutableStateOf(YearMonth.from(today)) }
     var pickedDate by remember { mutableStateOf<LocalDate?>(today) }
     var hour12 by remember { mutableIntStateOf(11) }
@@ -90,7 +76,7 @@ fun AccessControlCard(
                 pickedDate!!.year,
                 pickedDate!!.monthValue,
                 pickedDate!!.dayOfMonth,
-                to24Hour(hour12, meridiem),
+                AllowAllScheduleValidator.to24Hour(hour12, meridiem),
                 minute,
                 0,
             )
@@ -98,16 +84,12 @@ fun AccessControlCard(
         }
     }
 
-    val capError: Pair<Boolean, String>? = remember(pickedInstant, maxAllowedInstant, calendarOpen) {
+    val capError: Pair<Boolean, String>? = remember(pickedInstant, currentAccount.role, calendarOpen) {
         if (!calendarOpen || pickedInstant == null) return@remember null
-        val now = Instant.now()
-        if (!pickedInstant.isAfter(now)) {
-            return@remember false to "Pick a future date and time."
+        when (val res = AllowAllScheduleValidator.validateTarget(currentAccount.role, pickedInstant)) {
+            AllowAllValidation.Valid -> null
+            is AllowAllValidation.Invalid -> res.isCapError to res.message
         }
-        if (maxAllowedInstant != null && pickedInstant.isAfter(maxAllowedInstant)) {
-            return@remember true to "You can only choose up to ${Formatters.dateTime12h(maxAllowedInstant.toString())}."
-        }
-        null
     }
 
     val candidateInstant: Instant? = remember(selectedHours, pickedInstant, capError, calendarOpen) {
@@ -120,22 +102,17 @@ fun AccessControlCard(
     }
 
     val blockedByHigherWindow: String? = remember(
-        isAdmin,
+        currentAccount.role,
         accessControl.allowAllMode,
         accessControl.allowAllUntil,
         candidateInstant,
     ) {
-        if (isAdmin || !accessControl.allowAllMode) return@remember null
-        if (accessControl.allowAllUntil.isNullOrBlank()) {
-            return@remember "Unlimited access is active. Only an Admin can change it."
-        }
-        if (candidateInstant != null) {
-            val liveInstant = runCatching { Instant.parse(accessControl.allowAllUntil) }.getOrNull()
-            if (liveInstant != null && candidateInstant.isBefore(liveInstant)) {
-                return@remember "Already paused until ${Formatters.dateTime12h(accessControl.allowAllUntil)}. Choose a later time or ask an Admin."
-            }
-        }
-        null
+        AllowAllScheduleValidator.checkMaxWinsBlocked(
+            role = currentAccount.role,
+            allowAllMode = accessControl.allowAllMode,
+            allowAllUntil = accessControl.allowAllUntil,
+            candidateInstant = candidateInstant,
+        )
     }
 
     val canTurnOff = Rbac.canTurnOffAllowAll(
@@ -146,20 +123,11 @@ fun AccessControlCard(
     )
 
     val statusText = remember(accessControl, pendingDuration) {
-        when {
-            !accessControl.allowAllMode -> "Off"
-            pendingDuration != null -> {
-                val unitText = if (pendingDuration.unit == AllowAllDurationUnit.HOURS) {
-                    if (pendingDuration.value == 1) "hour" else "hours"
-                } else {
-                    if (pendingDuration.value == 1) "day" else "days"
-                }
-                "Staged · ${pendingDuration.value} $unitText from Publish"
-            }
-            !accessControl.allowAllUntil.isNullOrBlank() ->
-                "On · Until ${Formatters.dateTime12h(accessControl.allowAllUntil)}"
-            else -> "On · Until turned off"
-        }
+        AllowAllScheduleValidator.formatStatusText(
+            allowAllMode = accessControl.allowAllMode,
+            allowAllUntil = accessControl.allowAllUntil,
+            pendingDuration = pendingDuration,
+        )
     }
 
     val canSaveDraft = !saving &&
@@ -548,7 +516,7 @@ fun AccessControlCard(
                                 val zdt = maxNow.atZone(zone)
                                 pickedDate = zdt.toLocalDate()
                                 viewMonth = YearMonth.from(zdt.toLocalDate())
-                                val (h12, mer) = from24Hour(zdt.hour)
+                                val (h12, mer) = AllowAllScheduleValidator.from24Hour(zdt.hour)
                                 hour12 = h12
                                 minute = zdt.minute
                                 meridiem = mer

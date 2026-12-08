@@ -267,4 +267,8 @@ object Validators {
         val cleanPath = if (rawPath.lowercase() in WEB_UI_ROUTE_SUFFIXES) "" else rawPath
         return Result.success("$scheme://$host$portPart$cleanPath")
     }
+
+    private val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+
+    fun isValidEmail(email: String): Boolean = EMAIL_REGEX.matches(email.trim())
 }

@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ToggleSwitch } from './ToggleSwitch';
+import {
+  formatAllowAllStatusText,
+  from24Hour,
+  to24Hour,
+  validateAllowAllTarget,
+} from '../lib/allow-all-policy';
 import { formatDateTime12h } from '../lib/format';
 import {
   canTurnOffAllowAll,
@@ -46,18 +52,6 @@ function isSameLocalDay(a: Date, b: Date): boolean {
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
   );
-}
-
-function to24Hour(hour12: number, meridiem: 'AM' | 'PM'): number {
-  if (meridiem === 'AM') return hour12 === 12 ? 0 : hour12;
-  return hour12 === 12 ? 12 : hour12 + 12;
-}
-
-function from24Hour(hour24: number): { hour12: number; meridiem: 'AM' | 'PM' } {
-  if (hour24 === 0) return { hour12: 12, meridiem: 'AM' };
-  if (hour24 < 12) return { hour12: hour24, meridiem: 'AM' };
-  if (hour24 === 12) return { hour12: 12, meridiem: 'PM' };
-  return { hour12: hour24 - 12, meridiem: 'PM' };
 }
 
 function formatRoleWord(role: Account['role'] | null): string {
@@ -111,18 +105,20 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
 
   const selectionError = useMemo(() => {
     if (!calendarOpen || !pickedTimestamp) return null;
-    const targetMs = pickedTimestamp.getTime();
-    if (targetMs <= Date.now()) {
-      return { kind: 'past' as const, message: 'Pick a future date and time.' };
-    }
-    if (maxAllowedDate && targetMs > maxAllowedDate.getTime()) {
+    const res = validateAllowAllTarget({
+      role: currentAccount.role,
+      targetMs: pickedTimestamp.getTime(),
+      liveAllowAllMode: false,
+      liveAllowAllUntil: null,
+    });
+    if (!res.valid) {
       return {
-        kind: 'cap' as const,
-        message: `You can only choose up to ${formatDateTime12h(maxAllowedDate.toISOString())}.`,
+        kind: res.code === 'permission' ? ('cap' as const) : ('past' as const),
+        message: res.error,
       };
     }
     return null;
-  }, [calendarOpen, maxAllowedDate, pickedTimestamp]);
+  }, [calendarOpen, currentAccount.role, pickedTimestamp]);
 
   const candidateTargetMs = useMemo(() => {
     if (selectedHours) {
@@ -167,20 +163,15 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
     return cells;
   }, [viewMonth, viewYear]);
 
-  const statusText = useMemo(() => {
-    if (!allowAllMode) return 'Off';
-    if (pendingDuration) {
-      const unitLabel =
-        pendingDuration.value === 1
-          ? pendingDuration.unit.slice(0, -1)
-          : pendingDuration.unit;
-      return `Staged · ${pendingDuration.value} ${unitLabel} from Publish`;
-    }
-    if (allowAllUntil) {
-      return `On · Until ${formatDateTime12h(allowAllUntil)}`;
-    }
-    return 'On · Until turned off';
-  }, [allowAllMode, allowAllUntil, pendingDuration]);
+  const statusText = useMemo(
+    () =>
+      formatAllowAllStatusText({
+        allowAllMode,
+        allowAllUntil,
+        pendingDuration,
+      }),
+    [allowAllMode, allowAllUntil, pendingDuration]
+  );
 
   const handleHoursChange = (val: string) => {
     setSelectedHours(val);

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import { newLocalId } from '../lib/local-draft';
@@ -11,8 +11,8 @@ import type {
   DuplicateFieldStatus,
   Group,
 } from '../lib/types';
-import { useDialogA11y } from '../lib/ui-hooks';
 import { parseBulkImportLines } from '../lib/validators';
+import { Dialog } from './Dialog';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface BulkImportModalProps {
@@ -48,8 +48,6 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   const [report, setReport] = useState<BulkImportParsedLine[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogA11y(open, onClose, dialogRef, loading);
 
   useEffect(() => {
     if (!open) return;
@@ -243,22 +241,15 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-      <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
-        onClick={() => {
-          if (!loading) onClose();
-        }}
-        aria-hidden="true"
-      />
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="bulk-import-title"
-        className="relative z-10 w-full sm:max-w-xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl float-surface overflow-hidden"
-      >
+    <Dialog
+      open={open}
+      onClose={() => {
+        if (!loading) onClose();
+      }}
+      titleId="bulk-import-title"
+      maxWidthClass="sm:max-w-xl"
+      autoFocus={!loading}
+    >
         <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
 
         <div className="px-5 py-3.5 sm:py-4 border-b border-hairline flex items-center justify-between gap-4 shrink-0">
@@ -409,7 +400,6 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
             Import{validCount > 0 ? ` (${validCount})` : ''}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };

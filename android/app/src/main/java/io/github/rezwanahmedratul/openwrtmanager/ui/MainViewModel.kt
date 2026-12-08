@@ -1508,11 +1508,7 @@ class MainViewModel(
     }
 
     fun stageAllowAllDuration(unit: AllowAllDurationUnit, value: Int) {
-        val unitText = if (unit == AllowAllDurationUnit.HOURS) {
-            if (value == 1) "hour" else "hours"
-        } else {
-            if (value == 1) "day" else "days"
-        }
+        val unitText = AllowAllScheduleValidator.formatDurationLabel(unit, value)
         stageDraftAction(
             summary = "Pause access control for $value $unitText",
             ops = listOf(
