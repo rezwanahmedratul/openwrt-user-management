@@ -2,17 +2,12 @@ import { expect, test } from 'bun:test';
 import { handleApiRequest } from '../../server/api-handler';
 import { signSessionToken } from '../../server/auth';
 import {
-  applyDeviceDeleteToCache,
-  applyDeviceUpsertToCache,
-  applyGroupUpsertToCache,
-  CACHE_KEYS,
   cachedClientFetch,
   clearClientCache,
   getClientCacheEntry,
-  setClientCacheEntry,
   subscribeCacheRevalidation,
 } from '../client-cache';
-import type { Device, DraftStateSummary, Group } from '../types';
+import type { Device, Group } from '../types';
 import { createInMemoryTestDb } from './_memory-db';
 
 function makeAuthReq(path: string, accountId: string, options: { method?: string; body?: unknown } = {}): Request {
@@ -171,66 +166,6 @@ test('client cache deduplicates requests, updates slices in-place, and skips SSR
     ]);
     expect(fetchCount).toBe(1);
     expect(a).toEqual(b);
-
-    const draftState: DraftStateSummary = {
-      hasUnpublishedChanges: true,
-      canUndo: true,
-      canRedo: false,
-      undoSummary: 'Added Laptop',
-      redoSummary: null,
-      pendingActionCount: 1,
-      latestPublishedVersion: 1,
-      latestPublishedHash: 'abc',
-      routerAppliedVersion: 1,
-      routerOnline: true,
-      allowAllMode: false,
-    };
-
-    const group: Group = {
-      id: 'grp_1',
-      name: 'Family',
-      description: '',
-      enabled: true,
-      startDate: null,
-      stopDate: null,
-      startTime: null,
-      stopTime: null,
-      weekdays: [],
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      deviceCount: 0,
-      allowedCount: 0,
-    };
-    const dev: Device = {
-      id: 'dev_1',
-      mac: 'AA:BB:CC:DD:EE:01',
-      name: 'Laptop',
-      enabled: true,
-      groupId: 'grp_1',
-      groupName: 'Family',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-    };
-
-    setClientCacheEntry(CACHE_KEYS.groups, { groups: [group], draftState }, 30_000);
-    setClientCacheEntry(CACHE_KEYS.devices, { devices: [], draftState }, 30_000);
-
-    applyDeviceUpsertToCache(dev, draftState);
-    const devSnap = getClientCacheEntry<{ devices: Device[] }>(CACHE_KEYS.devices);
-    const grpSnap = getClientCacheEntry<{ groups: Group[] }>(CACHE_KEYS.groups);
-    expect(devSnap?.devices.length).toBe(1);
-    expect(grpSnap?.groups[0].deviceCount).toBe(1);
-    expect(grpSnap?.groups[0].allowedCount).toBe(1);
-
-    applyGroupUpsertToCache({ ...group, name: 'Family Renamed' }, draftState);
-    const renamedDevSnap = getClientCacheEntry<{ devices: Device[] }>(CACHE_KEYS.devices);
-    expect(renamedDevSnap?.devices[0].groupName).toBe('Family Renamed');
-
-    applyDeviceDeleteToCache('dev_1', draftState);
-    const afterDelDev = getClientCacheEntry<{ devices: Device[] }>(CACHE_KEYS.devices);
-    const afterDelGrp = getClientCacheEntry<{ groups: Group[] }>(CACHE_KEYS.groups);
-    expect(afterDelDev?.devices.length).toBe(0);
-    expect(afterDelGrp?.groups[0].deviceCount).toBe(0);
   } finally {
     clearClientCache();
     if (prevWindow === undefined) {

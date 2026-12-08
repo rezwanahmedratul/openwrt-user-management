@@ -137,10 +137,6 @@ export function prefetchMoreRoutes(
   void prefetchRoute(router, '/profile', account);
 }
 
-export function prefetchDraftActions(): void {
-  // Draft actions are staged strictly in client memory; no server prefetch needed.
-}
-
 export function prefetchConfigVersion(version: number): void {
   if (!isBrowser() || !Number.isInteger(version) || version <= 0) return;
   void api.getConfigVersion(version).catch(() => {});
@@ -245,11 +241,7 @@ export function startIdleWarmup(options: IdleWarmupOptions): () => void {
     await waitForIdleSlot(1200);
     if (!isAlive()) return;
 
-    // Secondary warmup: draft history drawer if there are pending/undoable/redoable actions
     const draft = options.draftState;
-    if (draft && (draft.pendingActionCount > 0 || draft.canUndo || draft.canRedo)) {
-      prefetchDraftActions();
-    }
 
     // Secondary warmup: latest 2 historical config versions for instant Compare diffs
     const cachedVersions = getClientCacheEntry<{ versions: PublishedConfigMeta[] }>(

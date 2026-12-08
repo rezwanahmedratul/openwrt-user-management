@@ -16,10 +16,8 @@ import {
   canManageGroup,
   canPublish,
   canTurnOffAllowAll,
-  canUndoRedoAction,
   canViewGroup,
   formatDuplicateResult,
-  getAllowAllDropdownMaxDays,
   getAllowAllMaxDays,
 } from '../rbac';
 import type { Account, Device, Group } from '../types';
@@ -252,37 +250,6 @@ test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate pri
   expect(canViewGroup(memberManager, null)).toBe(false);
   expect(canPublish(memberManager)).toBe(true);
 
-  expect(canUndoRedoAction(admin, {
-      actorId: 'acc-member',
-      undone: false,
-      undoneByAdmin: false,
-      targetGroupIds: ['g-family'],
-    })).toBe(true);
-  expect(canUndoRedoAction(memberManager, {
-      actorId: 'acc-member',
-      undone: false,
-      undoneByAdmin: false,
-      targetGroupIds: ['g-family'],
-    })).toBe(true);
-  expect(canUndoRedoAction(memberManager, {
-      actorId: 'acc-admin',
-      undone: false,
-      undoneByAdmin: false,
-      targetGroupIds: ['g-family'],
-    })).toBe(false);
-  expect(canUndoRedoAction(memberManager, {
-      actorId: 'acc-member',
-      undone: true,
-      undoneByAdmin: true,
-      targetGroupIds: ['g-family'],
-    })).toBe(false);
-  expect(canUndoRedoAction(memberManager, {
-      actorId: 'acc-member',
-      undone: false,
-      undoneByAdmin: false,
-      targetGroupIds: ['g-kids'],
-    })).toBe(false);
-
   // Duplicate check privacy: MEMBER checking a device in an unassigned group
   const secretMatch = { id: 'd9', name: 'Prod_Server', groupId: 'g-homelab', groupName: 'Home Lab' };
   const memberDup = formatDuplicateResult(memberManager, secretMatch, 'Available');
@@ -309,7 +276,6 @@ test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate pri
   expect(getAllowAllMaxDays('ADMIN')).toBeNull();
   expect(getAllowAllMaxDays('MANAGER')).toBe(7);
   expect(getAllowAllMaxDays('MEMBER')).toBe(3);
-  expect(getAllowAllDropdownMaxDays('ADMIN')).toBe(30);
 
   const futureIso = '2099-01-01T00:00:00.000Z';
   expect(canTurnOffAllowAll('MEMBER', true, 'MEMBER', futureIso)).toBe(true);

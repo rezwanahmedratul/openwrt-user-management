@@ -1,4 +1,4 @@
-import type { Account, DraftAction, DuplicateFieldStatus } from './types.js';
+import type { Account, DuplicateFieldStatus } from './types.js';
 
 export function isAdmin(account: Pick<Account, 'role'>): boolean {
   return account.role === 'ADMIN';
@@ -84,10 +84,6 @@ export function getAllowAllMaxDays(role: Account['role']): number | null {
   return 3;
 }
 
-export function getAllowAllDropdownMaxDays(role: Account['role']): number {
-  return getAllowAllMaxDays(role) ?? 30;
-}
-
 export function canTurnOffAllowAll(
   actorRole: Account['role'],
   activeAllowAllMode: boolean,
@@ -98,36 +94,6 @@ export function canTurnOffAllowAll(
   if (actorRole === 'ADMIN') return true;
   if (!activeUntil) return false; // Indefinite mode can only be turned off by ADMIN
   return getRoleRank(actorRole) >= getRoleRank(activeSetByRole);
-}
-
-export function canUndoRedoAction(
-  account: Pick<Account, 'id' | 'role' | 'groupPermissions'>,
-  action: Pick<DraftAction, 'actorId' | 'undone' | 'undoneByAdmin' | 'targetGroupIds'>,
-  direction: 'undo' | 'redo' = action.undone ? 'redo' : 'undo'
-): boolean {
-  if (account.role === 'ADMIN') return true;
-  if (action.actorId === null || action.actorId !== account.id) return false;
-  if (direction === 'redo' && action.undoneByAdmin) return false;
-  const groups = action.targetGroupIds ?? [];
-  for (const groupId of groups) {
-    if (groupId === 'UNGROUPED') return false;
-    if (!canManageGroup(account, groupId)) return false;
-  }
-  return true;
-}
-
-export function canViewDraftAction(
-  account: Pick<Account, 'id' | 'role' | 'groupPermissions'>,
-  action: Pick<DraftAction, 'actorId' | 'targetGroupIds'>
-): boolean {
-  if (account.role === 'ADMIN') return true;
-  if (action.actorId !== account.id) return false;
-  const groups = action.targetGroupIds ?? [];
-  for (const groupId of groups) {
-    if (groupId === 'UNGROUPED') return false;
-    if (!canViewGroup(account, groupId)) return false;
-  }
-  return true;
 }
 
 export interface DuplicateMatchInput {

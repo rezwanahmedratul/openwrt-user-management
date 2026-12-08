@@ -72,9 +72,8 @@ import {
   DraftValidationError,
   expireAllowAllIfDue,
   getConfigPreview,
-  getDraftStateSummary,
+  getPublishStatus,
   publishBatchOperations,
-  publishDraftConfig,
 } from './draft-engine.js';
 import {
   getFirebaseProjectId,
@@ -343,7 +342,7 @@ async function dispatchApiRoute(
         return jsonResponse({
           authenticated: true,
           account: resolved.account,
-          draftState: await getDraftStateSummary(db, resolved.account),
+          draftState: await getPublishStatus(db),
           firebaseConfigured: Boolean(projectId),
           projectId: projectId ?? '',
           databaseConfigured: true,
@@ -485,7 +484,7 @@ async function dispatchApiRoute(
     return jsonResponse(
       {
         account: resolved.account,
-        draftState: await getDraftStateSummary(db, resolved.account),
+        draftState: await getPublishStatus(db),
       },
       {
         headers: {
@@ -576,7 +575,7 @@ async function dispatchApiRoute(
       token,
       expiresAt,
       account,
-      draftState: await getDraftStateSummary(db, account),
+      draftState: await getPublishStatus(db),
     });
   }
 
@@ -614,7 +613,7 @@ async function dispatchApiRoute(
       token,
       expiresAt,
       account,
-      draftState: await getDraftStateSummary(db, account),
+      draftState: await getPublishStatus(db),
     });
   }
 
@@ -644,7 +643,7 @@ async function dispatchApiRoute(
     if ('response' in auth) return auth.response;
     return jsonResponse({
       account: auth.account,
-      draftState: await getDraftStateSummary(db, auth.account),
+      draftState: await getPublishStatus(db),
     });
   }
 
@@ -821,7 +820,7 @@ async function dispatchApiRoute(
       await Promise.all([
         listAllGroups(db),
         listAllDevices(db),
-        getDraftStateSummary(db, account),
+        getPublishStatus(db),
         getLatestHeartbeat(db),
         isAdmin(account) ? listSyncLogs(db, 5) : Promise.resolve([]),
         listAuditLogs(db, {
@@ -871,7 +870,7 @@ async function dispatchApiRoute(
     const access = getAccessibleGroupIds(account);
     const [allGroups, draftState] = await Promise.all([
       listAllGroups(db),
-      getDraftStateSummary(db, account),
+      getPublishStatus(db),
     ]);
     const groups = access === 'ALL' ? allGroups : allGroups.filter((g) => access.includes(g.id));
     return jsonWithEtag(req, { groups, draftState });
@@ -901,7 +900,7 @@ async function dispatchApiRoute(
     const includeGroups = url.searchParams.get('includeGroups') === '1';
     const [allDevices, draftState, allGroups] = await Promise.all([
       listAllDevices(db),
-      getDraftStateSummary(db, account),
+      getPublishStatus(db),
       includeGroups ? listAllGroups(db) : Promise.resolve(null),
     ]);
     let devices =
@@ -1096,7 +1095,7 @@ async function dispatchApiRoute(
     await expireAllowAllIfDue(db);
     const [settings, draftState] = await Promise.all([
       getRouterSettings(db),
-      getDraftStateSummary(db, account),
+      getPublishStatus(db),
     ]);
     return jsonWithEtag(req, {
       accessControl: {
@@ -1115,7 +1114,7 @@ async function dispatchApiRoute(
     await expireAllowAllIfDue(db);
     const [preview, draftState] = await Promise.all([
       getConfigPreview(db),
-      getDraftStateSummary(db, account),
+      getPublishStatus(db),
     ]);
     return jsonWithEtag(req, { ...preview, draftState });
   }
@@ -1209,23 +1208,18 @@ async function dispatchApiRoute(
         return jsonResponse({ error: 'Invalid JSON request body' }, { status: 400 });
       }
     }
-    if (Array.isArray(body.operations)) {
-      const result = await publishBatchOperations(
-        db,
-        account,
-        body.operations as ClientPublishOp[]
+    if (!Array.isArray(body.operations)) {
+      return jsonResponse(
+        { error: 'At least one local change is required to publish' },
+        { status: 400 }
       );
-      return jsonResponse(result);
     }
-    const currentDraftState = await getDraftStateSummary(db, account);
-    if (currentDraftState.hasUnpublishedChanges || currentDraftState.pendingActionCount > 0) {
-      const result = await publishDraftConfig(db, account);
-      return jsonResponse(result);
-    }
-    return jsonResponse(
-      { error: 'At least one local change is required to publish' },
-      { status: 400 }
+    const result = await publishBatchOperations(
+      db,
+      account,
+      body.operations as ClientPublishOp[]
     );
+    return jsonResponse(result);
   }
 
   // =========================================================================
@@ -1378,7 +1372,7 @@ async function dispatchApiRoute(
     await expireAllowAllIfDue(db);
     const [settings, draftState] = await Promise.all([
       getRouterSettings(db),
-      getDraftStateSummary(db, account),
+      getPublishStatus(db),
     ]);
     return jsonWithEtag(req, { settings, draftState });
   }
@@ -1459,7 +1453,7 @@ async function dispatchApiRoute(
     const [heartbeat, syncPage, draftState] = await Promise.all([
       getLatestHeartbeat(db),
       listSyncLogsPage(db, { limit, offset: 0 }),
-      getDraftStateSummary(db, account),
+      getPublishStatus(db),
     ]);
 
     return jsonResponse({

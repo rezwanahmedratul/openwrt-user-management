@@ -7,7 +7,6 @@ import type {
   AccountStatus,
   AuditLog,
   Device,
-  DraftAction,
   Group,
   GroupPermission,
   PermissionLevel,
@@ -1107,58 +1106,6 @@ export async function getLatestPublishedConfig(
     firewallText,
     ethersText,
   };
-}
-
-export type DraftActionMeta = Omit<DraftAction, 'inversePayload' | 'forwardPayload'>;
-
-function mapDraftActionMetaRow(r: Record<string, unknown>): DraftActionMeta {
-  const label = r.actor_label ? String(r.actor_label) : null;
-  return {
-    id: String(r.id),
-    seq: Number(r.seq),
-    actorId: r.actor_id ? String(r.actor_id) : null,
-    actorName: r.actor_name ? String(r.actor_name) : label ?? undefined,
-    actorLabel: label,
-    actionType: String(r.action_type),
-    summary: String(r.summary),
-    entityKeys: parseJsonStringArray(r.entity_keys),
-    targetGroupIds: parseJsonStringArray(r.target_group_ids),
-    undone: Boolean(r.undone),
-    undoneByAdmin: Boolean(r.undone_by_admin),
-    createdAt: toIsoString(r.created_at),
-  };
-}
-
-export async function listDraftActions(db: DbQueryClient): Promise<DraftAction[]> {
-  return cachedRead(db, 'drafts', 'drafts:all', SERVER_CACHE_TTL.entityMs, async () => {
-    const rows = await db.queryAll<Record<string, unknown>>(`
-      SELECT da.*, a.name as actor_name
-      FROM draft_actions da
-      LEFT JOIN accounts a ON a.id = da.actor_id
-      ORDER BY da.seq ASC
-    `);
-
-    return rows.map((r) => ({
-      ...mapDraftActionMetaRow(r),
-      inversePayload: parseJsonRecord(r.inverse_payload),
-      forwardPayload: parseJsonRecord(r.forward_payload),
-    }));
-  });
-}
-
-export async function listDraftActionMeta(db: DbQueryClient): Promise<DraftActionMeta[]> {
-  return cachedRead(db, 'drafts', 'drafts:meta', SERVER_CACHE_TTL.entityMs, async () => {
-    const rows = await db.queryAll<Record<string, unknown>>(`
-      SELECT da.id, da.seq, da.actor_id, da.actor_label, da.action_type, da.summary,
-             da.entity_keys, da.target_group_ids, da.undone, da.undone_by_admin, da.created_at,
-             a.name as actor_name
-      FROM draft_actions da
-      LEFT JOIN accounts a ON a.id = da.actor_id
-      ORDER BY da.seq ASC
-    `);
-
-    return rows.map(mapDraftActionMetaRow);
-  });
 }
 
 export async function getLatestHeartbeat(db: DbQueryClient): Promise<RouterHeartbeat | null> {
