@@ -63,6 +63,43 @@ export function canPublish(account: Pick<Account, 'role' | 'groupPermissions'>):
   return account.groupPermissions.some((p) => p.permission === 'MANAGE');
 }
 
+export function canAccessSettings(account: Pick<Account, 'role' | 'groupPermissions'>): boolean {
+  return canPublish(account);
+}
+
+export function getRoleRank(role: Account['role'] | null | undefined): number {
+  if (role === 'ADMIN') return 3;
+  if (role === 'MANAGER') return 2;
+  if (role === 'MEMBER') return 1;
+  return 0;
+}
+
+/**
+ * Maximum days a role can pause MAC-based internet access control.
+ * Returns null for ADMIN (unlimited / indefinite allowed).
+ */
+export function getAllowAllMaxDays(role: Account['role']): number | null {
+  if (role === 'ADMIN') return null;
+  if (role === 'MANAGER') return 7;
+  return 3;
+}
+
+export function getAllowAllDropdownMaxDays(role: Account['role']): number {
+  return getAllowAllMaxDays(role) ?? 30;
+}
+
+export function canTurnOffAllowAll(
+  actorRole: Account['role'],
+  activeAllowAllMode: boolean,
+  activeSetByRole: Account['role'] | null | undefined,
+  activeUntil: string | null | undefined
+): boolean {
+  if (!activeAllowAllMode) return false;
+  if (actorRole === 'ADMIN') return true;
+  if (!activeUntil) return false; // Indefinite mode can only be turned off by ADMIN
+  return getRoleRank(actorRole) >= getRoleRank(activeSetByRole);
+}
+
 export function canUndoRedoAction(
   account: Pick<Account, 'id' | 'role' | 'groupPermissions'>,
   action: Pick<DraftAction, 'actorId' | 'undone' | 'undoneByAdmin' | 'targetGroupIds'>,

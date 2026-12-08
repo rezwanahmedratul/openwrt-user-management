@@ -411,6 +411,7 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
         accounts_table: string | null;
         has_actor_label: boolean;
         has_snapshot_json: boolean;
+        has_allow_all_until: boolean;
       }>(
         `SELECT
            to_regclass('public.accounts')::text AS accounts_table,
@@ -421,7 +422,11 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
            EXISTS (
              SELECT 1 FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = 'published_configs' AND column_name = 'snapshot_json'
-           ) AS has_snapshot_json`
+           ) AS has_snapshot_json,
+           EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'router_settings' AND column_name = 'allow_all_until'
+           ) AS has_allow_all_until`
       );
 
       if (!bootStatus?.accounts_table) {
@@ -435,6 +440,9 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
       }
       if (!bootStatus.has_snapshot_json) {
         await ensureDraftAndSnapshotSchema(client);
+      }
+      if (!bootStatus.has_allow_all_until) {
+        await ensureTimedAllowAllSchema(client);
       }
 
       await Promise.all([
@@ -594,6 +602,22 @@ async function ensureDraftAndSnapshotSchema(db: DbQueryClient): Promise<void> {
   } catch (err) {
     console.warn(
       'Schema migration notice (run supabase/migrations/0001_initial_schema.sql in Supabase SQL Editor):',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
+
+async function ensureTimedAllowAllSchema(db: DbQueryClient): Promise<void> {
+  try {
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS allow_all_until TIMESTAMPTZ NULL'
+    );
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS allow_all_set_by_role TEXT NULL'
+    );
+  } catch (err) {
+    console.warn(
+      'Schema migration notice (run supabase/migrations/0003_timed_allow_all_mode.sql in Supabase SQL Editor):',
       err instanceof Error ? err.message : String(err)
     );
   }
@@ -903,8 +927,11 @@ export async function getDeviceById(db: DbQueryClient, id: string): Promise<Devi
   return row ? mapDeviceRow(row) : null;
 }
 
-export async function getRouterSettings(db: DbQueryClient): Promise<RouterSettings> {
-  return cachedRead(db, 'settings', 'settings:1', SERVER_CACHE_TTL.entityMs, async () => {
+export async function getRouterSettings(
+  db: DbQueryClient,
+  options?: { bypassCache?: boolean }
+): Promise<RouterSettings> {
+  const fetchRow = async (): Promise<RouterSettings> => {
     const row = await db.queryOne<Record<string, unknown>>(
       'SELECT * FROM router_settings WHERE id = 1'
     );
@@ -915,10 +942,18 @@ export async function getRouterSettings(db: DbQueryClient): Promise<RouterSettin
       id: Number(row.id),
       baseFirewallTemplate: String(row.base_firewall_template),
       allowAllMode: Boolean(row.allow_all_mode),
+      allowAllUntil: row.allow_all_until ? toIsoString(row.allow_all_until) : null,
+      allowAllSetByRole: row.allow_all_set_by_role
+        ? (String(row.allow_all_set_by_role) as AccountRole)
+        : null,
       hasUnpublishedChanges: Boolean(row.has_unpublished_changes),
       updatedAt: toIsoString(row.updated_at),
     };
-  });
+  };
+  if (options?.bypassCache) {
+    return fetchRow();
+  }
+  return cachedRead(db, 'settings', 'settings:1', SERVER_CACHE_TTL.entityMs, fetchRow);
 }
 
 function mapPublishedMetaRow(row: Record<string, unknown>): PublishedConfigMeta {

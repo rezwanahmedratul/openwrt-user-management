@@ -38,6 +38,8 @@ const sampleSettings: RouterSettings = {
   id: 1,
   baseFirewallTemplate: "config defaults\n\toption input 'ACCEPT'\n",
   allowAllMode: false,
+  allowAllUntil: null,
+  allowAllSetByRole: null,
   hasUnpublishedChanges: false,
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
@@ -142,4 +144,52 @@ test('mergeLocalDraftBaseState ignores undefined keys when navigating from Confi
 
   const merged = buildMergedLocalState(afterOverview, [], 0);
   expect(merged.groups.length).toBe(1);
+});
+
+test('local draft staging marks Publish eligible for timed Allow All Mode extensions even when firewall output is unchanged', () => {
+  const activeSettings: RouterSettings = {
+    ...sampleSettings,
+    allowAllMode: true,
+    allowAllUntil: '2026-12-09T12:00:00.000Z',
+    allowAllSetByRole: 'MEMBER',
+  };
+  const base = {
+    ...createEmptyBaseState(),
+    groups: [sampleGroup],
+    devices: [sampleDevice],
+    devicesLoaded: true,
+    settings: activeSettings,
+    serverAllowAllMode: true,
+    serverAllowAllUntil: activeSettings.allowAllUntil,
+    serverAllowAllSetByRole: activeSettings.allowAllSetByRole,
+  };
+
+  // Extending via relative hours preset while Allow All Mode is already ON must enable Publish
+  const extendAct = createLocalDraftAction('Pause access control for 4 hours', 'Manager', [
+    {
+      kind: 'settings.update',
+      patch: {
+        allowAllMode: true,
+        allowAllUntil: null,
+        allowAllDuration: { unit: 'hours', value: 4 },
+      },
+    },
+  ]);
+
+  const extended = buildMergedLocalState(base, [extendAct], 1);
+  expect(extended.hasPublishableChanges).toBe(true);
+  expect(extended.pendingAllowAllDuration).toEqual({ unit: 'hours', value: 4 });
+  expect(extended.draftState.allowAllMode).toBe(true);
+
+  // Turning off clears pending duration and triggers firewall diff
+  const offAct = createLocalDraftAction('Turn off Allow All Mode', 'Admin', [
+    {
+      kind: 'settings.update',
+      patch: { allowAllMode: false, allowAllUntil: null, allowAllDuration: null },
+    },
+  ]);
+  const turnedOff = buildMergedLocalState(base, [extendAct, offAct], 2);
+  expect(turnedOff.hasPublishableChanges).toBe(true);
+  expect(turnedOff.pendingAllowAllDuration).toBeNull();
+  expect(turnedOff.draftState.allowAllMode).toBe(false);
 });

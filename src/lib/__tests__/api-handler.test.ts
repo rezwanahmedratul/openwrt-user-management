@@ -1073,4 +1073,234 @@ test('BYO-Server discovery, PKCE mobile auth exchange, and 30-day sliding refres
   }
 });
 
+test('timed Allow All Mode enforces role caps, max-wins precedence, metadata-only publish, and auto-expiry on router poll', async () => {
+  const prevSecret = process.env.ROUTER_SECRET;
+  process.env.ROUTER_SECRET = 'test-router-secret-123456';
+  const db = createInMemoryTestDb();
+
+  try {
+    // Seed MANAGER (MANAGE), MEMBER (MANAGE), and VIEW-only MEMBER
+    const mgrRes = await handleApiRequest(
+      makeAuthReq('/api/admin/accounts', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          email: 'mgr-timed@example.com',
+          name: 'Manager Timed',
+          role: 'MANAGER',
+          permissions: [{ groupId: 'grp_family', permission: 'MANAGE' }],
+        },
+      }),
+      db
+    );
+    const mgrId = ((await mgrRes.json()) as { account: { id: string } }).account.id;
+
+    const memRes = await handleApiRequest(
+      makeAuthReq('/api/admin/accounts', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          email: 'mem-timed@example.com',
+          name: 'Member Timed',
+          role: 'MEMBER',
+          permissions: [{ groupId: 'grp_family', permission: 'MANAGE' }],
+        },
+      }),
+      db
+    );
+    const memId = ((await memRes.json()) as { account: { id: string } }).account.id;
+
+    const viewRes = await handleApiRequest(
+      makeAuthReq('/api/admin/accounts', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          email: 'view-timed@example.com',
+          name: 'Viewer Timed',
+          role: 'MEMBER',
+          permissions: [{ groupId: 'grp_family', permission: 'VIEW' }],
+        },
+      }),
+      db
+    );
+    const viewId = ((await viewRes.json()) as { account: { id: string } }).account.id;
+
+    // 1. GET /api/settings/access-control allows MANAGE accounts without leaking admin template, blocks VIEW-only
+    const viewAccessRes = await handleApiRequest(
+      makeAuthReq('/api/settings/access-control', viewId),
+      db
+    );
+    expect(viewAccessRes.status).toBe(403);
+
+    const memAccessRes = await handleApiRequest(
+      makeAuthReq('/api/settings/access-control', memId),
+      db
+    );
+    expect(memAccessRes.status).toBe(200);
+    const memAccessJson = (await memAccessRes.json()) as Record<string, unknown>;
+    expect(JSON.stringify(memAccessJson)).not.toContain('baseFirewallTemplate');
+
+    // 2. MEMBER cannot exceed 3 days, cannot enable Indefinite, and cannot edit template
+    const memIndefRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', memId, {
+        method: 'POST',
+        body: {
+          operations: [
+            { kind: 'settings.update', patch: { allowAllMode: true, allowAllUntil: null } },
+          ],
+        },
+      }),
+      db
+    );
+    expect(memIndefRes.status).toBe(403);
+
+    const memOverDaysRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', memId, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'settings.update',
+              patch: { allowAllMode: true, allowAllDuration: { unit: 'days', value: 4 } },
+            },
+          ],
+        },
+      }),
+      db
+    );
+    expect(memOverDaysRes.status).toBe(403);
+
+    // 3. MEMBER publishes 2 hours -> succeeds and can turn off own session early
+    const mem2hRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', memId, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'settings.update',
+              patch: { allowAllMode: true, allowAllDuration: { unit: 'hours', value: 2 } },
+            },
+          ],
+        },
+      }),
+      db
+    );
+    expect(mem2hRes.status).toBe(200);
+    const mem2hJson = (await mem2hRes.json()) as {
+      draftState: { allowAllMode: boolean; allowAllUntil: string | null; allowAllSetByRole: string | null };
+    };
+    expect(mem2hJson.draftState.allowAllMode).toBe(true);
+    expect(mem2hJson.draftState.allowAllUntil).toBeTruthy();
+    expect(mem2hJson.draftState.allowAllSetByRole).toBe('MEMBER');
+
+    // 4. MANAGER extends active timer to 5 days even though firewall text didn't change (metadata-only publish)
+    const mgr5dRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', mgrId, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'settings.update',
+              patch: { allowAllMode: true, allowAllDuration: { unit: 'days', value: 5 } },
+            },
+          ],
+        },
+      }),
+      db
+    );
+    expect(mgr5dRes.status).toBe(200);
+    const mgr5dJson = (await mgr5dRes.json()) as {
+      draftState: { allowAllSetByRole: string | null };
+    };
+    expect(mgr5dJson.draftState.allowAllSetByRole).toBe('MANAGER');
+
+    // 5. MEMBER cannot shorten MANAGER's 5d window or turn it off early (max wins -> 409 Conflict)
+    const memShortenRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', memId, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'settings.update',
+              patch: { allowAllMode: true, allowAllDuration: { unit: 'days', value: 1 } },
+            },
+          ],
+        },
+      }),
+      db
+    );
+    expect(memShortenRes.status).toBe(409);
+
+    const memTurnOffMgrRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', memId, {
+        method: 'POST',
+        body: {
+          operations: [
+            { kind: 'settings.update', patch: { allowAllMode: false, allowAllUntil: null } },
+          ],
+        },
+      }),
+      db
+    );
+    expect(memTurnOffMgrRes.status).toBe(409);
+
+    // 6. ADMIN CAN override downward (e.g., 1 hour)
+    const adminLowerRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'settings.update',
+              patch: { allowAllMode: true, allowAllDuration: { unit: 'hours', value: 1 } },
+            },
+          ],
+        },
+      }),
+      db
+    );
+    expect(adminLowerRes.status).toBe(200);
+    const adminLowerJson = (await adminLowerRes.json()) as {
+      published: { version: number };
+      draftState: { allowAllSetByRole: string | null };
+    };
+    expect(adminLowerJson.draftState.allowAllSetByRole).toBe('ADMIN');
+
+    // 7. Simulate timer expiration in DB -> router poll GET /api/config/version auto-expires and publishes clean config
+    await db.execute(
+      'UPDATE router_settings SET allow_all_until = ? WHERE id = 1',
+      [new Date(Date.now() - 5000).toISOString()]
+    );
+    const verAfterExpireRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/config/version', {
+        headers: { Authorization: 'Bearer test-router-secret-123456' },
+      }),
+      db
+    );
+    expect(verAfterExpireRes.status).toBe(200);
+    const verAfterExpireJson = (await verAfterExpireRes.json()) as { version: number };
+    expect(verAfterExpireJson.version).toBeGreaterThan(adminLowerJson.published.version);
+
+    const fwAfterExpireRes = await handleApiRequest(
+      new Request('http://localhost:3000/api/config/firewall', {
+        headers: { Authorization: 'Bearer test-router-secret-123456' },
+      }),
+      db
+    );
+    const fwAfterExpireText = await fwAfterExpireRes.text();
+    expect(fwAfterExpireText).not.toMatch(/config forwarding/);
+
+    const postExpireAccessRes = await handleApiRequest(
+      makeAuthReq('/api/settings/access-control', memId),
+      db
+    );
+    const postExpireAccessJson = (await postExpireAccessRes.json()) as {
+      accessControl: { allowAllMode: boolean; allowAllUntil: string | null };
+    };
+    expect(postExpireAccessJson.accessControl.allowAllMode).toBe(false);
+    expect(postExpireAccessJson.accessControl.allowAllUntil).toBeNull();
+  } finally {
+    if (prevSecret === undefined) delete process.env.ROUTER_SECRET;
+    else process.env.ROUTER_SECRET = prevSecret;
+    await db.close();
+  }
+});
+
 

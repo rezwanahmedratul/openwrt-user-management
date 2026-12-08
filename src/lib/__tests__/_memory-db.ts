@@ -117,6 +117,8 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         id: 1,
         base_firewall_template: DEFAULT_BASE_FIREWALL_TEMPLATE,
         allow_all_mode: false,
+        allow_all_until: null,
+        allow_all_set_by_role: null,
         has_unpublished_changes: false,
         updated_at: now,
       },
@@ -683,42 +685,32 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         }
         return;
       }
-      if (norm.startsWith('UPDATE router_settings SET has_unpublished_changes = ?')) {
-        s.router_settings[0].has_unpublished_changes = Boolean(params[0]);
-        s.router_settings[0].updated_at = params[1];
-        return;
-      }
-      if (norm.startsWith('UPDATE router_settings SET has_unpublished_changes = FALSE')) {
-        s.router_settings[0].has_unpublished_changes = false;
-        s.router_settings[0].updated_at = params[0];
-        return;
-      }
-      if (norm.startsWith('UPDATE router_settings SET allow_all_mode = ?')) {
-        s.router_settings[0].allow_all_mode = Boolean(params[0]);
-        return;
-      }
-      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?, allow_all_mode = ?, has_unpublished_changes = FALSE')) {
-        s.router_settings[0].base_firewall_template = String(params[0]);
-        s.router_settings[0].allow_all_mode = Boolean(params[1]);
-        s.router_settings[0].has_unpublished_changes = false;
-        s.router_settings[0].updated_at = params[2];
-        return;
-      }
-      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?, allow_all_mode = ?')) {
-        s.router_settings[0].base_firewall_template = String(params[0]);
-        s.router_settings[0].allow_all_mode = Boolean(params[1]);
-        s.router_settings[0].updated_at = params[2];
-        return;
-      }
-      if (norm.startsWith('UPDATE router_settings SET base_firewall_template = ?, updated_at = ?')) {
-        s.router_settings[0].base_firewall_template = String(params[0]);
-        s.router_settings[0].updated_at = params[1];
-        return;
-      }
-      if (norm.startsWith('UPDATE router_settings SET allow_all_mode = ?, updated_at = ?')) {
-        s.router_settings[0].allow_all_mode = Boolean(params[0]);
-        s.router_settings[0].updated_at = params[1];
-        return;
+      if (norm.startsWith('UPDATE router_settings SET ')) {
+        const setMatch = norm.match(/^UPDATE router_settings SET (.+?) WHERE id = 1$/i);
+        if (setMatch) {
+          const assignments = setMatch[1].split(',').map((part) => part.trim());
+          let pIdx = 0;
+          const row = s.router_settings[0];
+          for (const assign of assignments) {
+            const [colRaw, valRaw] = assign.split('=').map((p) => p.trim());
+            const col = colRaw.toLowerCase();
+            if (valRaw === '?') {
+              const v = params[pIdx++];
+              if (col === 'allow_all_mode' || col === 'has_unpublished_changes') {
+                row[col] = Boolean(v);
+              } else {
+                row[col] = v ?? null;
+              }
+            } else if (valRaw.toUpperCase() === 'FALSE') {
+              row[col] = false;
+            } else if (valRaw.toUpperCase() === 'TRUE') {
+              row[col] = true;
+            } else if (valRaw.toUpperCase() === 'NULL') {
+              row[col] = null;
+            }
+          }
+          return;
+        }
       }
       if (norm.startsWith('INSERT INTO published_configs')) {
         if (norm.includes('restored_from_version')) {

@@ -1,4 +1,5 @@
 import {
+  canAccessSettings,
   canPublish,
   canViewConfigPreview,
   formatDuplicateResult,
@@ -69,6 +70,7 @@ import {
   DraftConflictError,
   DraftPermissionError,
   DraftValidationError,
+  expireAllowAllIfDue,
   getConfigPreview,
   getDraftStateSummary,
   publishBatchOperations,
@@ -337,6 +339,7 @@ async function dispatchApiRoute(
     try {
       const resolved = await resolveAuthenticatedAccount(db, req);
       if (resolved) {
+        await expireAllowAllIfDue(db);
         return jsonResponse({
           authenticated: true,
           account: resolved.account,
@@ -652,6 +655,7 @@ async function dispatchApiRoute(
   if (method === 'GET' && path === '/config/version') {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
+    await expireAllowAllIfDue(db, { bypassCache: true });
     const latest = await getLatestPublishedMeta(db, { bypassCache: true });
     if (!latest) {
       return jsonResponse({ error: 'No published config available' }, { status: 404 });
@@ -675,6 +679,7 @@ async function dispatchApiRoute(
       }
       targetConfig = await getPublishedConfigByVersion(db, verNum);
     } else {
+      await expireAllowAllIfDue(db, { bypassCache: true });
       targetConfig = await getLatestPublishedConfig(db, { bypassMetaCache: true });
     }
     if (!targetConfig) {
@@ -702,6 +707,7 @@ async function dispatchApiRoute(
       }
       targetConfig = await getPublishedConfigByVersion(db, verNum);
     } else {
+      await expireAllowAllIfDue(db, { bypassCache: true });
       targetConfig = await getLatestPublishedConfig(db, { bypassMetaCache: true });
     }
     if (!targetConfig) {
@@ -809,6 +815,7 @@ async function dispatchApiRoute(
 
   // --- DASHBOARD ---
   if (method === 'GET' && path === '/dashboard') {
+    await expireAllowAllIfDue(db);
     const access = getAccessibleGroupIds(account);
     const [allGroups, allDevices, draftState, heartbeat, syncLogs, auditResult] =
       await Promise.all([
@@ -860,6 +867,7 @@ async function dispatchApiRoute(
 
   // --- GROUPS ---
   if (method === 'GET' && path === '/groups') {
+    await expireAllowAllIfDue(db);
     const access = getAccessibleGroupIds(account);
     const [allGroups, draftState] = await Promise.all([
       listAllGroups(db),
@@ -1078,10 +1086,33 @@ async function dispatchApiRoute(
   }
 
   // --- DRAFT, UNDO/REDO, PREVIEW, VERSIONS & PUBLISH ---
+  if (method === 'GET' && path === '/settings/access-control') {
+    if (!canAccessSettings(account)) {
+      return jsonResponse(
+        { error: 'MANAGE permission or ADMIN role required' },
+        { status: 403 }
+      );
+    }
+    await expireAllowAllIfDue(db);
+    const [settings, draftState] = await Promise.all([
+      getRouterSettings(db),
+      getDraftStateSummary(db, account),
+    ]);
+    return jsonWithEtag(req, {
+      accessControl: {
+        allowAllMode: settings.allowAllMode,
+        allowAllUntil: settings.allowAllUntil,
+        allowAllSetByRole: settings.allowAllSetByRole,
+      },
+      draftState,
+    });
+  }
+
   if (method === 'GET' && path === '/config/preview') {
     if (!canViewConfigPreview(account)) {
       return jsonResponse({ error: 'ADMIN role required' }, { status: 403 });
     }
+    await expireAllowAllIfDue(db);
     const [preview, draftState] = await Promise.all([
       getConfigPreview(db),
       getDraftStateSummary(db, account),
@@ -1344,6 +1375,7 @@ async function dispatchApiRoute(
   }
 
   if (method === 'GET' && path === '/admin/settings') {
+    await expireAllowAllIfDue(db);
     const [settings, draftState] = await Promise.all([
       getRouterSettings(db),
       getDraftStateSummary(db, account),

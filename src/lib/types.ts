@@ -54,12 +54,27 @@ export interface Device {
   updatedAt: string;
 }
 
+export type AllowAllDurationUnit = 'hours' | 'days';
+
+export interface AllowAllDurationSpec {
+  unit: AllowAllDurationUnit;
+  value: number;
+}
+
 export interface RouterSettings {
   id: number;
   baseFirewallTemplate: string;
   allowAllMode: boolean;
+  allowAllUntil: string | null;
+  allowAllSetByRole: AccountRole | null;
   hasUnpublishedChanges: boolean;
   updatedAt: string;
+}
+
+export interface AccessControlSettings {
+  allowAllMode: boolean;
+  allowAllUntil: string | null;
+  allowAllSetByRole: AccountRole | null;
 }
 
 export interface DraftAction {
@@ -169,6 +184,8 @@ export interface DraftStateSummary {
   routerAppliedVersion: number | null;
   routerOnline: boolean;
   allowAllMode: boolean;
+  allowAllUntil?: string | null;
+  allowAllSetByRole?: AccountRole | null;
 }
 
 export interface DuplicateFieldStatus {
@@ -274,5 +291,7 @@ export type ClientPublishOp =
       patch: Partial<{
         baseFirewallTemplate: string;
         allowAllMode: boolean;
+        allowAllUntil: string | null;
+        allowAllDuration: AllowAllDurationSpec | null;
       }>;
     };

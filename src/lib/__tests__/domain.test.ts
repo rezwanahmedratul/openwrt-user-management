@@ -12,11 +12,15 @@ import {
   computeConfigHash,
 } from '../config-generator';
 import {
-  canViewGroup,
+  canAccessSettings,
   canManageGroup,
   canPublish,
+  canTurnOffAllowAll,
   canUndoRedoAction,
+  canViewGroup,
   formatDuplicateResult,
+  getAllowAllDropdownMaxDays,
+  getAllowAllMaxDays,
 } from '../rbac';
 import type { Account, Device, Group } from '../types';
 
@@ -291,4 +295,27 @@ test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate pri
   expect(adminDup.exists).toBe(true);
   expect(adminDup.hidden).toBe(false);
   expect(adminDup.message).toMatch(/Prod_Server in Home Lab/);
+
+  // Role-based Allow All Mode limits and turn-off precedence
+  const viewOnlyMember: Account = {
+    ...memberManager,
+    id: 'acc-view',
+    groupPermissions: [{ id: 'gp3', accountId: 'acc-view', groupId: 'g-kids', permission: 'VIEW' }],
+  };
+  expect(canAccessSettings(admin)).toBe(true);
+  expect(canAccessSettings(memberManager)).toBe(true);
+  expect(canAccessSettings(viewOnlyMember)).toBe(false);
+
+  expect(getAllowAllMaxDays('ADMIN')).toBeNull();
+  expect(getAllowAllMaxDays('MANAGER')).toBe(7);
+  expect(getAllowAllMaxDays('MEMBER')).toBe(3);
+  expect(getAllowAllDropdownMaxDays('ADMIN')).toBe(30);
+
+  const futureIso = '2099-01-01T00:00:00.000Z';
+  expect(canTurnOffAllowAll('MEMBER', true, 'MEMBER', futureIso)).toBe(true);
+  expect(canTurnOffAllowAll('MEMBER', true, 'MANAGER', futureIso)).toBe(false);
+  expect(canTurnOffAllowAll('MANAGER', true, 'MEMBER', futureIso)).toBe(true);
+  expect(canTurnOffAllowAll('MANAGER', true, 'ADMIN', null)).toBe(false);
+  expect(canTurnOffAllowAll('ADMIN', true, 'MANAGER', futureIso)).toBe(true);
+  expect(canTurnOffAllowAll('ADMIN', true, 'ADMIN', null)).toBe(true);
 });

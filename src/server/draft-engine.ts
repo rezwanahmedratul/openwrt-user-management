@@ -3,9 +3,21 @@ import {
   generateEthers,
   generateFirewall,
 } from '../lib/config-generator.js';
-import { canEditGroup, canManageGroup, canPublish, canUndoRedoAction, canViewDraftAction, formatDuplicateResult } from '../lib/rbac.js';
+import { formatDateTime12h } from '../lib/format.js';
+import {
+  canAccessSettings,
+  canEditGroup,
+  canManageGroup,
+  canPublish,
+  canUndoRedoAction,
+  canViewDraftAction,
+  formatDuplicateResult,
+  getAllowAllMaxDays,
+  getRoleRank,
+} from '../lib/rbac.js';
 import type {
   Account,
+  AccountRole,
   ClientPublishOp,
   ConfigPreviewResponse,
   DraftAction,
@@ -154,12 +166,16 @@ export type MutationOp =
       patch: Partial<{
         baseFirewallTemplate: string;
         allowAllMode: boolean;
+        allowAllUntil: string | null;
+        allowAllSetByRole: AccountRole | null;
       }>;
     }
   | {
       kind: 'settings.update';
       baseFirewallTemplate: string;
       allowAllMode: boolean;
+      allowAllUntil?: string | null;
+      allowAllSetByRole?: AccountRole | null;
     };
 
 export async function buildDraftConfig(db: DbQueryClient): Promise<{
@@ -452,6 +468,14 @@ export async function applyMutationOp(db: DbQueryClient, op: MutationOp): Promis
         sets.push('allow_all_mode = ?');
         params.push(db.bool(op.patch.allowAllMode));
       }
+      if (op.patch.allowAllUntil !== undefined) {
+        sets.push('allow_all_until = ?');
+        params.push(op.patch.allowAllUntil);
+      }
+      if (op.patch.allowAllSetByRole !== undefined) {
+        sets.push('allow_all_set_by_role = ?');
+        params.push(op.patch.allowAllSetByRole);
+      }
       if (sets.length === 0) return;
       sets.push('updated_at = ?');
       params.push(now);
@@ -462,9 +486,15 @@ export async function applyMutationOp(db: DbQueryClient, op: MutationOp): Promis
     case 'settings.update': {
       await db.execute(
         `UPDATE router_settings
-         SET base_firewall_template = ?, allow_all_mode = ?, updated_at = ?
+         SET base_firewall_template = ?, allow_all_mode = ?, allow_all_until = ?, allow_all_set_by_role = ?, updated_at = ?
          WHERE id = 1`,
-        [op.baseFirewallTemplate, db.bool(op.allowAllMode), now]
+        [
+          op.baseFirewallTemplate,
+          db.bool(op.allowAllMode),
+          op.allowAllUntil ?? null,
+          op.allowAllSetByRole ?? null,
+          now,
+        ]
       );
       return;
     }
@@ -819,7 +849,93 @@ export async function getDraftStateSummary(
     routerAppliedVersion: heartbeat?.configVersion ?? null,
     routerOnline: heartbeat?.wanStatus === 'online',
     allowAllMode: settings.allowAllMode,
+    allowAllUntil: settings.allowAllUntil,
+    allowAllSetByRole: settings.allowAllSetByRole,
   };
+}
+
+/**
+ * Checks whether an active timed Allow All Mode window has passed and, if so,
+ * atomically re-enables MAC access control and publishes a clean PublishedConfig.
+ */
+export async function expireAllowAllIfDue(
+  db: DbClient,
+  options?: { bypassCache?: boolean }
+): Promise<boolean> {
+  const settings = await getRouterSettings(db, options);
+  if (!settings.allowAllMode || !settings.allowAllUntil) {
+    return false;
+  }
+  const untilMs = Date.parse(settings.allowAllUntil);
+  if (!Number.isFinite(untilMs) || untilMs > Date.now()) {
+    return false;
+  }
+
+  const expiredPublished = await db.transaction(async (tx) => {
+    await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
+    const current = await getRouterSettings(tx, { bypassCache: true });
+    if (!current.allowAllMode || !current.allowAllUntil) {
+      return null;
+    }
+    const currentUntilMs = Date.parse(current.allowAllUntil);
+    if (!Number.isFinite(currentUntilMs) || currentUntilMs > Date.now()) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    await tx.execute(
+      `UPDATE router_settings
+       SET allow_all_mode = FALSE, allow_all_until = NULL, allow_all_set_by_role = NULL, updated_at = ?
+       WHERE id = 1`,
+      [now]
+    );
+
+    const rebuilt = await buildDraftConfig(tx);
+    const pubId = newId('pub');
+    const systemLabel = 'System (Auto-Expire)';
+
+    await tx.execute(
+      `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, snapshot_json, restored_from_version, published_by_id, published_by_label, created_at)
+       VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+      [
+        pubId,
+        rebuilt.hash,
+        rebuilt.firewallText,
+        rebuilt.ethersText,
+        JSON.stringify(rebuilt.snapshot),
+        systemLabel,
+        now,
+      ]
+    );
+
+    const latest = (await getLatestPublishedConfig(tx))!;
+    await writeAuditLog(
+      tx,
+      { id: null, name: systemLabel, email: null },
+      'settings.allow_all_expired',
+      'RouterSettings',
+      '1',
+      {
+        expiredAt: current.allowAllUntil,
+        previousSetByRole: current.allowAllSetByRole,
+        version: latest.version,
+      }
+    );
+
+    return latest;
+  });
+
+  if (!expiredPublished) {
+    return false;
+  }
+
+  setPublishedBodyCache(
+    expiredPublished.version,
+    expiredPublished.hash,
+    expiredPublished.firewallText,
+    expiredPublished.ethersText
+  );
+  return true;
 }
 
 export async function listVisibleDraftActions(
@@ -1050,6 +1166,22 @@ export async function publishBatchOperations(
 
   const published = await db.transaction(async (tx) => {
     await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
+
+    const rawBeforeSettings = await getRouterSettings(tx, { bypassCache: true });
+    const nowMs = Date.now();
+    let liveAllowAllMode = rawBeforeSettings.allowAllMode;
+    let liveAllowAllUntil = rawBeforeSettings.allowAllUntil;
+    let liveAllowAllSetByRole = rawBeforeSettings.allowAllSetByRole;
+
+    if (liveAllowAllMode && liveAllowAllUntil && Date.parse(liveAllowAllUntil) <= nowMs) {
+      await applyMutationOp(tx, {
+        kind: 'settings.patch',
+        patch: { allowAllMode: false, allowAllUntil: null, allowAllSetByRole: null },
+      });
+      liveAllowAllMode = false;
+      liveAllowAllUntil = null;
+      liveAllowAllSetByRole = null;
+    }
 
     const groupIdMap = new Map<string, string>();
     const deviceIdMap = new Map<string, string>();
@@ -1437,11 +1569,27 @@ export async function publishBatchOperations(
         }
 
         case 'settings.update': {
-          if (account.role !== 'ADMIN') {
-            throw new DraftPermissionError('ADMIN role required to update settings');
-          }
           const patch = op.patch ?? {};
-          const forwardPatch: { baseFirewallTemplate?: string; allowAllMode?: boolean } = {};
+          const hasTemplateUpdate = patch.baseFirewallTemplate !== undefined;
+          const hasAllowAllUpdate =
+            patch.allowAllMode !== undefined ||
+            patch.allowAllUntil !== undefined ||
+            patch.allowAllDuration !== undefined;
+
+          if (hasTemplateUpdate && account.role !== 'ADMIN') {
+            throw new DraftPermissionError('ADMIN role required to update firewall template');
+          }
+          if (hasAllowAllUpdate && !canAccessSettings(account)) {
+            throw new DraftPermissionError('MANAGE permission or ADMIN role required to update access mode');
+          }
+
+          const forwardPatch: {
+            baseFirewallTemplate?: string;
+            allowAllMode?: boolean;
+            allowAllUntil?: string | null;
+            allowAllSetByRole?: AccountRole | null;
+          } = {};
+
           if (typeof patch.baseFirewallTemplate === 'string') {
             if (
               !patch.baseFirewallTemplate.trim() ||
@@ -1455,9 +1603,129 @@ export async function publishBatchOperations(
             }
             forwardPatch.baseFirewallTemplate = patch.baseFirewallTemplate;
           }
-          if (typeof patch.allowAllMode === 'boolean') {
-            forwardPatch.allowAllMode = patch.allowAllMode;
+
+          if (hasAllowAllUpdate) {
+            const publishNowMs = Date.now();
+            const maxDays = getAllowAllMaxDays(account.role);
+
+            if (patch.allowAllMode === false) {
+              if (account.role !== 'ADMIN' && liveAllowAllMode) {
+                if (!liveAllowAllUntil) {
+                  throw new DraftConflictError(
+                    'Unlimited access is active and can only be turned off by an ADMIN.'
+                  );
+                }
+                if (getRoleRank(account.role) < getRoleRank(liveAllowAllSetByRole)) {
+                  throw new DraftConflictError(
+                    `Access control is currently paused by ${liveAllowAllSetByRole} until ${formatDateTime12h(liveAllowAllUntil)} and cannot be turned off early.`
+                  );
+                }
+              }
+              forwardPatch.allowAllMode = false;
+              forwardPatch.allowAllUntil = null;
+              forwardPatch.allowAllSetByRole = null;
+            } else if (patch.allowAllDuration != null) {
+              const dur = patch.allowAllDuration;
+              if (
+                typeof dur !== 'object' ||
+                (dur.unit !== 'hours' && dur.unit !== 'days') ||
+                !Number.isInteger(dur.value) ||
+                dur.value < 1
+              ) {
+                throw new DraftValidationError('Invalid duration preset', 400);
+              }
+              let targetMs: number;
+              if (dur.unit === 'hours') {
+                if (dur.value > 12) {
+                  throw new DraftValidationError('Hours selection must be between 1 and 12', 400);
+                }
+                targetMs = publishNowMs + dur.value * 3_600_000;
+              } else {
+                if (maxDays !== null && dur.value > maxDays) {
+                  throw new DraftPermissionError(
+                    `${account.role} can pause access control for at most ${maxDays} days`
+                  );
+                }
+                if (dur.value > 3650) {
+                  throw new DraftValidationError('Days selection exceeds allowed range', 400);
+                }
+                targetMs = publishNowMs + dur.value * 86_400_000;
+              }
+
+              if (account.role !== 'ADMIN' && liveAllowAllMode) {
+                if (!liveAllowAllUntil) {
+                  throw new DraftConflictError(
+                    'Unlimited access is currently active.'
+                  );
+                }
+                const liveUntilMs = Date.parse(liveAllowAllUntil);
+                if (Number.isFinite(liveUntilMs) && targetMs < liveUntilMs) {
+                  throw new DraftConflictError(
+                    `A longer access window is already active until ${formatDateTime12h(liveAllowAllUntil)}.`
+                  );
+                }
+              }
+
+              forwardPatch.allowAllMode = true;
+              forwardPatch.allowAllUntil = new Date(targetMs).toISOString();
+              forwardPatch.allowAllSetByRole = account.role;
+            } else if (patch.allowAllUntil !== undefined) {
+              if (patch.allowAllUntil === null) {
+                if (account.role !== 'ADMIN') {
+                  throw new DraftPermissionError('ADMIN role required for indefinite access');
+                }
+                forwardPatch.allowAllMode = true;
+                forwardPatch.allowAllUntil = null;
+                forwardPatch.allowAllSetByRole = 'ADMIN';
+              } else {
+                const targetMs = Date.parse(patch.allowAllUntil);
+                if (!Number.isFinite(targetMs)) {
+                  throw new DraftValidationError('Invalid expiration date and time', 400);
+                }
+                if (targetMs <= publishNowMs) {
+                  throw new DraftValidationError(
+                    'Chosen end date and time has already passed. Pick a future time.',
+                    400
+                  );
+                }
+                if (maxDays !== null && targetMs > publishNowMs + maxDays * 86_400_000) {
+                  throw new DraftPermissionError(
+                    `${account.role} can only choose up to ${formatDateTime12h(
+                      new Date(publishNowMs + maxDays * 86_400_000).toISOString()
+                    )}`
+                  );
+                }
+                if (account.role !== 'ADMIN' && liveAllowAllMode) {
+                  if (!liveAllowAllUntil) {
+                    throw new DraftConflictError('Unlimited access is currently active.');
+                  }
+                  const liveUntilMs = Date.parse(liveAllowAllUntil);
+                  if (Number.isFinite(liveUntilMs) && targetMs < liveUntilMs) {
+                    throw new DraftConflictError(
+                      `A longer access window is already active until ${formatDateTime12h(liveAllowAllUntil)}.`
+                    );
+                  }
+                }
+                forwardPatch.allowAllMode = true;
+                forwardPatch.allowAllUntil = new Date(targetMs).toISOString();
+                forwardPatch.allowAllSetByRole = account.role;
+              }
+            } else if (patch.allowAllMode === true) {
+              if (account.role !== 'ADMIN') {
+                throw new DraftPermissionError('ADMIN role required for indefinite access');
+              }
+              forwardPatch.allowAllMode = true;
+              forwardPatch.allowAllUntil = null;
+              forwardPatch.allowAllSetByRole = 'ADMIN';
+            }
+
+            if (forwardPatch.allowAllMode !== undefined) {
+              liveAllowAllMode = forwardPatch.allowAllMode;
+              liveAllowAllUntil = forwardPatch.allowAllUntil ?? null;
+              liveAllowAllSetByRole = forwardPatch.allowAllSetByRole ?? null;
+            }
           }
+
           if (
             forwardPatch.baseFirewallTemplate !== undefined ||
             forwardPatch.allowAllMode !== undefined
@@ -1465,6 +1733,8 @@ export async function publishBatchOperations(
             await applyMutationOp(tx, { kind: 'settings.patch', patch: forwardPatch });
             await writeAuditLog(tx, account, 'settings.update', 'RouterSettings', '1', {
               allowAllMode: forwardPatch.allowAllMode,
+              allowAllUntil: forwardPatch.allowAllUntil ?? null,
+              allowAllSetByRole: forwardPatch.allowAllSetByRole ?? null,
               templateChanged: forwardPatch.baseFirewallTemplate !== undefined,
             });
           }
@@ -1479,9 +1749,14 @@ export async function publishBatchOperations(
       }
     }
 
+    const afterSettings = await getRouterSettings(tx, { bypassCache: true });
+    const allowAllChanged =
+      rawBeforeSettings.allowAllMode !== afterSettings.allowAllMode ||
+      rawBeforeSettings.allowAllUntil !== afterSettings.allowAllUntil;
+
     const latestMeta = await getLatestPublishedMeta(tx);
     const draft = await buildDraftConfig(tx);
-    if (latestMeta && latestMeta.hash === draft.hash) {
+    if (latestMeta && latestMeta.hash === draft.hash && !allowAllChanged) {
       throw new DraftValidationError(
         'No changes to firewall or ethers configuration to publish.',
         400
@@ -1569,12 +1844,17 @@ export async function applyPublishedConfigVersion(
     const pendingActions = await listDraftActions(tx);
     const discardedActionCount = pendingActions.filter((a) => !a.undone).length;
 
-    // 1. Restore settings
+    // 1. Restore settings (clear any active Allow All timer per historical snapshot restore rule)
     await tx.execute(
       `UPDATE router_settings
-       SET base_firewall_template = ?, allow_all_mode = ?, has_unpublished_changes = FALSE, updated_at = ?
+       SET base_firewall_template = ?, allow_all_mode = ?, allow_all_until = NULL, allow_all_set_by_role = ?, has_unpublished_changes = FALSE, updated_at = ?
        WHERE id = 1`,
-      [snapshot.baseFirewallTemplate, tx.bool(snapshot.allowAllMode), now]
+      [
+        snapshot.baseFirewallTemplate,
+        tx.bool(snapshot.allowAllMode),
+        snapshot.allowAllMode ? 'ADMIN' : null,
+        now,
+      ]
     );
 
     // 2. Replace devices cleanly

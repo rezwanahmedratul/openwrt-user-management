@@ -27,8 +27,9 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 - **Draft, Undo/Redo, History Drawer & Publish** — Every edit modifies the database draft state and records a reversible **Draft Action** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`). Inspect pending actions in the Draft History drawer, review unified/split diffs against the active **Published Config**, publish immutable versions, or restore any snapshotted previous version.
 - **Safety-First Config Generator** — Disabled **Group**s or **Group**s with zero allowed **DEVICE**s are omitted from `/etc/config/firewall` so empty `ACCEPT` rules never open unintended traffic.
 - **Invite-Only Google Sign-In & RBAC** — Unknown Google accounts are rejected (`403`).
-  - **ADMIN**: Full control over **Group**s, **Ungrouped** **DEVICE**s, **Account** invites, **Group Permission**s (`VIEW` / `MANAGE`), **Base Firewall Template**, **Allow All Mode**, **Audit Log**s, **Router Heartbeat** telemetry, and version rollbacks.
-  - **MEMBER**: Strictly scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with scoped draft undo/redo and publish).
+  - **ADMIN**: Full control over **Group**s, **Ungrouped** **DEVICE**s, **Account** invites, **Group Permission**s (`VIEW` / `MANAGE`), **Base Firewall Template**, **Allow All Mode** (indefinite or timed), **Audit Log**s, **Router Heartbeat** telemetry, and version rollbacks.
+  - **MANAGER**: Scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with group metadata/schedule edits, draft undo/redo, publish, and timed **Allow All Mode** up to 7 days).
+  - **MEMBER**: Scoped to assigned **Group**s (`VIEW` read-only or `MANAGE` with device edits, draft undo/redo, publish, and timed **Allow All Mode** up to 3 days).
 - **Native Android Client (`OpenWrt Access`)** — Open-source **Kotlin + Jetpack Compose** app under [`android/`](android/README.md) (`minSdk 30`, `targetSdk 35`, 4 GB+ RAM) with BYO-**Server Instance** Chrome Custom Tab + PKCE sign-in, 30-day sliding encrypted sessions, and split local vs. all-devices sign-out.
 - **Automated Router Sync & WAN Rollback** — [`scripts/sync-config.sh`](scripts/sync-config.sh) polls `/api/config/*`, verifies `uci` syntax and combined SHA-256 checksums, backs up existing configs, reloads `firewall` and `dnsmasq`, and automatically rolls back if WAN connectivity fails.
 
@@ -75,7 +76,7 @@ Manage per-device internet access, local-time **Group** schedules, draft-and-pub
 ```text
 ├── android/                        # Native Kotlin + Jetpack Compose Android client (OpenWrt Access)
 ├── docs/
-│   ├── adr/                        # Architecture Decision Records (ADR-0002 to ADR-0007)
+│   ├── adr/                        # Architecture Decision Records (ADR-0003 to ADR-0010)
 │   ├── deployment.md               # Step-by-step production deployment guide
 │   └── design-spec.md              # Product goals, RBAC rules, UI & caching architecture
 ├── scripts/
@@ -115,6 +116,7 @@ Open your Supabase project → **SQL Editor** → **New query**, and run the ide
 
 1. [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) — Creates all 10 tables (including history-preserving `actor_label` / `published_by_label` snapshots, `ON DELETE SET NULL` foreign keys, draft conflict-guard metadata, and config restore snapshots), indexes, RLS lockdown policies, default base firewall template, and initial `pub_initial` config.
 2. [`supabase/migrations/0002_manager_and_member_roles.sql`](supabase/migrations/0002_manager_and_member_roles.sql) — Migrates `MEMBER` → `MANAGER`, adds the stricter `MEMBER` role, adds `accounts.token_version` for immediate session revocation, and creates the `rate_limits` table.
+3. [`supabase/migrations/0003_timed_allow_all_mode.sql`](supabase/migrations/0003_timed_allow_all_mode.sql) — Adds `allow_all_until` and `allow_all_set_by_role` to `router_settings` for role-capped timed **Allow All Mode** and server auto-expiry.
 
 ### 4. Configure Environment Variables
 

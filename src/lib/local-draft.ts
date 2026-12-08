@@ -1,6 +1,8 @@
 import { computeConfigHash, generateEthers, generateFirewall } from './config-generator.js';
 import type { DashboardResponse } from './api-client.js';
 import type {
+  AccountRole,
+  AllowAllDurationSpec,
   ClientPublishOp,
   ConfigPreviewResponse,
   Device,
@@ -32,6 +34,8 @@ export interface LocalDraftBaseState {
   routerAppliedVersion: number | null;
   routerOnline: boolean;
   serverAllowAllMode: boolean;
+  serverAllowAllUntil: string | null;
+  serverAllowAllSetByRole: AccountRole | null;
 }
 
 export interface MergedLocalState {
@@ -44,6 +48,7 @@ export interface MergedLocalState {
   draftActions: DraftActionListItem[];
   activeOps: ClientPublishOp[];
   configPreview: ConfigPreviewResponse | null;
+  pendingAllowAllDuration: AllowAllDurationSpec | null;
   hasAnyLocalEdits: boolean;
   hasPublishableChanges: boolean;
 }
@@ -68,6 +73,8 @@ export function createEmptyBaseState(): LocalDraftBaseState {
     routerAppliedVersion: null,
     routerOnline: false,
     serverAllowAllMode: false,
+    serverAllowAllUntil: null,
+    serverAllowAllSetByRole: null,
   };
 }
 
@@ -98,7 +105,9 @@ export function mergeLocalDraftBaseState(
     prev.latestPublishedHash === next.latestPublishedHash &&
     prev.routerAppliedVersion === next.routerAppliedVersion &&
     prev.routerOnline === next.routerOnline &&
-    prev.serverAllowAllMode === next.serverAllowAllMode
+    prev.serverAllowAllMode === next.serverAllowAllMode &&
+    prev.serverAllowAllUntil === next.serverAllowAllUntil &&
+    prev.serverAllowAllSetByRole === next.serverAllowAllSetByRole
   ) {
     return prev;
   }
@@ -235,14 +244,26 @@ export function applyOpsToSnapshot(
       }
       case 'settings.update': {
         if (settings) {
+          const nextMode =
+            op.patch.allowAllMode !== undefined ? op.patch.allowAllMode : settings.allowAllMode;
+          let nextUntil = settings.allowAllUntil;
+          let nextRole = settings.allowAllSetByRole;
+          if (op.patch.allowAllMode === false) {
+            nextUntil = null;
+            nextRole = null;
+          } else if (op.patch.allowAllDuration != null) {
+            nextUntil = null;
+          } else if (op.patch.allowAllUntil !== undefined) {
+            nextUntil = op.patch.allowAllUntil;
+          }
           settings = {
             ...settings,
             ...(op.patch.baseFirewallTemplate !== undefined
               ? { baseFirewallTemplate: op.patch.baseFirewallTemplate }
               : {}),
-            ...(op.patch.allowAllMode !== undefined
-              ? { allowAllMode: op.patch.allowAllMode }
-              : {}),
+            allowAllMode: nextMode,
+            allowAllUntil: nextUntil,
+            allowAllSetByRole: nextRole,
             updatedAt: now,
           };
         }
@@ -278,11 +299,29 @@ export function buildMergedLocalState(
     activeOps
   );
 
-  // Determine allowAllMode even before Settings is visited
+  // Determine Allow All Mode state & pending timer even before Settings is visited
   let effectiveAllowAllMode = settings?.allowAllMode ?? base.serverAllowAllMode;
+  let effectiveAllowAllUntil = base.serverAllowAllUntil;
+  let effectiveAllowAllSetByRole = base.serverAllowAllSetByRole;
+  let pendingAllowAllDuration: AllowAllDurationSpec | null = null;
   for (const op of activeOps) {
-    if (op.kind === 'settings.update' && op.patch.allowAllMode !== undefined) {
-      effectiveAllowAllMode = op.patch.allowAllMode;
+    if (op.kind === 'settings.update') {
+      if (op.patch.allowAllMode !== undefined) {
+        effectiveAllowAllMode = op.patch.allowAllMode;
+      }
+      if (op.patch.allowAllMode === false) {
+        effectiveAllowAllUntil = null;
+        effectiveAllowAllSetByRole = null;
+        pendingAllowAllDuration = null;
+      } else if (op.patch.allowAllDuration !== undefined) {
+        pendingAllowAllDuration = op.patch.allowAllDuration ?? null;
+        if (op.patch.allowAllDuration != null) {
+          effectiveAllowAllUntil = null;
+        }
+      } else if (op.patch.allowAllUntil !== undefined) {
+        effectiveAllowAllUntil = op.patch.allowAllUntil;
+        pendingAllowAllDuration = null;
+      }
     }
   }
 
@@ -352,12 +391,18 @@ export function buildMergedLocalState(
     };
   }
 
-  // Publish button appears strictly when firewall or ethers output changes (Q8 & Q13 Option A)
+  const hasAllowAllMetaChange =
+    effectiveAllowAllMode !== base.serverAllowAllMode ||
+    effectiveAllowAllUntil !== base.serverAllowAllUntil ||
+    pendingAllowAllDuration !== null;
+
+  // Publish button activates when firewall/ethers output OR Allow All timer metadata changes
   const hasPublishableChanges =
     activeOps.length > 0 &&
-    (configPreview && base.published
+    ((configPreview && base.published
       ? configPreview.hasChanges
-      : baseFw !== effectiveFwForDiff || baseEth !== effectiveEth);
+      : baseFw !== effectiveFwForDiff || baseEth !== effectiveEth) ||
+      hasAllowAllMetaChange);
 
   const canUndo = safeCursor > 0;
   const canRedo = safeCursor < history.length;
@@ -378,6 +423,8 @@ export function buildMergedLocalState(
     routerAppliedVersion: base.routerAppliedVersion,
     routerOnline: base.routerOnline,
     allowAllMode: effectiveAllowAllMode,
+    allowAllUntil: effectiveAllowAllUntil,
+    allowAllSetByRole: effectiveAllowAllSetByRole,
   };
 
   let dashboard: DashboardResponse | null = null;
@@ -451,6 +498,7 @@ export function buildMergedLocalState(
     draftActions,
     activeOps,
     configPreview,
+    pendingAllowAllDuration,
     hasAnyLocalEdits: history.length > 0,
     hasPublishableChanges,
   };
