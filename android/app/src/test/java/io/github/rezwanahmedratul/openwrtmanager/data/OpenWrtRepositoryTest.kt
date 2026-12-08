@@ -181,6 +181,9 @@ internal open class FakeOpenWrtApi : OpenWrtApi {
     override suspend fun deleteAccount(serverUrl: String, token: String, id: String) = Unit
     override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
         AdminSettingsResponse(RouterSettings(), DraftStateSummary())
+
+    override suspend fun getAccessControlSettings(serverUrl: String, token: String): AccessControlSettingsResponse =
+        AccessControlSettingsResponse(AccessControlSettings(), DraftStateSummary())
 }
 
 class OpenWrtRepositoryTest {

@@ -1,6 +1,7 @@
 package io.github.rezwanahmedratul.openwrtmanager.domain
 
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -89,12 +90,38 @@ data class Device(
 
 @Immutable
 @Serializable
+enum class AllowAllDurationUnit {
+    @SerialName("hours")
+    HOURS,
+    @SerialName("days")
+    DAYS,
+}
+
+@Immutable
+@Serializable
+data class AllowAllDurationSpec(
+    val unit: AllowAllDurationUnit,
+    val value: Int,
+)
+
+@Immutable
+@Serializable
 data class RouterSettings(
     val id: Int = 1,
     val baseFirewallTemplate: String = "",
     val allowAllMode: Boolean = false,
+    val allowAllUntil: String? = null,
+    val allowAllSetByRole: AccountRole? = null,
     val hasUnpublishedChanges: Boolean = false,
     val updatedAt: String = "",
+)
+
+@Immutable
+@Serializable
+data class AccessControlSettings(
+    val allowAllMode: Boolean = false,
+    val allowAllUntil: String? = null,
+    val allowAllSetByRole: AccountRole? = null,
 )
 
 @Immutable
@@ -113,6 +140,8 @@ data class DraftStateSummary(
     val routerAppliedVersion: Int? = null,
     val routerOnline: Boolean = false,
     val allowAllMode: Boolean = false,
+    val allowAllUntil: String? = null,
+    val allowAllSetByRole: AccountRole? = null,
 )
 
 @Immutable
@@ -437,6 +466,13 @@ data class AccountMutationResponse(
 @Serializable
 data class AdminSettingsResponse(
     val settings: RouterSettings,
+    val draftState: DraftStateSummary,
+)
+
+@Immutable
+@Serializable
+data class AccessControlSettingsResponse(
+    val accessControl: AccessControlSettings,
     val draftState: DraftStateSummary,
 )
 

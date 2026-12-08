@@ -2,6 +2,7 @@ package io.github.rezwanahmedratul.openwrtmanager.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,5 +99,65 @@ class RbacAndDiffAndPkceTest {
         val url = Pkce.buildMobileLoginUrl("https://my-panel.vercel.app/", session)
         assertTrue(url.startsWith("https://my-panel.vercel.app/login?mobile=1&state="))
         assertTrue(url.contains("&code_challenge=${session.codeChallenge}"))
+    }
+
+    @Test
+    fun allowAllRbac_andLocalDraft_handleTimedCapsAndPublishEligibility() {
+        val admin = account(AccountRole.ADMIN)
+        val manager = account(
+            AccountRole.MANAGER,
+            listOf(GroupPermission(groupId = "g-manage", permission = PermissionLevel.MANAGE))
+        )
+        val memberManage = account(
+            AccountRole.MEMBER,
+            listOf(GroupPermission(groupId = "g-manage", permission = PermissionLevel.MANAGE))
+        )
+        val memberView = account(
+            AccountRole.MEMBER,
+            listOf(GroupPermission(groupId = "g-view", permission = PermissionLevel.VIEW))
+        )
+
+        assertTrue(Rbac.canAccessSettings(admin))
+        assertTrue(Rbac.canAccessSettings(manager))
+        assertTrue(Rbac.canAccessSettings(memberManage))
+        assertFalse(Rbac.canAccessSettings(memberView))
+
+        assertNull(Rbac.getAllowAllMaxDays(AccountRole.ADMIN))
+        assertEquals(7, Rbac.getAllowAllMaxDays(AccountRole.MANAGER))
+        assertEquals(3, Rbac.getAllowAllMaxDays(AccountRole.MEMBER))
+        assertEquals(30, Rbac.getAllowAllDropdownMaxDays(AccountRole.ADMIN))
+
+        assertTrue(Rbac.canTurnOffAllowAll(AccountRole.MEMBER, true, AccountRole.MEMBER, "2099-01-01T00:00:00Z"))
+        assertFalse(Rbac.canTurnOffAllowAll(AccountRole.MEMBER, true, AccountRole.MANAGER, "2099-01-01T00:00:00Z"))
+        assertTrue(Rbac.canTurnOffAllowAll(AccountRole.MANAGER, true, AccountRole.MEMBER, "2099-01-01T00:00:00Z"))
+        assertFalse(Rbac.canTurnOffAllowAll(AccountRole.MANAGER, true, AccountRole.ADMIN, null))
+        assertTrue(Rbac.canTurnOffAllowAll(AccountRole.ADMIN, true, AccountRole.ADMIN, null))
+
+        // LocalDraftEngine marks Publish eligible when extending an active timed Allow All Mode
+        val base = LocalDraftBaseState(
+            serverAllowAllMode = true,
+            serverAllowAllUntil = "2026-12-09T12:00:00Z",
+            serverAllowAllSetByRole = AccountRole.MEMBER,
+        )
+        val act = LocalDraftAction(
+            id = "act_1",
+            seq = 1,
+            summary = "Pause access control for 4 hours",
+            actorName = "Manager",
+            createdAt = "2026-12-08T12:00:00Z",
+            ops = listOf(
+                ClientPublishOp.SettingsUpdate(
+                    allowAllMode = true,
+                    allowAllUntil = null,
+                    includeAllowAllUntil = true,
+                    allowAllDuration = AllowAllDurationSpec(AllowAllDurationUnit.HOURS, 4),
+                    includeAllowAllDuration = true,
+                )
+            ),
+        )
+        val merged = LocalDraftEngine.buildMergedState(base, listOf(act), 1)
+        assertTrue(merged.hasPublishableChanges)
+        assertEquals(AllowAllDurationSpec(AllowAllDurationUnit.HOURS, 4), merged.pendingAllowAllDuration)
+        assertTrue(merged.draftState.allowAllMode)
     }
 }

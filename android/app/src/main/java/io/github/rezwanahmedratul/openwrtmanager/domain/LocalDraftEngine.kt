@@ -123,12 +123,29 @@ sealed interface ClientPublishOp {
     data class SettingsUpdate(
         val baseFirewallTemplate: String? = null,
         val allowAllMode: Boolean? = null,
+        val allowAllUntil: String? = null,
+        val includeAllowAllUntil: Boolean = false,
+        val allowAllDuration: AllowAllDurationSpec? = null,
+        val includeAllowAllDuration: Boolean = false,
     ) : ClientPublishOp {
         override fun toJsonObject(): JsonObject = buildJsonObject {
             put("kind", "settings.update")
             put("patch", buildJsonObject {
                 if (baseFirewallTemplate != null) put("baseFirewallTemplate", baseFirewallTemplate)
                 if (allowAllMode != null) put("allowAllMode", allowAllMode)
+                if (includeAllowAllUntil) {
+                    if (allowAllUntil != null) put("allowAllUntil", allowAllUntil) else put("allowAllUntil", JsonNull)
+                }
+                if (includeAllowAllDuration) {
+                    if (allowAllDuration != null) {
+                        put("allowAllDuration", buildJsonObject {
+                            put("unit", if (allowAllDuration.unit == AllowAllDurationUnit.HOURS) "hours" else "days")
+                            put("value", allowAllDuration.value)
+                        })
+                    } else {
+                        put("allowAllDuration", JsonNull)
+                    }
+                }
             })
         }
     }
@@ -155,6 +172,8 @@ data class LocalDraftBaseState(
     val routerAppliedVersion: Int? = null,
     val routerOnline: Boolean = false,
     val serverAllowAllMode: Boolean = false,
+    val serverAllowAllUntil: String? = null,
+    val serverAllowAllSetByRole: AccountRole? = null,
 )
 
 data class MergedLocalState(
@@ -167,6 +186,7 @@ data class MergedLocalState(
     val draftActions: List<DraftActionListItem>,
     val activeOps: List<ClientPublishOp>,
     val configPreview: ConfigPreviewResponse?,
+    val pendingAllowAllDuration: AllowAllDurationSpec?,
     val hasAnyLocalEdits: Boolean,
     val hasPublishableChanges: Boolean,
 )
@@ -258,9 +278,22 @@ object LocalDraftEngine {
                 }
                 is ClientPublishOp.SettingsUpdate -> {
                     if (settings != null) {
+                        val nextMode = op.allowAllMode ?: settings.allowAllMode
+                        var nextUntil = settings.allowAllUntil
+                        var nextRole = settings.allowAllSetByRole
+                        if (op.allowAllMode == false) {
+                            nextUntil = null
+                            nextRole = null
+                        } else if (op.includeAllowAllDuration && op.allowAllDuration != null) {
+                            nextUntil = null
+                        } else if (op.includeAllowAllUntil) {
+                            nextUntil = op.allowAllUntil
+                        }
                         settings = settings.copy(
                             baseFirewallTemplate = op.baseFirewallTemplate ?: settings.baseFirewallTemplate,
-                            allowAllMode = op.allowAllMode ?: settings.allowAllMode,
+                            allowAllMode = nextMode,
+                            allowAllUntil = nextUntil,
+                            allowAllSetByRole = nextRole,
                             updatedAt = now,
                         )
                     }
@@ -314,9 +347,27 @@ object LocalDraftEngine {
         )
 
         var effectiveAllowAll = settings?.allowAllMode ?: base.serverAllowAllMode
+        var effectiveAllowAllUntil = base.serverAllowAllUntil
+        var effectiveAllowAllSetByRole = base.serverAllowAllSetByRole
+        var pendingAllowAllDuration: AllowAllDurationSpec? = null
         for (op in activeOps) {
-            if (op is ClientPublishOp.SettingsUpdate && op.allowAllMode != null) {
-                effectiveAllowAll = op.allowAllMode
+            if (op is ClientPublishOp.SettingsUpdate) {
+                if (op.allowAllMode != null) {
+                    effectiveAllowAll = op.allowAllMode
+                }
+                if (op.allowAllMode == false) {
+                    effectiveAllowAllUntil = null
+                    effectiveAllowAllSetByRole = null
+                    pendingAllowAllDuration = null
+                } else if (op.includeAllowAllDuration) {
+                    pendingAllowAllDuration = op.allowAllDuration
+                    if (op.allowAllDuration != null) {
+                        effectiveAllowAllUntil = null
+                    }
+                } else if (op.includeAllowAllUntil) {
+                    effectiveAllowAllUntil = op.allowAllUntil
+                    pendingAllowAllDuration = null
+                }
             }
         }
 
@@ -369,11 +420,17 @@ object LocalDraftEngine {
             )
         }
 
-        val hasPublishableChanges = activeOps.isNotEmpty() && if (configPreview != null && base.published != null) {
-            configPreview.hasChanges
-        } else {
-            baseFw != effFw || baseEth != effEth
-        }
+        val hasAllowAllMetaChange = effectiveAllowAll != base.serverAllowAllMode ||
+            effectiveAllowAllUntil != base.serverAllowAllUntil ||
+            pendingAllowAllDuration != null
+
+        val hasPublishableChanges = activeOps.isNotEmpty() && (
+            (if (configPreview != null && base.published != null) {
+                configPreview.hasChanges
+            } else {
+                baseFw != effFw || baseEth != effEth
+            }) || hasAllowAllMetaChange
+        )
 
         val canUndo = safeCursor > 0
         val canRedo = safeCursor < history.size
@@ -389,6 +446,8 @@ object LocalDraftEngine {
             routerAppliedVersion = base.routerAppliedVersion,
             routerOnline = base.routerOnline,
             allowAllMode = effectiveAllowAll,
+            allowAllUntil = effectiveAllowAllUntil,
+            allowAllSetByRole = effectiveAllowAllSetByRole,
         )
 
         val dashboard = base.dashboard?.let { dash ->
@@ -452,6 +511,7 @@ object LocalDraftEngine {
             draftActions = draftActions,
             activeOps = activeOps,
             configPreview = configPreview,
+            pendingAllowAllDuration = pendingAllowAllDuration,
             hasAnyLocalEdits = history.isNotEmpty(),
             hasPublishableChanges = hasPublishableChanges,
         )

@@ -50,6 +50,7 @@ class SwrCacheStore(context: Context) : CacheStorage {
         const val CONFIG_VERSIONS = "config_versions"
         const val ROUTER = "router"
         const val SETTINGS = "settings"
+        const val ACCESS_CONTROL = "access_control"
         const val ACCOUNTS = "accounts"
 
         fun configVersion(version: Int): String = "config_version_$version"

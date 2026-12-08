@@ -294,6 +294,7 @@ class OpenWrtRepository(
             SwrCacheStore.Keys.CONFIG_VERSIONS,
             SwrCacheStore.Keys.ROUTER,
             SwrCacheStore.Keys.SETTINGS,
+            SwrCacheStore.Keys.ACCESS_CONTROL,
             SwrCacheStore.Keys.ACCOUNTS,
         )
     }

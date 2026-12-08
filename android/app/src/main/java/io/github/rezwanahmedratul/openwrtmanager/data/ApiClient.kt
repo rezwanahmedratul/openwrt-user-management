@@ -61,6 +61,7 @@ interface OpenWrtApi {
     suspend fun updateAccount(serverUrl: String, token: String, id: String, name: String? = null, role: AccountRole? = null, status: AccountStatus? = null, permissions: List<GroupPermissionInput>? = null): AccountMutationResponse
     suspend fun deleteAccount(serverUrl: String, token: String, id: String)
     suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse
+    suspend fun getAccessControlSettings(serverUrl: String, token: String): AccessControlSettingsResponse
     suspend fun fetchImageBytes(url: String): ByteArray? = null
 }
 
@@ -335,6 +336,15 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
             "GET",
             "/api/admin/settings",
             deserializer = AdminSettingsResponse.serializer(),
+        )
+
+    override suspend fun getAccessControlSettings(serverUrl: String, token: String): AccessControlSettingsResponse =
+        request(
+            serverUrl,
+            token,
+            "GET",
+            "/api/settings/access-control",
+            deserializer = AccessControlSettingsResponse.serializer(),
         )
 
     private fun buildPermissionsArray(permissions: List<GroupPermissionInput>): JsonArray =

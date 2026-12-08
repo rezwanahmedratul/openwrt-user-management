@@ -2,9 +2,24 @@ package io.github.rezwanahmedratul.openwrtmanager.domain
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object Formatters {
+    private val dateTime12hFormatter =
+        DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
+
+    fun dateTime12h(isoString: String?): String {
+        if (isoString.isNullOrBlank()) return "—"
+        return try {
+            val zdt = Instant.parse(isoString).atZone(ZoneId.systemDefault())
+            dateTime12hFormatter.format(zdt)
+        } catch (_: Exception) {
+            isoString
+        }
+    }
+
     fun relativeTime(isoString: String?): String {
         if (isoString.isNullOrBlank()) return "—"
         val instant = try {

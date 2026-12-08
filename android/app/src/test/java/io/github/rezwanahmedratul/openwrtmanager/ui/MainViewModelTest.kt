@@ -469,4 +469,55 @@ class MainViewModelTest {
         assertNull(vm.config.value.diffSummary)
         assertTrue(vm.config.value.firewallDiffRows.isEmpty())
     }
+
+    @Test
+    fun memberWithManage_canNavigateToSettings_andStageTimedAllowAllMode() = runTest(testDispatcher) {
+        val memberAccount = Account(
+            id = "acc_mem",
+            email = "member@example.com",
+            name = "Member",
+            role = AccountRole.MEMBER,
+            status = AccountStatus.ACTIVE,
+            groupPermissions = listOf(GroupPermission(groupId = "grp_1", permission = PermissionLevel.MANAGE)),
+        )
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_mem",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        var accessControlCalls = 0
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getSessionStatus(serverUrl: String, token: String): SessionStatusResponse =
+                SessionStatusResponse(
+                    authenticated = true,
+                    account = memberAccount,
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                )
+
+            override suspend fun getAccessControlSettings(serverUrl: String, token: String): AccessControlSettingsResponse {
+                accessControlCalls++
+                return AccessControlSettingsResponse(
+                    accessControl = AccessControlSettings(allowAllMode = false),
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                )
+            }
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.navigate(AppRoute.SETTINGS)
+        advanceUntilIdle()
+        assertEquals(AppRoute.SETTINGS, vm.activeRoute.value)
+        assertTrue(accessControlCalls >= 1)
+
+        vm.stageAllowAllDuration(AllowAllDurationUnit.HOURS, 3)
+        assertTrue(vm.effectiveDraftState.value.hasUnpublishedChanges)
+        assertTrue(vm.effectiveDraftState.value.allowAllMode)
+        assertEquals(AllowAllDurationSpec(AllowAllDurationUnit.HOURS, 3), vm.settings.value.pendingAllowAllDuration)
+    }
 }

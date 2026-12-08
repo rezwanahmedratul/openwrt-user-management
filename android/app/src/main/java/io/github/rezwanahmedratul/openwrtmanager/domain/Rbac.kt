@@ -32,6 +32,35 @@ object Rbac {
         return account.groupPermissions.any { it.permission == PermissionLevel.MANAGE }
     }
 
+    fun canAccessSettings(account: Account): Boolean = canPublish(account)
+
+    fun getRoleRank(role: AccountRole?): Int = when (role) {
+        AccountRole.ADMIN -> 3
+        AccountRole.MANAGER -> 2
+        AccountRole.MEMBER -> 1
+        null -> 0
+    }
+
+    fun getAllowAllMaxDays(role: AccountRole): Int? = when (role) {
+        AccountRole.ADMIN -> null
+        AccountRole.MANAGER -> 7
+        AccountRole.MEMBER -> 3
+    }
+
+    fun getAllowAllDropdownMaxDays(role: AccountRole): Int = getAllowAllMaxDays(role) ?: 30
+
+    fun canTurnOffAllowAll(
+        actorRole: AccountRole,
+        activeAllowAllMode: Boolean,
+        activeSetByRole: AccountRole?,
+        activeUntil: String?,
+    ): Boolean {
+        if (!activeAllowAllMode) return false
+        if (actorRole == AccountRole.ADMIN) return true
+        if (activeUntil.isNullOrBlank()) return false
+        return getRoleRank(actorRole) >= getRoleRank(activeSetByRole)
+    }
+
     fun roleLabel(role: AccountRole): String = when (role) {
         AccountRole.ADMIN -> "Admin"
         AccountRole.MANAGER -> "Manager"

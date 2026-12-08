@@ -82,6 +82,8 @@ data class SettingsUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val settings: RouterSettings? = null,
+    val accessControl: AccessControlSettings = AccessControlSettings(),
+    val pendingAllowAllDuration: AllowAllDurationSpec? = null,
     val accounts: List<Account> = emptyList(),
     val groups: List<Group> = emptyList(),
     val savingSettings: Boolean = false,
@@ -204,6 +206,8 @@ class MainViewModel(
                     routerAppliedVersion = baseState.routerAppliedVersion ?: ds.routerAppliedVersion,
                     routerOnline = if (baseState.dashboard != null) baseState.routerOnline else ds.routerOnline,
                     serverAllowAllMode = if (baseState.settings != null) baseState.serverAllowAllMode else ds.allowAllMode,
+                    serverAllowAllUntil = if (baseState.settings != null) baseState.serverAllowAllUntil else ds.allowAllUntil,
+                    serverAllowAllSetByRole = if (baseState.settings != null) baseState.serverAllowAllSetByRole else ds.allowAllSetByRole,
                 )
                 recomputeMergedViews(recomputeDiff = false)
             }
@@ -233,6 +237,8 @@ class MainViewModel(
                 routerAppliedVersion = baseState.routerAppliedVersion ?: serverSummary.routerAppliedVersion,
                 routerOnline = if (baseState.dashboard != null) baseState.routerOnline else serverSummary.routerOnline,
                 allowAllMode = baseState.settings?.allowAllMode ?: serverSummary.allowAllMode,
+                allowAllUntil = baseState.settings?.allowAllUntil ?: baseState.serverAllowAllUntil ?: serverSummary.allowAllUntil,
+                allowAllSetByRole = baseState.settings?.allowAllSetByRole ?: baseState.serverAllowAllSetByRole ?: serverSummary.allowAllSetByRole,
             )
         } else {
             merged.draftState
@@ -258,14 +264,18 @@ class MainViewModel(
             }
         }
 
-        merged.settings?.let { stSettings ->
-            _settings.update { st ->
-                st.copy(
-                    settings = stSettings,
-                    groups = if (merged.groups.isNotEmpty() || merged.hasAnyLocalEdits) merged.groups else st.groups,
-                    savingSettings = false,
-                )
-            }
+        _settings.update { st ->
+            st.copy(
+                settings = merged.settings ?: st.settings,
+                accessControl = AccessControlSettings(
+                    allowAllMode = _effectiveDraftState.value.allowAllMode,
+                    allowAllUntil = _effectiveDraftState.value.allowAllUntil,
+                    allowAllSetByRole = _effectiveDraftState.value.allowAllSetByRole,
+                ),
+                pendingAllowAllDuration = merged.pendingAllowAllDuration,
+                groups = if (merged.groups.isNotEmpty() || merged.hasAnyLocalEdits) merged.groups else st.groups,
+                savingSettings = false,
+            )
         }
 
         val preview = merged.configPreview
@@ -345,8 +355,9 @@ class MainViewModel(
 
     fun navigate(route: AppRoute) {
         val acc = session.value.account
-        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS)
+        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS)
         if (adminOnly && (acc == null || !Rbac.isAdmin(acc))) return
+        if (route == AppRoute.SETTINGS && (acc == null || !Rbac.canAccessSettings(acc))) return
         _activeRoute.value = route
         loadRouteData(route, forceRefresh = false)
     }
@@ -537,6 +548,14 @@ class MainViewModel(
                 baseState = baseState.copy(
                     latestPublishedVersion = res.published.version,
                     latestPublishedHash = res.published.hash,
+                    serverAllowAllMode = res.draftState.allowAllMode,
+                    serverAllowAllUntil = res.draftState.allowAllUntil,
+                    serverAllowAllSetByRole = res.draftState.allowAllSetByRole,
+                    settings = baseState.settings?.copy(
+                        allowAllMode = res.draftState.allowAllMode,
+                        allowAllUntil = res.draftState.allowAllUntil,
+                        allowAllSetByRole = res.draftState.allowAllSetByRole,
+                    ),
                     published = ConfigPublishedPayload(
                         version = res.published.version,
                         hash = res.published.hash,
@@ -603,6 +622,8 @@ class MainViewModel(
             routerAppliedVersion = res.draftState.routerAppliedVersion,
             routerOnline = res.draftState.routerOnline,
             serverAllowAllMode = if (baseState.settings != null) baseState.serverAllowAllMode else res.draftState.allowAllMode,
+            serverAllowAllUntil = if (baseState.settings != null) baseState.serverAllowAllUntil else res.draftState.allowAllUntil,
+            serverAllowAllSetByRole = if (baseState.settings != null) baseState.serverAllowAllSetByRole else res.draftState.allowAllSetByRole,
         )
         recomputeMergedViews(recomputeDiff = false)
     }
@@ -659,6 +680,8 @@ class MainViewModel(
             routerAppliedVersion = res.draftState.routerAppliedVersion,
             routerOnline = res.draftState.routerOnline,
             serverAllowAllMode = if (baseState.settings != null) baseState.serverAllowAllMode else res.draftState.allowAllMode,
+            serverAllowAllUntil = if (baseState.settings != null) baseState.serverAllowAllUntil else res.draftState.allowAllUntil,
+            serverAllowAllSetByRole = if (baseState.settings != null) baseState.serverAllowAllSetByRole else res.draftState.allowAllSetByRole,
         )
         recomputeMergedViews(recomputeDiff = true)
     }
@@ -1083,6 +1106,8 @@ class MainViewModel(
             devicesLoaded = baseState.devicesLoaded || devicesRes != null,
             settings = settingsRes?.settings ?: baseState.settings,
             serverAllowAllMode = settingsRes?.settings?.allowAllMode ?: baseState.serverAllowAllMode,
+            serverAllowAllUntil = settingsRes?.settings?.allowAllUntil ?: baseState.serverAllowAllUntil,
+            serverAllowAllSetByRole = settingsRes?.settings?.allowAllSetByRole ?: baseState.serverAllowAllSetByRole,
             latestPublishedVersion = preview.published?.version ?: baseState.latestPublishedVersion,
             latestPublishedHash = preview.published?.hash ?: baseState.latestPublishedHash,
         )
@@ -1159,6 +1184,9 @@ class MainViewModel(
                 baseState = baseState.copy(
                     devicesLoaded = false,
                     settings = null,
+                    serverAllowAllMode = res.draftState.allowAllMode,
+                    serverAllowAllUntil = res.draftState.allowAllUntil,
+                    serverAllowAllSetByRole = res.draftState.allowAllSetByRole,
                     latestPublishedVersion = res.published.version,
                     latestPublishedHash = res.published.hash,
                 )
@@ -1277,10 +1305,44 @@ class MainViewModel(
         loadLogs(forceRefresh = false, resetOffset = false)
     }
 
-    // ---- Settings & Accounts (ADMIN) ----
+    // ---- Settings & Accounts (ADMIN + MANAGE MANAGER/MEMBER) ----
 
     fun loadSettings(forceRefresh: Boolean) {
+        val acc = session.value.account ?: return
+        if (!Rbac.canAccessSettings(acc)) return
+
         viewModelScope.launch {
+            if (!Rbac.isAdmin(acc)) {
+                val cachedAccess = repo.readCache(
+                    SwrCacheStore.Keys.ACCESS_CONTROL,
+                    AccessControlSettingsResponse.serializer(),
+                    SwrCacheStore.TtlMs.ENTITIES,
+                )
+                if (cachedAccess != null) {
+                    ingestAccessControlBase(cachedAccess.data)
+                    if (!forceRefresh && cachedAccess.isFresh) return@launch
+                }
+                _settings.update {
+                    it.copy(
+                        loading = (cachedAccess == null && !baseState.serverAllowAllMode && baseState.serverAllowAllUntil == null),
+                        refreshing = cachedAccess != null,
+                        error = null,
+                    )
+                }
+                runCatching {
+                    repo.withAuthedApi { url, tok -> repo.api.getAccessControlSettings(url, tok) }
+                }.onSuccess { res ->
+                    repo.writeCache(SwrCacheStore.Keys.ACCESS_CONTROL, AccessControlSettingsResponse.serializer(), res)
+                    repo.updateDraftState(res.draftState)
+                    ingestAccessControlBase(res)
+                }.onFailure { err ->
+                    _settings.update {
+                        it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load settings.")
+                    }
+                }
+                return@launch
+            }
+
             val cachedSettings = repo.readCache(
                 SwrCacheStore.Keys.SETTINGS,
                 AdminSettingsResponse.serializer(),
@@ -1319,11 +1381,29 @@ class MainViewModel(
         }
     }
 
+    private fun ingestAccessControlBase(res: AccessControlSettingsResponse) {
+        baseState = baseState.copy(
+            serverAllowAllMode = res.accessControl.allowAllMode,
+            serverAllowAllUntil = res.accessControl.allowAllUntil,
+            serverAllowAllSetByRole = res.accessControl.allowAllSetByRole,
+        )
+        _settings.update { st ->
+            st.copy(
+                loading = false,
+                refreshing = false,
+                error = null,
+            )
+        }
+        recomputeMergedViews(recomputeDiff = false)
+    }
+
     private fun ingestSettingsBase(s: AdminSettingsResponse, a: AdminAccountsResponse) {
         baseState = baseState.copy(
             settings = s.settings,
             groups = if (baseState.devicesLoaded) baseState.groups else a.groups,
             serverAllowAllMode = s.settings.allowAllMode,
+            serverAllowAllUntil = s.settings.allowAllUntil,
+            serverAllowAllSetByRole = s.settings.allowAllSetByRole,
         )
         _settings.update { st ->
             st.copy(
@@ -1340,11 +1420,57 @@ class MainViewModel(
     fun toggleAllowAllMode(enabled: Boolean) {
         stageDraftAction(
             summary = "${if (enabled) "Enabled" else "Disabled"} Allow All Mode",
-            ops = listOf(ClientPublishOp.SettingsUpdate(allowAllMode = enabled)),
+            ops = listOf(
+                ClientPublishOp.SettingsUpdate(
+                    allowAllMode = enabled,
+                    allowAllUntil = null,
+                    includeAllowAllUntil = true,
+                    allowAllDuration = null,
+                    includeAllowAllDuration = true,
+                )
+            ),
         )
         _snackbar.tryEmit(
-            if (enabled) "Allow All Mode enabled locally" else "Allow All Mode disabled locally"
+            if (enabled) "Allow All Mode enabled locally" else "Turn off saved to draft"
         )
+    }
+
+    fun stageAllowAllDuration(unit: AllowAllDurationUnit, value: Int) {
+        val unitText = if (unit == AllowAllDurationUnit.HOURS) {
+            if (value == 1) "hour" else "hours"
+        } else {
+            if (value == 1) "day" else "days"
+        }
+        stageDraftAction(
+            summary = "Pause access control for $value $unitText",
+            ops = listOf(
+                ClientPublishOp.SettingsUpdate(
+                    allowAllMode = true,
+                    allowAllUntil = null,
+                    includeAllowAllUntil = true,
+                    allowAllDuration = AllowAllDurationSpec(unit, value),
+                    includeAllowAllDuration = true,
+                )
+            ),
+        )
+        _snackbar.tryEmit("Saved $value $unitText pause to draft")
+    }
+
+    fun stageAllowAllUntil(isoTimestamp: String) {
+        val formatted = Formatters.dateTime12h(isoTimestamp)
+        stageDraftAction(
+            summary = "Pause access control until $formatted",
+            ops = listOf(
+                ClientPublishOp.SettingsUpdate(
+                    allowAllMode = true,
+                    allowAllUntil = isoTimestamp,
+                    includeAllowAllUntil = true,
+                    allowAllDuration = null,
+                    includeAllowAllDuration = true,
+                )
+            ),
+        )
+        _snackbar.tryEmit("Saved until $formatted to draft")
     }
 
     fun saveBaseFirewallTemplate(template: String) {

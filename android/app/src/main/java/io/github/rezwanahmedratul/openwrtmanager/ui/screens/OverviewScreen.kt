@@ -68,7 +68,12 @@ fun OverviewScreen(
 
             if (draftState.allowAllMode) {
                 item(key = "allow_all_warn") {
-                    WarningBanner("Allow All Mode is ON — all LAN devices have WAN access.")
+                    val text = if (!draftState.allowAllUntil.isNullOrBlank()) {
+                        "Allow All Mode is active until ${Formatters.dateTime12h(draftState.allowAllUntil)}."
+                    } else {
+                        "Allow All Mode is active — all devices can connect."
+                    }
+                    WarningBanner(text)
                 }
             }
 

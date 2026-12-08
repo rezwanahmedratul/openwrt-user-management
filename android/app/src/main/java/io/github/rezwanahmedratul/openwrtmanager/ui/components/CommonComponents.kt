@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -334,6 +335,7 @@ fun StitchBackTopBar(
 @Composable
 fun StitchBottomBar(
     isAdmin: Boolean,
+    canAccessSettings: Boolean,
     activeRoute: AppRoute,
     moreSheetOpen: Boolean,
     onSelectRoute: (AppRoute) -> Unit,
@@ -396,6 +398,16 @@ fun StitchBottomBar(
                     modifier = Modifier.weight(1f),
                 )
             } else {
+                if (canAccessSettings) {
+                    StitchBottomNavItem(
+                        label = "Settings",
+                        selected = activeRoute == AppRoute.SETTINGS,
+                        selectedIcon = Icons.Filled.Settings,
+                        unselectedIcon = Icons.Outlined.Settings,
+                        onClick = { onSelectRoute(AppRoute.SETTINGS) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 StitchBottomNavItem(
                     label = "Account",
                     selected = activeRoute == AppRoute.ACCOUNT,

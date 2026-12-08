@@ -142,13 +142,15 @@ fun OpenWrtNavRoot(
     val isAuthenticatedDest = session.authPhase == AuthPhase.AUTHENTICATED && account != null && currentAppRoute != null
     val isAdmin = account != null && Rbac.isAdmin(account)
     val canPublish = account != null && Rbac.canPublish(account)
+    val canAccessSettings = account != null && Rbac.canAccessSettings(account)
     val draft = effectiveDraft
     val hasDraftActions = hasAnyLocalEdits || draft.canUndo || draft.canRedo || draft.pendingActionCount > 0 || draft.hasUnpublishedChanges
 
     fun navigateTopTab(route: AppRoute) {
         if (account == null) return
-        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS)
+        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS)
         if (adminOnly && !Rbac.isAdmin(account)) return
+        if (route == AppRoute.SETTINGS && !Rbac.canAccessSettings(account)) return
         moreSheetOpen = false
         val dest = NavRoutes.fromAppRoute(route)
         if (currentDest == dest) return
@@ -163,8 +165,9 @@ fun OpenWrtNavRoot(
 
     fun navigateSecondary(route: AppRoute) {
         if (account == null) return
-        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS)
+        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS)
         if (adminOnly && !Rbac.isAdmin(account)) return
+        if (route == AppRoute.SETTINGS && !Rbac.canAccessSettings(account)) return
         moreSheetOpen = false
         val dest = NavRoutes.fromAppRoute(route)
         if (currentDest == dest) return
@@ -186,8 +189,8 @@ fun OpenWrtNavRoot(
     }
 
     val onSecondaryScreen = isAuthenticatedDest && (
-        currentAppRoute in setOf(AppRoute.ROUTER, AppRoute.LOGS, AppRoute.SETTINGS) ||
-            (currentAppRoute == AppRoute.ACCOUNT && isAdmin)
+        currentAppRoute in setOf(AppRoute.ROUTER, AppRoute.LOGS) ||
+            ((currentAppRoute == AppRoute.SETTINGS || currentAppRoute == AppRoute.ACCOUNT) && isAdmin)
         )
 
     BackHandler(enabled = onSecondaryScreen) {
@@ -206,8 +209,7 @@ fun OpenWrtNavRoot(
                 val useBackHeader = activeAppRoute in setOf(
                     AppRoute.ROUTER,
                     AppRoute.LOGS,
-                    AppRoute.SETTINGS,
-                ) || (activeAppRoute == AppRoute.ACCOUNT && isAdmin)
+                ) || ((activeAppRoute == AppRoute.SETTINGS || activeAppRoute == AppRoute.ACCOUNT) && isAdmin)
 
                 if (useBackHeader) {
                     val backTitle = when (activeAppRoute) {
@@ -220,6 +222,7 @@ fun OpenWrtNavRoot(
                     val showBackDraftControls = canPublish && activeAppRoute in setOf(
                         AppRoute.ROUTER,
                         AppRoute.LOGS,
+                        AppRoute.SETTINGS,
                     )
                     StitchBackTopBar(
                         title = backTitle,
@@ -240,6 +243,7 @@ fun OpenWrtNavRoot(
                         AppRoute.OVERVIEW -> "Overview"
                         AppRoute.DEVICES -> "Devices"
                         AppRoute.CONFIG -> "Config"
+                        AppRoute.SETTINGS -> "Settings"
                         AppRoute.ACCOUNT -> "Account & Preferences"
                         else -> "Overview"
                     }
@@ -247,6 +251,7 @@ fun OpenWrtNavRoot(
                         AppRoute.OVERVIEW,
                         AppRoute.DEVICES,
                         AppRoute.CONFIG,
+                        AppRoute.SETTINGS,
                     )
                     StitchTopBar(
                         title = mainTitle,
@@ -268,6 +273,7 @@ fun OpenWrtNavRoot(
             if (isAuthenticatedDest) {
                 StitchBottomBar(
                     isAdmin = isAdmin,
+                    canAccessSettings = canAccessSettings,
                     activeRoute = currentAppRoute!!,
                     moreSheetOpen = moreSheetOpen,
                     onSelectRoute = { navigateTopTab(it) },
@@ -386,12 +392,14 @@ fun OpenWrtNavRoot(
 
             composable(NavRoutes.SETTINGS) {
                 val acc = account ?: return@composable
-                if (!isAdmin) return@composable
+                if (!canAccessSettings) return@composable
                 SettingsScreen(
                     currentAccount = acc,
                     state = settingsState,
                     onRefresh = { requestRefresh(AppRoute.SETTINGS) },
                     onToggleAllowAll = { viewModel.toggleAllowAllMode(it) },
+                    onStageAllowAllDuration = { unit, value -> viewModel.stageAllowAllDuration(unit, value) },
+                    onStageAllowAllUntil = { iso -> viewModel.stageAllowAllUntil(iso) },
                     onSaveTemplate = { viewModel.saveBaseFirewallTemplate(it) },
                     onSaveAccount = { id, email, name, role, st, perms ->
                         viewModel.saveAccount(id, email, name, role, st, perms)

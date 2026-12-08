@@ -38,6 +38,8 @@ fun SettingsScreen(
     state: SettingsUiState,
     onRefresh: () -> Unit,
     onToggleAllowAll: (Boolean) -> Unit,
+    onStageAllowAllDuration: (AllowAllDurationUnit, Int) -> Unit,
+    onStageAllowAllUntil: (String) -> Unit,
     onSaveTemplate: (String) -> Unit,
     onSaveAccount: suspend (
         editingId: String?,
@@ -54,6 +56,7 @@ fun SettingsScreen(
     val s = LocalStitchSpacing.current
     val r = LocalStitchRadii.current
     val clipboard = LocalClipboardManager.current
+    val isAdmin = Rbac.isAdmin(currentAccount)
 
     var templateDraft by remember(state.settings?.baseFirewallTemplate) {
         mutableStateOf(state.settings?.baseFirewallTemplate.orEmpty())
@@ -77,7 +80,7 @@ fun SettingsScreen(
                 item(key = "error") { ErrorBanner(state.error) }
             }
 
-            if (state.loading && state.settings == null) {
+            if (state.loading && isAdmin && state.settings == null) {
                 item(key = "loading") {
                     Box(
                         modifier = Modifier
@@ -91,53 +94,30 @@ fun SettingsScreen(
                 return@LazyColumn
             }
 
-            state.settings?.let { settings ->
-                // Access Mode -> Allow All Mode
-                item(key = "allow_all") {
-                    Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
-                        Text(
-                            text = "Access Mode",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = c.onSurface,
-                        )
-                        StitchCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = s.md),
-                                    verticalArrangement = Arrangement.spacedBy(s.xs),
-                                ) {
-                                    Text(
-                                        text = "Allow All Mode",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = c.onSurface,
-                                    )
-                                    Text(
-                                        text = "All devices have internet access until disabled.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurfaceSecondary,
-                                    )
-                                }
-                                StitchSwitch(
-                                    checked = settings.allowAllMode,
-                                    enabled = !state.savingSettings,
-                                    onCheckedChange = { next ->
-                                        if (next) {
-                                            confirmEnableAllowAll = true
-                                        } else {
-                                            onToggleAllowAll(false)
-                                        }
-                                    },
-                                )
+            // Access Mode -> Timed & Indefinite Allow All Mode (ADMIN + MANAGE MANAGER/MEMBER)
+            item(key = "allow_all") {
+                AccessControlCard(
+                    currentAccount = currentAccount,
+                    accessControl = state.accessControl,
+                    pendingDuration = state.pendingAllowAllDuration,
+                    saving = state.savingSettings,
+                    onToggleIndefinite = if (isAdmin) {
+                        { next ->
+                            if (next) {
+                                confirmEnableAllowAll = true
+                            } else {
+                                onToggleAllowAll(false)
                             }
                         }
-                    }
-                }
+                    } else null,
+                    onStageDuration = onStageAllowAllDuration,
+                    onStageUntil = onStageAllowAllUntil,
+                    onTurnOff = { onToggleAllowAll(false) },
+                )
+            }
+
+            if (isAdmin) {
+                state.settings?.let { settings ->
 
                 // Accounts List (GLOSSARY role names: Admin, Manager, Member)
                 item(key = "accounts") {
@@ -397,6 +377,7 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
