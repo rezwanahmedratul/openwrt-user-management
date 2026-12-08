@@ -60,7 +60,21 @@ export const MacSegmentInput = React.forwardRef<MacSegmentInputHandle, MacSegmen
     const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Backspace' && octets[index] === '' && index > 0) {
         e.preventDefault();
-        inputRefs.current[index - 1]?.focus();
+        const prevVal = octets[index - 1] ?? '';
+        const nextVal = prevVal.slice(0, -1);
+        if (prevVal.length > 0) {
+          const next = [...octets];
+          next[index - 1] = nextVal;
+          onChange(next);
+        }
+        const prevInput = inputRefs.current[index - 1];
+        if (prevInput) {
+          prevInput.focus();
+          const endPos = nextVal.length;
+          window.requestAnimationFrame(() => {
+            prevInput.setSelectionRange(endPos, endPos);
+          });
+        }
       } else if (e.key === 'ArrowLeft' && index > 0) {
         const input = e.currentTarget;
         if (input.selectionStart === 0) {
