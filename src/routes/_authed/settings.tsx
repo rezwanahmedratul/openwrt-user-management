@@ -6,27 +6,45 @@ import {
   updateDraftStateSnapshot,
   useAppContext,
 } from '../../lib/app-context';
-import { isAdmin } from '../../lib/rbac';
+import { canAccessSettings, isAdmin } from '../../lib/rbac';
 import { SettingsPage } from '../../pages/SettingsPage';
 
 export const Route = createFileRoute('/_authed/settings')({
   beforeLoad: ({ context }) => {
-    if (!isAdmin(context.account)) {
+    if (!canAccessSettings(context.account)) {
       throw redirect({ to: '/', replace: true });
     }
   },
-  loader: async () => {
+  loader: async ({ context }) => {
     try {
-      const [accRes, setRes] = await Promise.all([
-        api.getAdminAccounts(),
-        api.getAdminSettings(),
-      ]);
-      updateDraftStateSnapshot(setRes.draftState);
+      if (isAdmin(context.account)) {
+        const [accRes, setRes] = await Promise.all([
+          api.getAdminAccounts(),
+          api.getAdminSettings(),
+        ]);
+        updateDraftStateSnapshot(setRes.draftState);
+        return {
+          isAdminView: true as const,
+          accounts: accRes.accounts,
+          groups: accRes.groups,
+          settings: setRes.settings,
+          accessControl: {
+            allowAllMode: setRes.settings.allowAllMode,
+            allowAllUntil: setRes.settings.allowAllUntil,
+            allowAllSetByRole: setRes.settings.allowAllSetByRole,
+          },
+          draftState: setRes.draftState,
+        };
+      }
+      const res = await api.getAccessControlSettings();
+      updateDraftStateSnapshot(res.draftState);
       return {
-        accounts: accRes.accounts,
-        groups: accRes.groups,
-        settings: setRes.settings,
-        draftState: setRes.draftState,
+        isAdminView: false as const,
+        accounts: [],
+        groups: [],
+        settings: null,
+        accessControl: res.accessControl,
+        draftState: res.draftState,
       };
     } catch (err) {
       handleLoaderError(err);
@@ -52,23 +70,38 @@ function SettingsRouteComponent() {
 
   useEffect(() => {
     ingestServerBase({
-      settings: data.settings,
-      groups: mergedState.devicesLoaded ? undefined : data.groups,
+      settings: data.settings ?? undefined,
+      groups: data.isAdminView && !mergedState.devicesLoaded ? data.groups : undefined,
       latestPublishedVersion: data.draftState.latestPublishedVersion,
       latestPublishedHash: data.draftState.latestPublishedHash,
       routerAppliedVersion: data.draftState.routerAppliedVersion,
       routerOnline: data.draftState.routerOnline,
-      serverAllowAllMode: data.settings.allowAllMode,
+      serverAllowAllMode: data.accessControl.allowAllMode,
+      serverAllowAllUntil: data.accessControl.allowAllUntil,
+      serverAllowAllSetByRole: data.accessControl.allowAllSetByRole,
     });
   }, [data, ingestServerBase, mergedState.devicesLoaded]);
 
   if (!account) return null;
 
-  const effectiveSettings = mergedState.settings ?? data.settings;
+  const effectiveSettings = data.isAdminView
+    ? (mergedState.settings ?? data.settings)
+    : null;
   const effectiveGroups =
     mergedState.groups.length > 0 || mergedState.hasAnyLocalEdits
       ? mergedState.groups
       : data.groups;
+  const effectiveAccessControl = {
+    allowAllMode: mergedState.hasAnyLocalEdits
+      ? mergedState.draftState.allowAllMode
+      : data.accessControl.allowAllMode,
+    allowAllUntil: mergedState.hasAnyLocalEdits
+      ? (mergedState.draftState.allowAllUntil ?? null)
+      : data.accessControl.allowAllUntil,
+    allowAllSetByRole: mergedState.hasAnyLocalEdits
+      ? (mergedState.draftState.allowAllSetByRole ?? null)
+      : data.accessControl.allowAllSetByRole,
+  };
 
   return (
     <SettingsPage
@@ -76,6 +109,8 @@ function SettingsRouteComponent() {
       accounts={data.accounts}
       groups={effectiveGroups}
       settings={effectiveSettings}
+      accessControl={effectiveAccessControl}
+      pendingAllowAllDuration={mergedState.pendingAllowAllDuration}
       onStageAction={stageDraftAction}
       onNotify={notify}
       onInvalidate={invalidateRoutes}

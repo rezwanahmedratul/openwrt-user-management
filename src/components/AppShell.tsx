@@ -20,9 +20,9 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { formatRelativeTime } from '../lib/format';
+import { formatDateTime12h, formatRelativeTime } from '../lib/format';
 import { prefetchMoreRoutes } from '../lib/prefetch';
-import { canPublish, isAdmin } from '../lib/rbac';
+import { canAccessSettings, canPublish, isAdmin } from '../lib/rbac';
 import { useDialogA11y } from '../lib/ui-hooks';
 import type { Account, DraftActionListItem, DraftStateSummary } from '../lib/types';
 
@@ -41,6 +41,7 @@ interface NavItem {
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
   adminOnly?: boolean;
+  manageOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -49,7 +50,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/preview', label: 'Config', shortLabel: 'Config', icon: FileDiff, adminOnly: true },
   { to: '/router', label: 'Router', shortLabel: 'Router', icon: Router, adminOnly: true },
   { to: '/logs', label: 'Audit Log', shortLabel: 'Logs', icon: ScrollText, adminOnly: true },
-  { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, adminOnly: true },
+  { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, manageOnly: true },
   { to: '/profile', label: 'Account', shortLabel: 'Account', icon: User },
 ];
 
@@ -134,7 +135,10 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const admin = isAdmin(account);
   const publishAllowed = canPublish(account);
-  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || admin);
+  const settingsAllowed = canAccessSettings(account);
+  const visibleItems = NAV_ITEMS.filter(
+    (item) => (!item.adminOnly || admin) && (!item.manageOnly || settingsAllowed)
+  );
   const currentItem =
     visibleItems.find((i) => isRouteActive(pathname, i.to)) ?? visibleItems[0];
 
@@ -148,7 +152,9 @@ export const AppShell: React.FC<AppShellProps> = ({
         NAV_ITEMS[3],
         { to: 'more', shortLabel: 'More', icon: MoreHorizontal },
       ]
-    : [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[6]];
+    : settingsAllowed
+      ? [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[5], NAV_ITEMS[6]]
+      : [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[6]];
 
   const moreRouteActive =
     isRouteActive(pathname, '/settings') ||
@@ -709,11 +715,15 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Allow All Mode Notice */}
         {draftState.allowAllMode && (
           <div className="border-b border-hairline bg-surface-2 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-status-warn font-medium min-w-0">
-              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Allow All Mode is active</span>
+            <div className="flex items-center gap-2 text-ink font-medium min-w-0">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+              <span className="truncate">
+                {draftState.allowAllUntil
+                  ? `Allow All Mode is active until ${formatDateTime12h(draftState.allowAllUntil)}`
+                  : 'Allow All Mode is active'}
+              </span>
             </div>
-            {admin && (
+            {settingsAllowed && (
               <Link
                 to="/settings"
                 preload="intent"

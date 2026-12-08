@@ -48,6 +48,8 @@ function DashboardRouteComponent() {
       routerAppliedVersion: data.draftState.routerAppliedVersion,
       routerOnline: data.draftState.routerOnline,
       serverAllowAllMode: data.draftState.allowAllMode,
+      serverAllowAllUntil: data.draftState.allowAllUntil ?? null,
+      serverAllowAllSetByRole: data.draftState.allowAllSetByRole ?? null,
     });
   }, [data, ingestServerBase, mergedState.devicesLoaded]);
 

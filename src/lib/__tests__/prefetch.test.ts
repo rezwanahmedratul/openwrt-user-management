@@ -63,6 +63,12 @@ test('warmup route selection respects ADMIN vs MEMBER RBAC', () => {
   expect(isRouteAllowedForAccount(member, '/devices')).toBe(true);
   expect(isRouteAllowedForAccount(admin, '/preview')).toBe(true);
   expect(isRouteAllowedForAccount(admin, '/settings')).toBe(true);
+
+  const memberWithManage: Account = {
+    ...member,
+    groupPermissions: [{ id: 'gp_1', accountId: member.id, groupId: 'grp_1', permission: 'MANAGE' }],
+  };
+  expect(isRouteAllowedForAccount(memberWithManage, '/settings')).toBe(true);
 });
 
 test('prefetchRoute & prefetchMoreRoutes enforce RBAC and swallow transient errors', async () => {

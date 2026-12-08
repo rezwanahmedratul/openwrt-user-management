@@ -3,7 +3,7 @@ import {
   CACHE_KEYS,
   getClientCacheEntry,
 } from './client-cache';
-import { isAdmin } from './rbac';
+import { canAccessSettings, isAdmin } from './rbac';
 import type {
   Account,
   DraftStateSummary,
@@ -33,7 +33,10 @@ function isBrowser(): boolean {
 
 export function isRouteAllowedForAccount(account: Account | null, to: string): boolean {
   if (!account) return false;
-  if (to === '/preview' || to === '/router' || to === '/logs' || to === '/settings') {
+  if (to === '/settings') {
+    return canAccessSettings(account);
+  }
+  if (to === '/preview' || to === '/router' || to === '/logs') {
     return isAdmin(account);
   }
   return true;

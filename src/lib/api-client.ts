@@ -18,6 +18,7 @@ import {
   syncGroupsCache,
 } from './client-cache.js';
 import type {
+  AccessControlSettings,
   Account,
   AccountRole,
   AuditLog,
@@ -572,6 +573,13 @@ export const api = {
   getAdminSettings: () =>
     cachedClientFetch(CACHE_KEYS.adminSettings, CLIENT_CACHE_TTL.entitiesMs, () =>
       apiFetch<{ settings: RouterSettings; draftState: DraftStateSummary }>('/api/admin/settings')
+    ),
+
+  getAccessControlSettings: () =>
+    cachedClientFetch(CACHE_KEYS.accessControlSettings, CLIENT_CACHE_TTL.entitiesMs, () =>
+      apiFetch<{ accessControl: AccessControlSettings; draftState: DraftStateSummary }>(
+        '/api/settings/access-control'
+      )
     ),
 
   updateAdminSettings: async (payload: {

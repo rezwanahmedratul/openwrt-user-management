@@ -78,6 +78,8 @@ function PreviewRouteComponent() {
       routerAppliedVersion: preview.draftState.routerAppliedVersion,
       routerOnline: preview.draftState.routerOnline,
       serverAllowAllMode: settings.allowAllMode,
+      serverAllowAllUntil: settings.allowAllUntil,
+      serverAllowAllSetByRole: settings.allowAllSetByRole,
     });
   }, [devices, groups, ingestServerBase, preview, settings]);
 

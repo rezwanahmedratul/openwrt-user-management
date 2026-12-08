@@ -1,8 +1,16 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, Plus, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
-import { ToggleSwitch } from '../components/ToggleSwitch';
+import { Pencil, Plus, Save, Search, Trash2, X } from 'lucide-react';
+import { AccessControlCard } from '../components/AccessControlCard';
 import { api, ApiError } from '../lib/api-client';
-import type { Account, ClientPublishOp, Group, RouterSettings } from '../lib/types';
+import { isAdmin } from '../lib/rbac';
+import type {
+  AccessControlSettings,
+  Account,
+  AllowAllDurationSpec,
+  ClientPublishOp,
+  Group,
+  RouterSettings,
+} from '../lib/types';
 import { useDialogA11y, useIsMobile } from '../lib/ui-hooks';
 
 const AccountModal = lazy(() =>
@@ -19,7 +27,9 @@ interface SettingsPageProps {
   currentAccount: Account;
   accounts: Account[];
   groups: Group[];
-  settings: RouterSettings;
+  settings: RouterSettings | null;
+  accessControl: AccessControlSettings;
+  pendingAllowAllDuration: AllowAllDurationSpec | null;
   onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
   onInvalidate: () => Promise<void>;
@@ -54,12 +64,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   accounts: initialAccounts,
   groups,
   settings,
+  accessControl,
+  pendingAllowAllDuration,
   onStageAction,
   onNotify,
   onInvalidate,
 }) => {
+  const admin = isAdmin(currentAccount);
   const [accounts, setAccounts] = useState<Account[]>(initialAccounts);
-  const [templateDraft, setTemplateDraft] = useState(settings.baseFirewallTemplate);
+  const [templateDraft, setTemplateDraft] = useState(settings?.baseFirewallTemplate ?? '');
 
   const [accountSearch, setAccountSearch] = useState('');
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -81,8 +94,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [initialAccounts]);
 
   useEffect(() => {
-    setTemplateDraft(settings.baseFirewallTemplate);
-  }, [settings.baseFirewallTemplate]);
+    setTemplateDraft(settings?.baseFirewallTemplate ?? '');
+  }, [settings?.baseFirewallTemplate]);
 
   useDialogA11y(
     Boolean(accountPendingDelete),
@@ -112,7 +125,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const handleToggleAllowAll = (nextAllowAll: boolean) => {
     onStageAction(
       `${nextAllowAll ? 'Enabled' : 'Disabled'} Allow All Mode`,
-      [{ kind: 'settings.update', patch: { allowAllMode: nextAllowAll } }]
+      [
+        {
+          kind: 'settings.update',
+          patch: { allowAllMode: nextAllowAll, allowAllUntil: null, allowAllDuration: null },
+        },
+      ]
     );
     onNotify(`Allow All Mode ${nextAllowAll ? 'enabled' : 'disabled'} locally`);
   };
@@ -144,7 +162,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  const templateDirty = templateDraft !== settings.baseFirewallTemplate;
+  const templateDirty = settings ? templateDraft !== settings.baseFirewallTemplate : false;
 
   return (
     <div className="space-y-6">
@@ -152,32 +170,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         Settings
       </h1>
 
-      {/* Allow All Mode */}
-      <section className="rounded-2xl card-surface p-4 sm:p-5 flex items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-ink-muted shrink-0" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-ink">Allow All Mode</h2>
-          </div>
-          <p className="text-xs text-ink-muted">
-            Bypass allowlists and grant internet access to all LAN devices.
-          </p>
-        </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <span
-            className={`hidden sm:inline text-xs font-medium ${
-              settings.allowAllMode ? 'text-status-warn' : 'text-ink-subtle'
-            }`}
-          >
-            {settings.allowAllMode ? 'On' : 'Off'}
-          </span>
-          <ToggleSwitch
-            checked={settings.allowAllMode}
-            onChange={(next) => setPendingAllowAll(next)}
-            label="Toggle Allow All Mode"
-          />
-        </div>
-      </section>
+      {/* Allow All Mode (ADMIN + MANAGE MANAGER/MEMBER) */}
+      <AccessControlCard
+        currentAccount={currentAccount}
+        allowAllMode={accessControl.allowAllMode}
+        allowAllUntil={accessControl.allowAllUntil}
+        allowAllSetByRole={accessControl.allowAllSetByRole}
+        pendingDuration={pendingAllowAllDuration}
+        onStageAction={onStageAction}
+        onRequestToggleIndefinite={admin ? (next) => setPendingAllowAll(next) : undefined}
+        onNotify={onNotify}
+      />
+
+      {admin && settings && (
+        <>
 
       {/* Accounts & Permissions */}
       <section className="rounded-2xl card-surface overflow-hidden">
@@ -410,6 +416,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           />
         </div>
       </section>
+        </>
+      )}
 
       <Suspense fallback={null}>
         {accountModalOpen && (

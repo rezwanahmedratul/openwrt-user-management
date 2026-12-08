@@ -50,6 +50,8 @@ const DEFAULT_DRAFT_STATE: DraftStateSummary = {
   routerAppliedVersion: null,
   routerOnline: false,
   allowAllMode: false,
+  allowAllUntil: null,
+  allowAllSetByRole: null,
 };
 
 const SESSION_CACHE_KEY = 'openwrt_session_cache';
@@ -344,6 +346,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       serverAllowAllMode: baseState.settings
         ? baseState.settings.allowAllMode
         : serverDraftSummary.allowAllMode,
+      serverAllowAllUntil: baseState.settings
+        ? baseState.settings.allowAllUntil
+        : (serverDraftSummary.allowAllUntil ?? null),
+      serverAllowAllSetByRole: baseState.settings
+        ? baseState.settings.allowAllSetByRole
+        : (serverDraftSummary.allowAllSetByRole ?? null),
     };
   }, [baseState, serverDraftSummary]);
 

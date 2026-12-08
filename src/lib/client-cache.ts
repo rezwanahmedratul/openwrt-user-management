@@ -287,6 +287,7 @@ export const CACHE_KEYS = {
   configVersion: (version: number) => `config:version:${version}`,
   adminAccounts: 'admin:accounts',
   adminSettings: 'admin:settings',
+  accessControlSettings: 'settings:access-control',
   adminRouterPrefix: 'admin:router:',
   adminLogsPrefix: 'admin:logs:',
   dupCheckPrefix: 'dupcheck:',
@@ -611,12 +612,13 @@ export function applyPublishedToCache(
     CACHE_KEYS.dashboard,
     CACHE_KEYS.devices,
     CACHE_KEYS.groups,
+    CACHE_KEYS.adminSettings,
+    CACHE_KEYS.accessControlSettings,
     `${CACHE_KEYS.adminLogsPrefix}*`,
     `${CACHE_KEYS.adminRouterPrefix}*`,
   ];
   if (restoredSnapshot) {
     keysToClear.push(
-      CACHE_KEYS.adminSettings,
       CACHE_KEYS.adminAccounts,
       `${CACHE_KEYS.dupCheckPrefix}*`
     );
@@ -632,6 +634,7 @@ export function applyUndoRedoToCache(): void {
     CACHE_KEYS.configPreview,
     CACHE_KEYS.draftActions,
     CACHE_KEYS.adminSettings,
+    CACHE_KEYS.accessControlSettings,
     CACHE_KEYS.adminAccounts,
     `${CACHE_KEYS.adminLogsPrefix}*`,
     `${CACHE_KEYS.dupCheckPrefix}*`,
