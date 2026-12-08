@@ -22,37 +22,42 @@ import {
 } from 'lucide-react';
 import { formatDateTime12h, formatRelativeTime } from '../lib/format';
 import { prefetchMoreRoutes } from '../lib/prefetch';
-import { canAccessSettings, canPublish, isAdmin } from '../lib/rbac';
+import {
+  APP_ROUTES,
+  type AppRoutePath,
+  canAccessSettings,
+  canPublish,
+  isAdmin,
+  isRouteAllowed,
+} from '../lib/rbac';
 import { useDialogA11y } from '../lib/ui-hooks';
 import type { Account, DraftActionListItem, DraftStateSummary } from '../lib/types';
 
-export type RoutePath =
-  | '/'
-  | '/devices'
-  | '/preview'
-  | '/router'
-  | '/logs'
-  | '/settings'
-  | '/profile';
+export type RoutePath = AppRoutePath;
 
 interface NavItem {
   to: RoutePath;
   label: string;
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
-  adminOnly?: boolean;
-  manageOnly?: boolean;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Overview', shortLabel: 'Home', icon: LayoutGrid },
-  { to: '/devices', label: 'Devices', shortLabel: 'Devices', icon: Wifi },
-  { to: '/preview', label: 'Config', shortLabel: 'Config', icon: FileDiff, adminOnly: true },
-  { to: '/router', label: 'Router', shortLabel: 'Router', icon: Router, adminOnly: true },
-  { to: '/logs', label: 'Audit Log', shortLabel: 'Logs', icon: ScrollText, adminOnly: true },
-  { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, manageOnly: true },
-  { to: '/profile', label: 'Account', shortLabel: 'Account', icon: User },
-];
+const ROUTE_ICONS: Record<RoutePath, React.FC<{ className?: string }>> = {
+  '/': LayoutGrid,
+  '/devices': Wifi,
+  '/preview': FileDiff,
+  '/router': Router,
+  '/logs': ScrollText,
+  '/settings': Settings,
+  '/profile': User,
+};
+
+const NAV_ITEMS: NavItem[] = APP_ROUTES.map((entry) => ({
+  to: entry.to,
+  label: entry.label,
+  shortLabel: entry.shortLabel,
+  icon: ROUTE_ICONS[entry.to],
+}));
 
 interface AppShellProps {
   account: Account;
@@ -136,9 +141,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const admin = isAdmin(account);
   const publishAllowed = canPublish(account);
   const settingsAllowed = canAccessSettings(account);
-  const visibleItems = NAV_ITEMS.filter(
-    (item) => (!item.adminOnly || admin) && (!item.manageOnly || settingsAllowed)
-  );
+  const visibleItems = NAV_ITEMS.filter((item) => isRouteAllowed(account, item.to));
   const currentItem =
     visibleItems.find((i) => isRouteActive(pathname, i.to)) ?? visibleItems[0];
 

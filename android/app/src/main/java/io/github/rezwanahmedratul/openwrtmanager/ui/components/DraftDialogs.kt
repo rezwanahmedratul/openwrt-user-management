@@ -86,8 +86,6 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 @Composable
 fun DraftHistoryBottomSheet(
     actions: List<DraftActionListItem>,
-    loading: Boolean,
-    error: String?,
     onDismiss: () -> Unit,
     onDiscard: () -> Unit,
 ) {
@@ -131,18 +129,7 @@ fun DraftHistoryBottomSheet(
                 }
             }
 
-            if (loading && actions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = s.xl),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp, color = c.primary)
-                }
-            } else if (error != null) {
-                ErrorBanner(error)
-            } else if (actions.isEmpty()) {
+            if (actions.isEmpty()) {
                 Text(
                     text = "No unpublished local changes.",
                     style = MaterialTheme.typography.bodySmall,

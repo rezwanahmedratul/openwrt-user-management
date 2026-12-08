@@ -147,10 +147,7 @@ fun OpenWrtNavRoot(
     val hasDraftActions = hasAnyLocalEdits || draft.canUndo || draft.canRedo || draft.pendingActionCount > 0 || draft.hasUnpublishedChanges
 
     fun navigateTopTab(route: AppRoute) {
-        if (account == null) return
-        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS)
-        if (adminOnly && !Rbac.isAdmin(account)) return
-        if (route == AppRoute.SETTINGS && !Rbac.canAccessSettings(account)) return
+        if (!RoutePolicy.isAllowed(route, account)) return
         moreSheetOpen = false
         val dest = NavRoutes.fromAppRoute(route)
         if (currentDest == dest) return
@@ -164,10 +161,7 @@ fun OpenWrtNavRoot(
     }
 
     fun navigateSecondary(route: AppRoute) {
-        if (account == null) return
-        val adminOnly = route in setOf(AppRoute.CONFIG, AppRoute.ROUTER, AppRoute.LOGS)
-        if (adminOnly && !Rbac.isAdmin(account)) return
-        if (route == AppRoute.SETTINGS && !Rbac.canAccessSettings(account)) return
+        if (!RoutePolicy.isAllowed(route, account)) return
         moreSheetOpen = false
         val dest = NavRoutes.fromAppRoute(route)
         if (currentDest == dest) return
@@ -188,10 +182,7 @@ fun OpenWrtNavRoot(
         }
     }
 
-    val onSecondaryScreen = isAuthenticatedDest && (
-        currentAppRoute in setOf(AppRoute.ROUTER, AppRoute.LOGS) ||
-            ((currentAppRoute == AppRoute.SETTINGS || currentAppRoute == AppRoute.ACCOUNT) && isAdmin)
-        )
+    val onSecondaryScreen = isAuthenticatedDest && RoutePolicy.isSecondaryFor(currentAppRoute!!, account)
 
     BackHandler(enabled = onSecondaryScreen) {
         navigateTopTab(AppRoute.OVERVIEW)
@@ -206,65 +197,28 @@ fun OpenWrtNavRoot(
         topBar = {
             if (isAuthenticatedDest) {
                 val activeAppRoute = currentAppRoute!!
-                val useBackHeader = activeAppRoute in setOf(
-                    AppRoute.ROUTER,
-                    AppRoute.LOGS,
-                ) || ((activeAppRoute == AppRoute.SETTINGS || activeAppRoute == AppRoute.ACCOUNT) && isAdmin)
-
-                if (useBackHeader) {
-                    val backTitle = when (activeAppRoute) {
-                        AppRoute.ROUTER -> "Router Telemetry"
-                        AppRoute.LOGS -> "Audit Log"
-                        AppRoute.SETTINGS -> "Settings"
-                        AppRoute.ACCOUNT -> "Account & Preferences"
-                        else -> ""
-                    }
-                    val showBackDraftControls = canPublish && activeAppRoute in setOf(
-                        AppRoute.ROUTER,
-                        AppRoute.LOGS,
-                        AppRoute.SETTINGS,
-                    )
+                val draftControls = DraftControlsState(
+                    show = RoutePolicy.showDraftControls(activeAppRoute, account),
+                    hasDraftActions = hasDraftActions,
+                    hasUnpublishedChanges = draft.hasUnpublishedChanges,
+                    canUndo = draft.canUndo,
+                    canRedo = draft.canRedo,
+                    busyAction = busyAction,
+                    onHistoryClick = { viewModel.openDraftDrawer() },
+                    onUndo = { viewModel.undoDraft() },
+                    onRedo = { viewModel.redoDraft() },
+                    onPublish = { confirmPublishOpen = true },
+                )
+                if (RoutePolicy.isSecondaryFor(activeAppRoute, account)) {
                     StitchBackTopBar(
-                        title = backTitle,
+                        title = RoutePolicy.title(activeAppRoute),
                         onBack = { navigateTopTab(AppRoute.OVERVIEW) },
-                        showDraftControls = showBackDraftControls,
-                        hasDraftActions = hasDraftActions,
-                        hasUnpublishedChanges = draft.hasUnpublishedChanges,
-                        canUndo = draft.canUndo,
-                        canRedo = draft.canRedo,
-                        busyAction = busyAction,
-                        onHistoryClick = { viewModel.openDraftDrawer() },
-                        onUndo = { viewModel.undoDraft() },
-                        onRedo = { viewModel.redoDraft() },
-                        onPublish = { confirmPublishOpen = true },
+                        draftControls = draftControls,
                     )
                 } else {
-                    val mainTitle = when (activeAppRoute) {
-                        AppRoute.OVERVIEW -> "Overview"
-                        AppRoute.DEVICES -> "Devices"
-                        AppRoute.CONFIG -> "Config"
-                        AppRoute.SETTINGS -> "Settings"
-                        AppRoute.ACCOUNT -> "Account & Preferences"
-                        else -> "Overview"
-                    }
-                    val showDraftControls = canPublish && activeAppRoute in setOf(
-                        AppRoute.OVERVIEW,
-                        AppRoute.DEVICES,
-                        AppRoute.CONFIG,
-                        AppRoute.SETTINGS,
-                    )
                     StitchTopBar(
-                        title = mainTitle,
-                        showDraftControls = showDraftControls,
-                        hasDraftActions = hasDraftActions,
-                        hasUnpublishedChanges = draft.hasUnpublishedChanges,
-                        canUndo = draft.canUndo,
-                        canRedo = draft.canRedo,
-                        busyAction = busyAction,
-                        onHistoryClick = { viewModel.openDraftDrawer() },
-                        onUndo = { viewModel.undoDraft() },
-                        onRedo = { viewModel.redoDraft() },
-                        onPublish = { confirmPublishOpen = true },
+                        title = RoutePolicy.title(activeAppRoute),
+                        draftControls = draftControls,
                     )
                 }
             }
@@ -465,8 +419,6 @@ fun OpenWrtNavRoot(
     if (draftDrawer.open) {
         DraftHistoryBottomSheet(
             actions = draftDrawer.actions,
-            loading = draftDrawer.loading,
-            error = draftDrawer.error,
             onDismiss = { viewModel.closeDraftDrawer() },
             onDiscard = { viewModel.discardDraft() },
         )

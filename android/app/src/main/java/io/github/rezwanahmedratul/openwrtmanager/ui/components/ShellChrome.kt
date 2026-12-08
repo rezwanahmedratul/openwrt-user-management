@@ -82,18 +82,21 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
 
+data class DraftControlsState(
+    val show: Boolean,
+    val hasDraftActions: Boolean,
+    val hasUnpublishedChanges: Boolean,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+    val busyAction: String?,
+    val onHistoryClick: () -> Unit,
+    val onUndo: () -> Unit,
+    val onRedo: () -> Unit,
+    val onPublish: () -> Unit,
+)
+
 @Composable
-private fun DraftActionControls(
-    hasDraftActions: Boolean,
-    hasUnpublishedChanges: Boolean,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    busyAction: String?,
-    onHistoryClick: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onPublish: () -> Unit,
-) {
+private fun DraftActionControls(controls: DraftControlsState) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
     val r = LocalStitchRadii.current
@@ -102,14 +105,14 @@ private fun DraftActionControls(
         horizontalArrangement = Arrangement.spacedBy(s.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (hasDraftActions) {
+        if (controls.hasDraftActions) {
             Box(
                 modifier = Modifier
                     .size(width = 36.dp, height = 34.dp)
                     .clip(RoundedCornerShape(r.md))
                     .background(c.surface)
                     .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                    .clickable(enabled = busyAction == null, onClick = onHistoryClick),
+                    .clickable(enabled = controls.busyAction == null, onClick = controls.onHistoryClick),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -132,15 +135,15 @@ private fun DraftActionControls(
                     modifier = Modifier
                         .size(width = 36.dp, height = 34.dp)
                         .clickable(
-                            enabled = canUndo && busyAction == null,
-                            onClick = onUndo,
+                            enabled = controls.canUndo && controls.busyAction == null,
+                            onClick = controls.onUndo,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Undo,
                         contentDescription = "Undo",
-                        tint = if (canUndo && busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
+                        tint = if (controls.canUndo && controls.busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -154,25 +157,25 @@ private fun DraftActionControls(
                     modifier = Modifier
                         .size(width = 36.dp, height = 34.dp)
                         .clickable(
-                            enabled = canRedo && busyAction == null,
-                            onClick = onRedo,
+                            enabled = controls.canRedo && controls.busyAction == null,
+                            onClick = controls.onRedo,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Redo,
                         contentDescription = "Redo",
-                        tint = if (canRedo && busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
+                        tint = if (controls.canRedo && controls.busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
         }
 
-        if (hasUnpublishedChanges) {
+        if (controls.hasUnpublishedChanges) {
             Button(
-                onClick = onPublish,
-                enabled = busyAction == null,
+                onClick = controls.onPublish,
+                enabled = controls.busyAction == null,
                 shape = RoundedCornerShape(r.md),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = c.primary,
@@ -182,7 +185,7 @@ private fun DraftActionControls(
                 modifier = Modifier.height(36.dp),
             ) {
                 Text(
-                    text = if (busyAction == "publish") "…" else "Publish",
+                    text = if (controls.busyAction == "publish") "…" else "Publish",
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                 )
@@ -194,16 +197,7 @@ private fun DraftActionControls(
 @Composable
 fun StitchTopBar(
     title: String,
-    showDraftControls: Boolean,
-    hasDraftActions: Boolean,
-    hasUnpublishedChanges: Boolean,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    busyAction: String?,
-    onHistoryClick: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onPublish: () -> Unit,
+    draftControls: DraftControlsState,
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
@@ -230,18 +224,8 @@ fun StitchTopBar(
                 modifier = Modifier.weight(1f),
             )
 
-            if (showDraftControls && (hasDraftActions || hasUnpublishedChanges)) {
-                DraftActionControls(
-                    hasDraftActions = hasDraftActions,
-                    hasUnpublishedChanges = hasUnpublishedChanges,
-                    canUndo = canUndo,
-                    canRedo = canRedo,
-                    busyAction = busyAction,
-                    onHistoryClick = onHistoryClick,
-                    onUndo = onUndo,
-                    onRedo = onRedo,
-                    onPublish = onPublish,
-                )
+            if (draftControls.show && (draftControls.hasDraftActions || draftControls.hasUnpublishedChanges)) {
+                DraftActionControls(draftControls)
             }
         }
         HorizontalDivider(color = c.outline, thickness = 1.dp)
@@ -252,16 +236,7 @@ fun StitchTopBar(
 fun StitchBackTopBar(
     title: String,
     onBack: () -> Unit,
-    showDraftControls: Boolean = false,
-    hasDraftActions: Boolean = false,
-    hasUnpublishedChanges: Boolean = false,
-    canUndo: Boolean = false,
-    canRedo: Boolean = false,
-    busyAction: String? = null,
-    onHistoryClick: () -> Unit = {},
-    onUndo: () -> Unit = {},
-    onRedo: () -> Unit = {},
-    onPublish: () -> Unit = {},
+    draftControls: DraftControlsState? = null,
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
@@ -304,18 +279,8 @@ fun StitchBackTopBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (showDraftControls && (hasDraftActions || hasUnpublishedChanges)) {
-                DraftActionControls(
-                    hasDraftActions = hasDraftActions,
-                    hasUnpublishedChanges = hasUnpublishedChanges,
-                    canUndo = canUndo,
-                    canRedo = canRedo,
-                    busyAction = busyAction,
-                    onHistoryClick = onHistoryClick,
-                    onUndo = onUndo,
-                    onRedo = onRedo,
-                    onPublish = onPublish,
-                )
+            if (draftControls != null && draftControls.show && (draftControls.hasDraftActions || draftControls.hasUnpublishedChanges)) {
+                DraftActionControls(draftControls)
             }
         }
         HorizontalDivider(color = c.outline, thickness = 1.dp)

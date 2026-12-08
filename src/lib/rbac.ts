@@ -139,3 +139,41 @@ export function formatDuplicateResult(
     message: 'Already exists in another group',
   };
 }
+
+export type AppRoutePath =
+  | '/'
+  | '/devices'
+  | '/preview'
+  | '/router'
+  | '/logs'
+  | '/settings'
+  | '/profile';
+
+export interface RoutePolicyEntry {
+  to: AppRoutePath;
+  label: string;
+  shortLabel: string;
+  access: 'all' | 'admin' | 'settings';
+}
+
+export const APP_ROUTES: readonly RoutePolicyEntry[] = [
+  { to: '/', label: 'Overview', shortLabel: 'Home', access: 'all' },
+  { to: '/devices', label: 'Devices', shortLabel: 'Devices', access: 'all' },
+  { to: '/preview', label: 'Config', shortLabel: 'Config', access: 'admin' },
+  { to: '/router', label: 'Router', shortLabel: 'Router', access: 'admin' },
+  { to: '/logs', label: 'Audit Log', shortLabel: 'Logs', access: 'admin' },
+  { to: '/settings', label: 'Settings', shortLabel: 'Settings', access: 'settings' },
+  { to: '/profile', label: 'Account', shortLabel: 'Account', access: 'all' },
+];
+
+export function isRouteAllowed(
+  account: Pick<Account, 'role' | 'groupPermissions'> | null | undefined,
+  to: string
+): boolean {
+  if (!account) return false;
+  const entry = APP_ROUTES.find((r) => r.to === to);
+  if (!entry) return true;
+  if (entry.access === 'admin') return isAdmin(account);
+  if (entry.access === 'settings') return canAccessSettings(account);
+  return true;
+}
