@@ -70,7 +70,7 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run release unit tests & build APK + AAB
+      - name: Run release unit tests & build APK
         working-directory: android
         env:
           ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
@@ -80,7 +80,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew testReleaseUnitTest assembleRelease bundleRelease --stacktrace
+          ./gradlew testReleaseUnitTest assembleRelease --stacktrace
+          # ./gradlew testReleaseUnitTest assembleRelease bundleRelease --stacktrace
 
       - name: Package release assets and SHA-256 checksum
         shell: bash
@@ -90,15 +91,15 @@ jobs:
         run: |
           mkdir -p release-assets
           APK_SOURCE=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
-          AAB_SOURCE=$(find android/app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' | head -n 1)
+          # AAB_SOURCE=$(find android/app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' | head -n 1)
           SUFFIX=""
           if [ "${IS_SIGNED}" != "true" ]; then
             SUFFIX="-unsigned"
           fi
           APK_DEST="release-assets/openwrt-access-v${VERSION_NAME}${SUFFIX}.apk"
-          AAB_DEST="release-assets/openwrt-access-v${VERSION_NAME}${SUFFIX}.aab"
+          # AAB_DEST="release-assets/openwrt-access-v${VERSION_NAME}${SUFFIX}.aab"
           cp "${APK_SOURCE}" "${APK_DEST}"
-          cp "${AAB_SOURCE}" "${AAB_DEST}"
+          # cp "${AAB_SOURCE}" "${AAB_DEST}"
           (cd release-assets && sha256sum "$(basename "${APK_DEST}")" > "$(basename "${APK_DEST}").sha256")
           ls -la release-assets
 
@@ -118,4 +119,4 @@ jobs:
           files: |
             release-assets/*.apk
             release-assets/*.apk.sha256
-            release-assets/*.aab
+            # release-assets/*.aab
