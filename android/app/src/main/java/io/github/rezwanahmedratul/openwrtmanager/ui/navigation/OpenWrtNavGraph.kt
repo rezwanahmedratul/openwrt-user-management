@@ -24,7 +24,7 @@ import io.github.rezwanahmedratul.openwrtmanager.BuildConfig
 import io.github.rezwanahmedratul.openwrtmanager.data.AuthPhase
 import io.github.rezwanahmedratul.openwrtmanager.domain.Rbac
 import io.github.rezwanahmedratul.openwrtmanager.ui.AppRoute
-import io.github.rezwanahmedratul.openwrtmanager.ui.AppUpdateStatus
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateStatus
 import io.github.rezwanahmedratul.openwrtmanager.ui.MainViewModel
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.screens.*

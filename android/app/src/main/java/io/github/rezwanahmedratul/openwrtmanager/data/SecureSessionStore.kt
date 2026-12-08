@@ -31,7 +31,7 @@ data class StoredCredentials(
     val expiresAtEpochSec: Long? = null,
 )
 
-interface SessionStorage {
+interface SessionStorage : UpdatePreferencesStore {
     suspend fun readCredentials(): StoredCredentials?
     suspend fun writeCredentials(creds: StoredCredentials)
     suspend fun clearTokenKeepingServer(): StoredCredentials?
@@ -41,10 +41,6 @@ interface SessionStorage {
     suspend fun clearPendingPkce()
     suspend fun readThemeMode(): ThemeMode
     suspend fun writeThemeMode(mode: ThemeMode)
-    suspend fun readSkippedUpdateTag(): String?
-    suspend fun writeSkippedUpdateTag(tag: String?)
-    suspend fun readLastUpdateCheckEpochMs(): Long
-    suspend fun writeLastUpdateCheckEpochMs(epochMs: Long)
 }
 
 class SecureSessionStore(context: Context) : SessionStorage {

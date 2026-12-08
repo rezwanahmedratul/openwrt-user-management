@@ -26,7 +26,12 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
         val app = application as OpenWrtApp
-        MainViewModel.Factory(app.repository, app.appUpdateService)
+        MainViewModel.Factory(
+            repo = app.repository,
+            appUpdateService = app.appUpdateService,
+            updatePrefs = app.updatePreferencesStore,
+            updateCache = app.updateCacheStore,
+        )
     }
 
     private val unknownSourcesLauncher = registerForActivityResult(

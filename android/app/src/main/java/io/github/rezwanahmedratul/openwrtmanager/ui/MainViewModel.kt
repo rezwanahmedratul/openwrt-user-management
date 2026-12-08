@@ -5,12 +5,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.rezwanahmedratul.openwrtmanager.BuildConfig
 import io.github.rezwanahmedratul.openwrtmanager.data.ApiException
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateManager
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateService
-import io.github.rezwanahmedratul.openwrtmanager.data.DownloadEvent
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateUiState
+import io.github.rezwanahmedratul.openwrtmanager.data.CacheStorage
 import io.github.rezwanahmedratul.openwrtmanager.data.OpenWrtRepository
 import io.github.rezwanahmedratul.openwrtmanager.data.SwrCacheStore
+import io.github.rezwanahmedratul.openwrtmanager.data.UpdatePreferencesStore
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
@@ -97,31 +99,11 @@ data class DraftDrawerState(
     val error: String? = null,
 )
 
-enum class AppUpdateStatus {
-    IDLE,
-    CHECKING,
-    UP_TO_DATE,
-    AVAILABLE,
-    DOWNLOADING,
-    VERIFYING,
-    AWAITING_INSTALL_PERMISSION,
-    ERROR,
-}
-
-data class AppUpdateUiState(
-    val status: AppUpdateStatus = AppUpdateStatus.IDLE,
-    val availableUpdate: AvailableAppUpdate? = null,
-    val promptVisible: Boolean = false,
-    val bytesDownloaded: Long = 0L,
-    val totalBytes: Long = 0L,
-    val downloadedApkFile: File? = null,
-    val errorMessage: String? = null,
-    val checkedOnce: Boolean = false,
-)
-
 class MainViewModel(
     private val repo: OpenWrtRepository,
     private val appUpdateService: AppUpdateService? = null,
+    private val updatePrefs: UpdatePreferencesStore? = null,
+    private val updateCache: CacheStorage? = null,
     private val autoCheckUpdatesOnLaunch: Boolean = !BuildConfig.DEBUG,
     private val installedVersionName: String = BuildConfig.VERSION_NAME,
     private val githubReleaseRepo: String = BuildConfig.GITHUB_RELEASE_REPO,
@@ -172,11 +154,18 @@ class MainViewModel(
     private val _hasAnyLocalEdits = MutableStateFlow(false)
     val hasAnyLocalEdits: StateFlow<Boolean> = _hasAnyLocalEdits.asStateFlow()
 
-    private val _appUpdate = MutableStateFlow(AppUpdateUiState())
-    val appUpdate: StateFlow<AppUpdateUiState> = _appUpdate.asStateFlow()
+    private val updateManager = AppUpdateManager(
+        service = appUpdateService,
+        prefs = updatePrefs,
+        cache = updateCache,
+        scope = viewModelScope,
+        installedVersionName = installedVersionName,
+        githubReleaseRepo = githubReleaseRepo,
+        onMessage = { msg -> _snackbar.tryEmit(msg) },
+    )
 
-    private val _installApkEvents = MutableSharedFlow<File>(extraBufferCapacity = 4)
-    val installApkEvents: SharedFlow<File> = _installApkEvents.asSharedFlow()
+    val appUpdate: StateFlow<AppUpdateUiState> = updateManager.state
+    val installApkEvents: SharedFlow<File> = updateManager.installApkEvents
 
     private var baseState = LocalDraftBaseState()
     private val draftHistory = mutableListOf<LocalDraftAction>()
@@ -185,18 +174,13 @@ class MainViewModel(
     private var localSeq = 1
     private val versionDetailCache = mutableMapOf<Int, PublishedConfig>()
     private var previousPublishedConfig: PublishedConfig? = null
-    private var updateCheckJob: Job? = null
-    private var updateDownloadJob: Job? = null
     private var diffJob: Job? = null
-    private var sessionDismissedUpdateTag: String? = null
-    private var isHandlingAuthCallback = false
-    private var deferredAutoUpdatePrompt = false
 
     init {
         viewModelScope.launch {
             repo.boot()
             if (autoCheckUpdatesOnLaunch) {
-                runUpdateCheck(manual = false)
+                updateManager.checkForUpdates(manual = false)
             }
         }
         viewModelScope.launch {
@@ -415,7 +399,7 @@ class MainViewModel(
 
     fun handleAuthCallback(code: String?, state: String?) {
         viewModelScope.launch {
-            isHandlingAuthCallback = true
+            updateManager.setAuthCallbackActive(true)
             _onboardingLoading.value = true
             _onboardingError.value = null
             try {
@@ -428,14 +412,7 @@ class MainViewModel(
                     _onboardingError.value = err.message ?: "Sign-in failed. Please try again."
                 }
             } finally {
-                isHandlingAuthCallback = false
-                if (deferredAutoUpdatePrompt) {
-                    deferredAutoUpdatePrompt = false
-                    val pending = _appUpdate.value.availableUpdate
-                    if (pending != null && pending.tagName != sessionDismissedUpdateTag) {
-                        _appUpdate.update { it.copy(promptVisible = true) }
-                    }
-                }
+                updateManager.setAuthCallbackActive(false)
             }
         }
     }
@@ -1560,270 +1537,37 @@ class MainViewModel(
         }
     }
 
-    fun checkForUpdatesManual() {
-        val current = _appUpdate.value
-        if (current.status == AppUpdateStatus.DOWNLOADING || current.status == AppUpdateStatus.VERIFYING) {
-            _appUpdate.update { it.copy(promptVisible = true) }
-            return
-        }
-        viewModelScope.launch {
-            runUpdateCheck(manual = true)
-        }
-    }
+    fun checkForUpdatesManual() = updateManager.checkManually()
 
-    fun openUpdatePrompt() {
-        val current = _appUpdate.value
-        if (current.availableUpdate != null) {
-            _appUpdate.update { it.copy(promptVisible = true, errorMessage = null) }
-        }
-    }
+    fun openUpdatePrompt() = updateManager.openPrompt()
 
-    fun startUpdateDownload() {
-        val service = appUpdateService ?: return
-        val update = _appUpdate.value.availableUpdate ?: return
-        if (updateDownloadJob?.isActive == true) return
+    fun startUpdateDownload() = updateManager.startDownload()
 
-        updateDownloadJob = viewModelScope.launch {
-            _appUpdate.update {
-                it.copy(
-                    status = AppUpdateStatus.DOWNLOADING,
-                    promptVisible = true,
-                    bytesDownloaded = 0L,
-                    totalBytes = update.apkSizeBytes,
-                    errorMessage = null,
-                )
-            }
-            try {
-                service.downloadAndVerify(update).collect { event ->
-                    when (event) {
-                        is DownloadEvent.Downloading -> {
-                            _appUpdate.update {
-                                it.copy(
-                                    status = AppUpdateStatus.DOWNLOADING,
-                                    bytesDownloaded = event.bytesDownloaded,
-                                    totalBytes = event.totalBytes,
-                                )
-                            }
-                        }
-                        DownloadEvent.Verifying -> {
-                            _appUpdate.update {
-                                it.copy(status = AppUpdateStatus.VERIFYING)
-                            }
-                        }
-                        is DownloadEvent.Ready -> {
-                            _appUpdate.update {
-                                it.copy(
-                                    status = AppUpdateStatus.AVAILABLE,
-                                    downloadedApkFile = event.apkFile,
-                                    errorMessage = null,
-                                )
-                            }
-                            _installApkEvents.tryEmit(event.apkFile)
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _appUpdate.update {
-                    it.copy(
-                        status = AppUpdateStatus.ERROR,
-                        promptVisible = true,
-                        errorMessage = e.message ?: "Failed to download update.",
-                    )
-                }
-            }
-        }
-    }
+    fun cancelUpdateDownload() = updateManager.cancelDownload()
 
-    fun cancelUpdateDownload() {
-        updateDownloadJob?.cancel()
-        updateDownloadJob = null
-        _appUpdate.update {
-            it.copy(
-                status = if (it.availableUpdate != null) AppUpdateStatus.AVAILABLE else AppUpdateStatus.IDLE,
-                promptVisible = false,
-                bytesDownloaded = 0L,
-                totalBytes = 0L,
-                errorMessage = null,
-            )
-        }
-    }
+    fun dismissUpdatePromptForSession() = updateManager.dismissPromptForSession()
 
-    fun dismissUpdatePromptForSession() {
-        val tag = _appUpdate.value.availableUpdate?.tagName
-        if (tag != null) {
-            sessionDismissedUpdateTag = tag
-        }
-        _appUpdate.update {
-            it.copy(
-                promptVisible = false,
-                status = if (it.availableUpdate != null) AppUpdateStatus.AVAILABLE else it.status,
-                errorMessage = null,
-            )
-        }
-    }
+    fun skipCurrentUpdateVersion() = updateManager.skipCurrentVersion()
 
-    fun skipCurrentUpdateVersion() {
-        val tag = _appUpdate.value.availableUpdate?.tagName ?: return
-        _appUpdate.update {
-            it.copy(
-                promptVisible = false,
-                status = AppUpdateStatus.AVAILABLE,
-                errorMessage = null,
-            )
-        }
-        viewModelScope.launch {
-            repo.writeSkippedUpdateTag(tag)
-        }
-    }
+    fun onInstallPermissionRequired() = updateManager.onInstallPermissionRequired()
 
-    fun onInstallPermissionRequired() {
-        _appUpdate.update {
-            it.copy(
-                status = AppUpdateStatus.AWAITING_INSTALL_PERMISSION,
-                promptVisible = true,
-                errorMessage = null,
-            )
-        }
-    }
+    fun onInstallPermissionResult(granted: Boolean) = updateManager.onInstallPermissionResult(granted)
 
-    fun onInstallPermissionResult(granted: Boolean) {
-        val apkFile = _appUpdate.value.downloadedApkFile
-        if (granted && apkFile != null && apkFile.isFile) {
-            _appUpdate.update {
-                it.copy(
-                    status = AppUpdateStatus.AVAILABLE,
-                    promptVisible = false,
-                    errorMessage = null,
-                )
-            }
-            _installApkEvents.tryEmit(apkFile)
-        } else {
-            _appUpdate.update {
-                it.copy(
-                    status = AppUpdateStatus.AWAITING_INSTALL_PERMISSION,
-                    promptVisible = true,
-                    errorMessage = "Allow \"Install unknown apps\" in Settings to apply this update.",
-                )
-            }
-        }
-    }
-
-    fun onInstallerLaunched() {
-        _appUpdate.update {
-            it.copy(
-                promptVisible = false,
-                status = if (it.availableUpdate != null) AppUpdateStatus.AVAILABLE else it.status,
-                errorMessage = null,
-            )
-        }
-    }
-
-    private suspend fun runUpdateCheck(manual: Boolean) {
-        val service = appUpdateService ?: return
-        if (!manual) {
-            val lastCheckedMs = repo.readLastUpdateCheckEpochMs()
-            val nowMs = System.currentTimeMillis()
-            if (lastCheckedMs > 0L && nowMs - lastCheckedMs < AUTO_UPDATE_CHECK_COOLDOWN_MS) {
-                val cached = repo.readCache(
-                    SwrCacheStore.Keys.APP_UPDATE,
-                    CachedAppUpdateCheck.serializer(),
-                    AUTO_UPDATE_CHECK_COOLDOWN_MS,
-                )?.data
-                val installedSemVer = SemVer.parseInstalled(installedVersionName)
-                val cachedUpdate = cached?.availableUpdate?.takeIf { upd ->
-                    val updVer = SemVer.parseReleaseTag(upd.tagName)
-                    installedSemVer != null && updVer != null && updVer > installedSemVer
-                }
-                applyUpdateCheckResult(cachedUpdate, manual = false)
-                return
-            }
-        }
-        if (updateCheckJob?.isActive == true) {
-            if (!manual) return
-            updateCheckJob?.join()
-        }
-
-        val job = viewModelScope.launch {
-            if (manual) {
-                _appUpdate.update {
-                    it.copy(status = AppUpdateStatus.CHECKING, errorMessage = null)
-                }
-            }
-            runCatching {
-                service.fetchLatestUpdate(githubReleaseRepo, installedVersionName)
-            }.onSuccess { latest ->
-                repo.writeLastUpdateCheckEpochMs(System.currentTimeMillis())
-                repo.writeCache(
-                    SwrCacheStore.Keys.APP_UPDATE,
-                    CachedAppUpdateCheck.serializer(),
-                    CachedAppUpdateCheck(availableUpdate = latest),
-                )
-                applyUpdateCheckResult(latest, manual = manual)
-            }.onFailure { err ->
-                if (manual) {
-                    _appUpdate.update {
-                        it.copy(
-                            status = AppUpdateStatus.ERROR,
-                            errorMessage = err.message ?: "Unable to check for updates.",
-                            checkedOnce = true,
-                        )
-                    }
-                }
-            }
-        }
-        updateCheckJob = job
-        job.join()
-    }
-
-    private suspend fun applyUpdateCheckResult(latest: AvailableAppUpdate?, manual: Boolean) {
-        if (latest == null) {
-            _appUpdate.update {
-                it.copy(
-                    status = AppUpdateStatus.UP_TO_DATE,
-                    availableUpdate = null,
-                    promptVisible = false,
-                    errorMessage = null,
-                    checkedOnce = true,
-                )
-            }
-            if (manual) {
-                val cleanVer = installedVersionName.removeSuffix("-debug")
-                _snackbar.tryEmit("You're on the latest version (v$cleanVer)")
-            }
-        } else {
-            val skippedTag = repo.readSkippedUpdateTag()
-            val shouldPrompt = if (manual) {
-                true
-            } else {
-                latest.tagName != skippedTag && latest.tagName != sessionDismissedUpdateTag
-            }
-            if (!manual && shouldPrompt && isHandlingAuthCallback) {
-                deferredAutoUpdatePrompt = true
-            }
-            _appUpdate.update {
-                it.copy(
-                    status = AppUpdateStatus.AVAILABLE,
-                    availableUpdate = latest,
-                    promptVisible = shouldPrompt && (!isHandlingAuthCallback || manual),
-                    errorMessage = null,
-                    checkedOnce = true,
-                )
-            }
-        }
-    }
+    fun onInstallerLaunched() = updateManager.onInstallerLaunched()
 
     class Factory(
         private val repo: OpenWrtRepository,
         private val appUpdateService: AppUpdateService? = null,
+        private val updatePrefs: UpdatePreferencesStore? = null,
+        private val updateCache: CacheStorage? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MainViewModel(repo = repo, appUpdateService = appUpdateService) as T
-    }
-
-    companion object {
-        const val AUTO_UPDATE_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+            MainViewModel(
+                repo = repo,
+                appUpdateService = appUpdateService,
+                updatePrefs = updatePrefs,
+                updateCache = updateCache,
+            ) as T
     }
 }

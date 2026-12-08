@@ -308,16 +308,4 @@ class OpenWrtRepositoryTest {
         assertNull(store.creds?.token)
     }
 
-    @Test
-    fun skippedUpdateTag_persistsThroughRepository() = runTest {
-        val store = FakeSessionStorage()
-        val repo = OpenWrtRepository(store, FakeCacheStorage(), FakeOpenWrtApi())
-
-        assertNull(repo.readSkippedUpdateTag())
-        repo.writeSkippedUpdateTag("android-v1.2.0")
-        assertEquals("android-v1.2.0", repo.readSkippedUpdateTag())
-
-        repo.writeSkippedUpdateTag(null)
-        assertNull(repo.readSkippedUpdateTag())
-    }
 }

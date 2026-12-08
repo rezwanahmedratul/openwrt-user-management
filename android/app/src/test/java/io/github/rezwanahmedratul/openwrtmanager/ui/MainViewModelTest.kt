@@ -2,6 +2,7 @@ package io.github.rezwanahmedratul.openwrtmanager.ui
 
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateException
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateService
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateStatus
 import io.github.rezwanahmedratul.openwrtmanager.data.DownloadEvent
 import io.github.rezwanahmedratul.openwrtmanager.data.FakeCacheStorage
 import io.github.rezwanahmedratul.openwrtmanager.data.FakeOpenWrtApi
@@ -201,10 +202,13 @@ class MainViewModelTest {
             override fun downloadAndVerify(update: AvailableAppUpdate): Flow<DownloadEvent> = flow {}
         }
 
-        val repo = OpenWrtRepository(store, FakeCacheStorage(), FakeOpenWrtApi())
+        val cache = FakeCacheStorage()
+        val repo = OpenWrtRepository(store, cache, FakeOpenWrtApi())
         val vm = MainViewModel(
             repo = repo,
             appUpdateService = updateService,
+            updatePrefs = store,
+            updateCache = cache,
             autoCheckUpdatesOnLaunch = true,
             installedVersionName = "1.0.0",
         )
@@ -226,6 +230,8 @@ class MainViewModelTest {
         val vmSecondLaunch = MainViewModel(
             repo = repo,
             appUpdateService = updateService,
+            updatePrefs = store,
+            updateCache = cache,
             autoCheckUpdatesOnLaunch = true,
             installedVersionName = "1.0.0",
         )
@@ -723,6 +729,8 @@ class MainViewModelTest {
         val vm = MainViewModel(
             repo = repo,
             appUpdateService = updateService,
+            updatePrefs = store,
+            updateCache = cache,
             autoCheckUpdatesOnLaunch = true,
             installedVersionName = "1.0.4",
             defaultDispatcher = testDispatcher,

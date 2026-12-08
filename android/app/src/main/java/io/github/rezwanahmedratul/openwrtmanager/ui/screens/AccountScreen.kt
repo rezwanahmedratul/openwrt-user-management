@@ -18,8 +18,8 @@ import io.github.rezwanahmedratul.openwrtmanager.BuildConfig
 import io.github.rezwanahmedratul.openwrtmanager.domain.Account
 import io.github.rezwanahmedratul.openwrtmanager.domain.Rbac
 import io.github.rezwanahmedratul.openwrtmanager.domain.ThemeMode
-import io.github.rezwanahmedratul.openwrtmanager.ui.AppUpdateStatus
-import io.github.rezwanahmedratul.openwrtmanager.ui.AppUpdateUiState
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateStatus
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateUiState
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.ConfirmActionDialog
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.InitialsAvatar
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchCard
