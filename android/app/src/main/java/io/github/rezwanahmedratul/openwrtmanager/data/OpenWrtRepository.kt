@@ -119,6 +119,12 @@ class OpenWrtRepository(
         secureStore.writeSkippedUpdateTag(tag)
     }
 
+    suspend fun readLastUpdateCheckEpochMs(): Long = secureStore.readLastUpdateCheckEpochMs()
+
+    suspend fun writeLastUpdateCheckEpochMs(epochMs: Long) {
+        secureStore.writeLastUpdateCheckEpochMs(epochMs)
+    }
+
     suspend fun probeAndSaveServerUrl(rawUrl: String, allowLocalHttp: Boolean): Result<AuthConfigResponse> {
         val normalized = Validators.normalizeServerUrl(rawUrl, allowLocalHttp)
             .getOrElse { return Result.failure(it) }

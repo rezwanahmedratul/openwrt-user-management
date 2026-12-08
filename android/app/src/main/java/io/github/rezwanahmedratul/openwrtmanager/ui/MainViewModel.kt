@@ -1752,6 +1752,24 @@ class MainViewModel(
 
     private suspend fun runUpdateCheck(manual: Boolean) {
         val service = appUpdateService ?: return
+        if (!manual) {
+            val lastCheckedMs = repo.readLastUpdateCheckEpochMs()
+            val nowMs = System.currentTimeMillis()
+            if (lastCheckedMs > 0L && nowMs - lastCheckedMs < AUTO_UPDATE_CHECK_COOLDOWN_MS) {
+                val cached = repo.readCache(
+                    SwrCacheStore.Keys.APP_UPDATE,
+                    CachedAppUpdateCheck.serializer(),
+                    AUTO_UPDATE_CHECK_COOLDOWN_MS,
+                )?.data
+                val installedSemVer = SemVer.parseInstalled(installedVersionName)
+                val cachedUpdate = cached?.availableUpdate?.takeIf { upd ->
+                    val updVer = SemVer.parseReleaseTag(upd.tagName)
+                    installedSemVer != null && updVer != null && updVer > installedSemVer
+                }
+                applyUpdateCheckResult(cachedUpdate, manual = false)
+                return
+            }
+        }
         if (updateCheckJob?.isActive == true) {
             if (!manual) return
             updateCheckJob?.join()
@@ -1766,40 +1784,13 @@ class MainViewModel(
             runCatching {
                 service.fetchLatestUpdate(githubReleaseRepo, installedVersionName)
             }.onSuccess { latest ->
-                if (latest == null) {
-                    _appUpdate.update {
-                        it.copy(
-                            status = AppUpdateStatus.UP_TO_DATE,
-                            availableUpdate = null,
-                            promptVisible = false,
-                            errorMessage = null,
-                            checkedOnce = true,
-                        )
-                    }
-                    if (manual) {
-                        val cleanVer = installedVersionName.removeSuffix("-debug")
-                        _snackbar.tryEmit("You're on the latest version (v$cleanVer)")
-                    }
-                } else {
-                    val skippedTag = repo.readSkippedUpdateTag()
-                    val shouldPrompt = if (manual) {
-                        true
-                    } else {
-                        latest.tagName != skippedTag && latest.tagName != sessionDismissedUpdateTag
-                    }
-                    if (!manual && shouldPrompt && isHandlingAuthCallback) {
-                        deferredAutoUpdatePrompt = true
-                    }
-                    _appUpdate.update {
-                        it.copy(
-                            status = AppUpdateStatus.AVAILABLE,
-                            availableUpdate = latest,
-                            promptVisible = shouldPrompt && (!isHandlingAuthCallback || manual),
-                            errorMessage = null,
-                            checkedOnce = true,
-                        )
-                    }
-                }
+                repo.writeLastUpdateCheckEpochMs(System.currentTimeMillis())
+                repo.writeCache(
+                    SwrCacheStore.Keys.APP_UPDATE,
+                    CachedAppUpdateCheck.serializer(),
+                    CachedAppUpdateCheck(availableUpdate = latest),
+                )
+                applyUpdateCheckResult(latest, manual = manual)
             }.onFailure { err ->
                 if (manual) {
                     _appUpdate.update {
@@ -1816,6 +1807,43 @@ class MainViewModel(
         job.join()
     }
 
+    private suspend fun applyUpdateCheckResult(latest: AvailableAppUpdate?, manual: Boolean) {
+        if (latest == null) {
+            _appUpdate.update {
+                it.copy(
+                    status = AppUpdateStatus.UP_TO_DATE,
+                    availableUpdate = null,
+                    promptVisible = false,
+                    errorMessage = null,
+                    checkedOnce = true,
+                )
+            }
+            if (manual) {
+                val cleanVer = installedVersionName.removeSuffix("-debug")
+                _snackbar.tryEmit("You're on the latest version (v$cleanVer)")
+            }
+        } else {
+            val skippedTag = repo.readSkippedUpdateTag()
+            val shouldPrompt = if (manual) {
+                true
+            } else {
+                latest.tagName != skippedTag && latest.tagName != sessionDismissedUpdateTag
+            }
+            if (!manual && shouldPrompt && isHandlingAuthCallback) {
+                deferredAutoUpdatePrompt = true
+            }
+            _appUpdate.update {
+                it.copy(
+                    status = AppUpdateStatus.AVAILABLE,
+                    availableUpdate = latest,
+                    promptVisible = shouldPrompt && (!isHandlingAuthCallback || manual),
+                    errorMessage = null,
+                    checkedOnce = true,
+                )
+            }
+        }
+    }
+
     class Factory(
         private val repo: OpenWrtRepository,
         private val appUpdateService: AppUpdateService? = null,
@@ -1823,5 +1851,9 @@ class MainViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             MainViewModel(repo = repo, appUpdateService = appUpdateService) as T
+    }
+
+    companion object {
+        const val AUTO_UPDATE_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L
     }
 }

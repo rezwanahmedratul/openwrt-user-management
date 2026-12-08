@@ -5,6 +5,7 @@ import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.crypto.tink.Aead
@@ -42,6 +43,8 @@ interface SessionStorage {
     suspend fun writeThemeMode(mode: ThemeMode)
     suspend fun readSkippedUpdateTag(): String?
     suspend fun writeSkippedUpdateTag(tag: String?)
+    suspend fun readLastUpdateCheckEpochMs(): Long
+    suspend fun writeLastUpdateCheckEpochMs(epochMs: Long)
 }
 
 class SecureSessionStore(context: Context) : SessionStorage {
@@ -52,6 +55,7 @@ class SecureSessionStore(context: Context) : SessionStorage {
     private val encryptedPendingPkceKey = stringPreferencesKey("encrypted_pending_pkce_v1")
     private val themeModeKey = stringPreferencesKey("theme_mode_v1")
     private val skippedUpdateTagKey = stringPreferencesKey("skipped_update_tag_v1")
+    private val lastUpdateCheckEpochMsKey = longPreferencesKey("last_update_check_epoch_ms_v1")
 
     private val aead: Aead by lazy {
         AeadConfig.register()
@@ -123,6 +127,17 @@ class SecureSessionStore(context: Context) : SessionStorage {
             } else {
                 prefs[skippedUpdateTagKey] = tag
             }
+        }
+    }
+
+    override suspend fun readLastUpdateCheckEpochMs(): Long {
+        val prefs = appContext.openWrtDataStore.data.first()
+        return prefs[lastUpdateCheckEpochMsKey] ?: 0L
+    }
+
+    override suspend fun writeLastUpdateCheckEpochMs(epochMs: Long) {
+        appContext.openWrtDataStore.edit { prefs ->
+            prefs[lastUpdateCheckEpochMsKey] = epochMs
         }
     }
 

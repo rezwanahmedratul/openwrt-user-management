@@ -102,6 +102,26 @@ class AppUpdaterTest {
         assertFalse(Sha256Verifier.verifyFile(file, "not-a-checksum"))
     }
 
+    @Test
+    fun selectFromManifest_validatesVersionSignedAndHttps() {
+        val valid = AppUpdateManifestDto(
+            tagName = "android-v1.2.0",
+            versionName = "1.2.0",
+            apkName = "openwrt-access-v1.2.0.apk",
+            apkUrl = "https://github.com/example/openwrt-access-v1.2.0.apk",
+            sha256Url = "https://github.com/example/openwrt-access-v1.2.0.apk.sha256",
+            apkSizeBytes = 123456L,
+        )
+        val picked = AppUpdateSelector.selectFromManifest(valid, "1.0.4")
+        assertNotNull(picked)
+        assertEquals("android-v1.2.0", picked?.tagName)
+        assertEquals(123456L, picked?.apkSizeBytes)
+
+        assertNull(AppUpdateSelector.selectFromManifest(valid, "1.2.0"))
+        assertNull(AppUpdateSelector.selectFromManifest(valid.copy(apkName = "openwrt-access-v1.2.0-unsigned.apk"), "1.0.4"))
+        assertNull(AppUpdateSelector.selectFromManifest(valid.copy(apkUrl = "http://github.com/example/a.apk"), "1.0.4"))
+    }
+
     private fun signedPair(apkName: String): List<GitHubReleaseAssetDto> = listOf(
         GitHubAssetFactory.apk(apkName),
         GitHubReleaseAssetDto(

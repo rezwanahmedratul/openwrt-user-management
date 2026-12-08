@@ -2,6 +2,7 @@ package io.github.rezwanahmedratul.openwrtmanager.data
 
 import android.content.Context
 import io.github.rezwanahmedratul.openwrtmanager.BuildConfig
+import io.github.rezwanahmedratul.openwrtmanager.domain.AppUpdateManifestDto
 import io.github.rezwanahmedratul.openwrtmanager.domain.AppUpdateSelector
 import io.github.rezwanahmedratul.openwrtmanager.domain.AvailableAppUpdate
 import io.github.rezwanahmedratul.openwrtmanager.domain.GitHubReleaseDto
@@ -74,6 +75,45 @@ class GitHubAppUpdateClient(
         val cleanSlug = repoSlug.trim().trim('/')
         require(cleanSlug.contains('/')) { "Invalid GitHub repository slug: $repoSlug" }
 
+        // Primary: static manifest on GitHub Releases CDN (no api.github.com 60 req/hr rate limit)
+        val manifestReq = Request.Builder()
+            .url("https://github.com/$cleanSlug/releases/download/android-latest/android-latest.json")
+            .header("Accept", "application/json")
+            .header("User-Agent", "OpenWrtAccess-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        val manifestCall = httpClient.newCall(manifestReq)
+        val manifestHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { manifestCall.cancel() }
+        val manifestResponse = try {
+            manifestCall.execute()
+        } catch (e: IOException) {
+            throw AppUpdateException("Unable to reach GitHub. Check your connection.")
+        } finally {
+            manifestHandle?.dispose()
+        }
+
+        val shouldFallbackToApi = manifestResponse.use { res ->
+            if (res.code == 404) {
+                true
+            } else if (!res.isSuccessful) {
+                if (res.code == 403 || res.code == 429) {
+                    throw AppUpdateException("GitHub rate limit reached. Try again later.")
+                }
+                throw AppUpdateException("Failed to check updates (HTTP ${res.code}).")
+            } else {
+                val raw = res.body?.string().orEmpty()
+                val manifest = try {
+                    json.decodeFromString(AppUpdateManifestDto.serializer(), raw)
+                } catch (_: Exception) {
+                    throw AppUpdateException("Unexpected update manifest from GitHub.")
+                }
+                return@withContext AppUpdateSelector.selectFromManifest(manifest, currentVersionName)
+            }
+        }
+
+        if (!shouldFallbackToApi) return@withContext null
+
+        // Fallback for repositories that have not yet published the android-latest manifest
         val req = Request.Builder()
             .url("https://api.github.com/repos/$cleanSlug/releases?per_page=10")
             .header("Accept", "application/vnd.github+json")

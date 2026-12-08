@@ -699,4 +699,42 @@ class MainViewModelTest {
         assertTrue(vm.effectiveDraftState.value.hasUnpublishedChanges)
         assertTrue(vm.devices.value.devices.any { it.mac == "AA:BB:CC:DD:EE:01" })
     }
+
+    @Test
+    fun appUpdater_respectsAutoCheckCooldownWhileManualCheckBypassesIt() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            lastUpdateCheckEpochMs = System.currentTimeMillis() - 60_000L // checked 1 min ago
+        }
+        val cache = FakeCacheStorage()
+        var fetchCalls = 0
+        val updateService = object : AppUpdateService {
+            override suspend fun fetchLatestUpdate(
+                repoSlug: String,
+                currentVersionName: String,
+            ): AvailableAppUpdate? {
+                fetchCalls++
+                return null
+            }
+
+            override fun downloadAndVerify(update: AvailableAppUpdate): Flow<DownloadEvent> = flow {}
+        }
+
+        val repo = OpenWrtRepository(store, cache, FakeOpenWrtApi())
+        val vm = MainViewModel(
+            repo = repo,
+            appUpdateService = updateService,
+            autoCheckUpdatesOnLaunch = true,
+            installedVersionName = "1.0.4",
+            defaultDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        // Auto-check skipped due to 6-hour cooldown
+        assertEquals(0, fetchCalls)
+
+        // Manual check bypasses cooldown
+        vm.checkForUpdatesManual()
+        advanceUntilIdle()
+        assertEquals(1, fetchCalls)
+    }
 }

@@ -12,6 +12,7 @@ internal class FakeSessionStorage : SessionStorage {
     var pendingPkce: PkceSession? = null
     var themeMode: ThemeMode = ThemeMode.SYSTEM
     var skippedUpdateTag: String? = null
+    var lastUpdateCheckEpochMs: Long = 0L
 
     override suspend fun readCredentials(): StoredCredentials? = creds
     override suspend fun writeCredentials(creds: StoredCredentials) {
@@ -46,6 +47,11 @@ internal class FakeSessionStorage : SessionStorage {
     override suspend fun readSkippedUpdateTag(): String? = skippedUpdateTag
     override suspend fun writeSkippedUpdateTag(tag: String?) {
         skippedUpdateTag = tag
+    }
+
+    override suspend fun readLastUpdateCheckEpochMs(): Long = lastUpdateCheckEpochMs
+    override suspend fun writeLastUpdateCheckEpochMs(epochMs: Long) {
+        lastUpdateCheckEpochMs = epochMs
     }
 }
 

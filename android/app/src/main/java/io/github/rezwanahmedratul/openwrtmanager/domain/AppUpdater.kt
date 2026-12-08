@@ -62,6 +62,17 @@ data class GitHubReleaseDto(
     val assets: List<GitHubReleaseAssetDto> = emptyList(),
 )
 
+@Serializable
+data class AppUpdateManifestDto(
+    val tagName: String,
+    val versionName: String = "",
+    val apkName: String,
+    val apkUrl: String,
+    val sha256Url: String,
+    val apkSizeBytes: Long = 0L,
+)
+
+@Serializable
 data class AvailableAppUpdate(
     val tagName: String,
     val versionName: String,
@@ -69,6 +80,11 @@ data class AvailableAppUpdate(
     val apkUrl: String,
     val sha256Url: String,
     val apkSizeBytes: Long,
+)
+
+@Serializable
+data class CachedAppUpdateCheck(
+    val availableUpdate: AvailableAppUpdate? = null,
 )
 
 object AppUpdateSelector {
@@ -115,6 +131,35 @@ object AppUpdateSelector {
         }
 
         return bestUpdate
+    }
+
+    /**
+     * Validates a static CDN manifest (`android-latest.json`) and returns an [AvailableAppUpdate]
+     * only when it represents a newer signed stable release over HTTPS.
+     */
+    fun selectFromManifest(
+        manifest: AppUpdateManifestDto,
+        currentVersionName: String,
+    ): AvailableAppUpdate? {
+        val currentSemVer = SemVer.parseInstalled(currentVersionName) ?: return null
+        val candidateVer = SemVer.parseReleaseTag(manifest.tagName) ?: return null
+        if (candidateVer <= currentSemVer) return null
+        if (!manifest.apkName.endsWith(".apk", ignoreCase = true) ||
+            manifest.apkName.endsWith("-unsigned.apk", ignoreCase = true)
+        ) {
+            return null
+        }
+        if (!manifest.apkUrl.startsWith("https://") || !manifest.sha256Url.startsWith("https://")) {
+            return null
+        }
+        return AvailableAppUpdate(
+            tagName = manifest.tagName,
+            versionName = candidateVer.toString(),
+            apkName = manifest.apkName,
+            apkUrl = manifest.apkUrl,
+            sha256Url = manifest.sha256Url,
+            apkSizeBytes = manifest.apkSizeBytes.coerceAtLeast(0L),
+        )
     }
 }
 
