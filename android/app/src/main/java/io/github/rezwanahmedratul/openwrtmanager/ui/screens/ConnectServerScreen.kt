@@ -95,7 +95,7 @@ fun ConnectServerScreen(
                     StitchTextInput(
                         value = urlInput,
                         onValueChange = { urlInput = it },
-                        placeholder = "https://your-panel.vercel.app",
+                        placeholder = "https://your-panel.server.com",
                         enabled = !loading,
                         minHeight = 48.dp,
                         containerColor = c.surface,

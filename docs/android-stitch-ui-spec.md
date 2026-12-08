@@ -66,7 +66,7 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 ### A. Onboarding Flow (2 Screens)
 1. **Connect to Server Instance**:
    - App brand mark (`OpenWrt Access`) + headline: *Connect to Server Instance*.
-   - Server Instance URL text input (e.g., `https://your-panel.vercel.app`), `Continue` button with loading state, inline error banner, and footer note (*BYO-Server · HTTPS enforced*).
+   - Server Instance URL text input (e.g., `https://your-panel.server.com`), `Continue` button with loading state, inline error banner, and footer note (*BYO-Server · HTTPS enforced*).
 2. **Sign In**:
    - Connected server hostname pill with lock icon + `Change server` action.
    - Optional alert banner (e.g., session expired, revoked, or signed out of all devices).

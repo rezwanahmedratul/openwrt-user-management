@@ -383,7 +383,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         if (text.trimStart().startsWith("<")) {
             throw ApiException(
                 502,
-                "Server returned HTML instead of JSON. Use the base Vercel URL (e.g. https://your-app.vercel.app) and ensure Vercel Deployment Protection is disabled.",
+                "Server returned HTML instead of JSON. Use the base Vercel URL (e.g. https://your-app.server.com) and ensure Vercel Deployment Protection is disabled.",
             )
         }
         try {
