@@ -1,5 +1,8 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui
 
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateException
+import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateService
+import io.github.rezwanahmedratul.openwrtmanager.data.DownloadEvent
 import io.github.rezwanahmedratul.openwrtmanager.data.FakeCacheStorage
 import io.github.rezwanahmedratul.openwrtmanager.data.FakeOpenWrtApi
 import io.github.rezwanahmedratul.openwrtmanager.data.FakeSessionStorage
@@ -8,6 +11,9 @@ import io.github.rezwanahmedratul.openwrtmanager.data.StoredCredentials
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -16,9 +22,11 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -175,5 +183,141 @@ class MainViewModelTest {
         vm.discardDraft()
         assertFalse(vm.hasAnyLocalEdits.value)
         assertEquals(0, vm.devices.value.groups.size)
+    }
+
+    @Test
+    fun appUpdate_autoChecksOnLaunchAndRespectsSessionAndSkipSuppression() = runTest(testDispatcher) {
+        val update = AvailableAppUpdate(
+            tagName = "android-v1.2.0",
+            versionName = "1.2.0",
+            apkName = "openwrt-access-v1.2.0.apk",
+            apkUrl = "https://github.com/example/openwrt-access-v1.2.0.apk",
+            sha256Url = "https://github.com/example/openwrt-access-v1.2.0.apk.sha256",
+            apkSizeBytes = 2048L,
+        )
+        val store = FakeSessionStorage()
+        val updateService = object : AppUpdateService {
+            override suspend fun fetchLatestUpdate(repoSlug: String, currentVersionName: String): AvailableAppUpdate = update
+            override fun downloadAndVerify(update: AvailableAppUpdate): Flow<DownloadEvent> = flow {}
+        }
+
+        val repo = OpenWrtRepository(store, FakeCacheStorage(), FakeOpenWrtApi())
+        val vm = MainViewModel(
+            repo = repo,
+            appUpdateService = updateService,
+            autoCheckUpdatesOnLaunch = true,
+            installedVersionName = "1.0.0",
+        )
+        advanceUntilIdle()
+
+        assertEquals(AppUpdateStatus.AVAILABLE, vm.appUpdate.value.status)
+        assertTrue(vm.appUpdate.value.promptVisible)
+
+        // "Later" dismisses for session
+        vm.dismissUpdatePromptForSession()
+        assertFalse(vm.appUpdate.value.promptVisible)
+        assertEquals(AppUpdateStatus.AVAILABLE, vm.appUpdate.value.status)
+
+        // "Skip this version" persists tag and suppresses next cold launch
+        vm.skipCurrentUpdateVersion()
+        advanceUntilIdle()
+        assertEquals("android-v1.2.0", store.skippedUpdateTag)
+
+        val vmSecondLaunch = MainViewModel(
+            repo = repo,
+            appUpdateService = updateService,
+            autoCheckUpdatesOnLaunch = true,
+            installedVersionName = "1.0.0",
+        )
+        advanceUntilIdle()
+        assertEquals(AppUpdateStatus.AVAILABLE, vmSecondLaunch.appUpdate.value.status)
+        assertFalse(vmSecondLaunch.appUpdate.value.promptVisible)
+
+        // Manual check still opens prompt even for a skipped version
+        vmSecondLaunch.checkForUpdatesManual()
+        advanceUntilIdle()
+        assertTrue(vmSecondLaunch.appUpdate.value.promptVisible)
+    }
+
+    @Test
+    fun appUpdate_autoCheckFailsSilentlyWhileManualCheckReportsError() = runTest(testDispatcher) {
+        val updateService = object : AppUpdateService {
+            override suspend fun fetchLatestUpdate(repoSlug: String, currentVersionName: String): AvailableAppUpdate? {
+                throw AppUpdateException("Unable to reach GitHub.")
+            }
+
+            override fun downloadAndVerify(update: AvailableAppUpdate): Flow<DownloadEvent> = flow {}
+        }
+
+        val repo = OpenWrtRepository(FakeSessionStorage(), FakeCacheStorage(), FakeOpenWrtApi())
+        val vm = MainViewModel(
+            repo = repo,
+            appUpdateService = updateService,
+            autoCheckUpdatesOnLaunch = true,
+            installedVersionName = "1.0.0",
+        )
+        advanceUntilIdle()
+
+        // Silent failure on auto-check
+        assertEquals(AppUpdateStatus.IDLE, vm.appUpdate.value.status)
+        assertNull(vm.appUpdate.value.errorMessage)
+        assertFalse(vm.appUpdate.value.promptVisible)
+
+        // Manual check surfaces error
+        vm.checkForUpdatesManual()
+        advanceUntilIdle()
+        assertEquals(AppUpdateStatus.ERROR, vm.appUpdate.value.status)
+        assertEquals("Unable to reach GitHub.", vm.appUpdate.value.errorMessage)
+    }
+
+    @Test
+    fun appUpdate_downloadAndVerifyEmitsInstallEventAndHandlesPermissionFlow() = runTest(testDispatcher) {
+        val update = AvailableAppUpdate(
+            tagName = "android-v1.2.0",
+            versionName = "1.2.0",
+            apkName = "openwrt-access-v1.2.0.apk",
+            apkUrl = "https://github.com/example/openwrt-access-v1.2.0.apk",
+            sha256Url = "https://github.com/example/openwrt-access-v1.2.0.apk.sha256",
+            apkSizeBytes = 1024L,
+        )
+        val fakeApk = File.createTempFile("test_update", ".apk").apply { deleteOnExit() }
+        val updateService = object : AppUpdateService {
+            override suspend fun fetchLatestUpdate(repoSlug: String, currentVersionName: String): AvailableAppUpdate = update
+            override fun downloadAndVerify(update: AvailableAppUpdate): Flow<DownloadEvent> = flow {
+                emit(DownloadEvent.Downloading(512L, 1024L))
+                emit(DownloadEvent.Verifying)
+                emit(DownloadEvent.Ready(fakeApk))
+            }
+        }
+
+        val repo = OpenWrtRepository(FakeSessionStorage(), FakeCacheStorage(), FakeOpenWrtApi())
+        val vm = MainViewModel(
+            repo = repo,
+            appUpdateService = updateService,
+            autoCheckUpdatesOnLaunch = false,
+            installedVersionName = "1.0.0",
+        )
+        val emittedFiles = mutableListOf<File>()
+        val collectJob = launch { vm.installApkEvents.collect { emittedFiles.add(it) } }
+
+        vm.checkForUpdatesManual()
+        advanceUntilIdle()
+        vm.startUpdateDownload()
+        advanceUntilIdle()
+
+        assertEquals(1, emittedFiles.size)
+        assertEquals(fakeApk, emittedFiles.first())
+
+        // Simulate missing "Install unknown apps" permission, then granting it on return
+        vm.onInstallPermissionRequired()
+        assertEquals(AppUpdateStatus.AWAITING_INSTALL_PERMISSION, vm.appUpdate.value.status)
+        assertTrue(vm.appUpdate.value.promptVisible)
+
+        vm.onInstallPermissionResult(granted = true)
+        advanceUntilIdle()
+        assertEquals(2, emittedFiles.size)
+        assertFalse(vm.appUpdate.value.promptVisible)
+
+        collectJob.cancel()
     }
 }

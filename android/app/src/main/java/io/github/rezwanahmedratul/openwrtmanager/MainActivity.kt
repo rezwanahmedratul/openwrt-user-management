@@ -8,22 +8,37 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.rezwanahmedratul.openwrtmanager.domain.Pkce
 import io.github.rezwanahmedratul.openwrtmanager.ui.MainViewModel
 import io.github.rezwanahmedratul.openwrtmanager.ui.navigation.OpenWrtNavRoot
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.OpenWrtTheme
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
-        MainViewModel.Factory((application as OpenWrtApp).repository)
+        val app = application as OpenWrtApp
+        MainViewModel.Factory(app.repository, app.appUpdateService)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleDeepLinkIntent(intent)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.installApkEvents.collect { apkFile ->
+                    launchApkInstaller(apkFile)
+                }
+            }
+        }
 
         setContent {
             val session by viewModel.session.collectAsStateWithLifecycle()
@@ -63,6 +78,27 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         }.onFailure {
             viewModel.setOnboardingError("No browser app found to complete Google sign-in.")
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            viewModel.onInstallPermissionRequired()
+            return
+        }
+        val uri = FileProvider.getUriForFile(
+            this,
+            "${BuildConfig.APPLICATION_ID}.fileprovider",
+            apkFile,
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            startActivity(installIntent)
+            viewModel.onInstallerLaunched()
         }
     }
 }
