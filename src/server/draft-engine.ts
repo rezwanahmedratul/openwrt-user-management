@@ -3,9 +3,10 @@ import {
   generateEthers,
   generateFirewall,
 } from '../lib/config-generator.js';
-import { canUndoRedoAction, canViewDraftAction } from '../lib/rbac.js';
+import { canEditGroup, canManageGroup, canPublish, canUndoRedoAction, canViewDraftAction, formatDuplicateResult } from '../lib/rbac.js';
 import type {
   Account,
+  ClientPublishOp,
   ConfigPreviewResponse,
   DraftAction,
   DraftActionListItem,
@@ -15,6 +16,14 @@ import type {
   PublishedConfigSnapshot,
   Weekday,
 } from '../lib/types.js';
+import {
+  MAX_GROUP_DESCRIPTION_LENGTH,
+  MAX_GROUP_NAME_LENGTH,
+  MAX_TEMPLATE_LENGTH,
+  normalizeMac,
+  sanitizeEthersName,
+  validateGroupSchedule,
+} from '../lib/validators.js';
 import {
   cachedRead,
   SERVER_CACHE_TTL,
@@ -27,6 +36,7 @@ import {
   type DraftActionMeta,
   type SqlParam,
   formatActorLabel,
+  getDeviceById,
   getGroupById,
   getLatestHeartbeat,
   getLatestPublishedConfig,
@@ -977,6 +987,535 @@ export async function publishDraftConfig(
       version: latest.version,
       hash: latest.hash.slice(0, 12),
       allowAllMode: draft.allowAllMode,
+    });
+
+    return latest;
+  });
+
+  setPublishedBodyCache(
+    published.version,
+    published.hash,
+    published.firewallText,
+    published.ethersText
+  );
+
+  return {
+    published,
+    draftState: await getDraftStateSummary(db, account),
+  };
+}
+
+const VALID_WEEKDAYS = new Set<string>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+
+function normalizeScheduleStr(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeScheduleWeekdays(value: unknown): Weekday[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<Weekday>();
+  for (const item of value) {
+    if (typeof item === 'string' && VALID_WEEKDAYS.has(item)) {
+      seen.add(item as Weekday);
+    }
+  }
+  return [...seen];
+}
+
+/**
+ * Applies client-staged local mutations atomically in a single DB transaction,
+ * enforcing RBAC and uniqueness constraints against current DB state, and creates
+ * a new PublishedConfig snapshot.
+ */
+export async function publishBatchOperations(
+  db: DbClient,
+  account: Account,
+  operations: ClientPublishOp[]
+): Promise<{ published: PublishedConfig; draftState: DraftStateSummary }> {
+  if (!canPublish(account)) {
+    throw new DraftPermissionError('MANAGE permission or ADMIN role required to publish');
+  }
+  if (!Array.isArray(operations) || operations.length === 0) {
+    throw new DraftValidationError('At least one local change is required to publish', 400);
+  }
+  if (operations.length > 500) {
+    throw new DraftValidationError('Too many operations in a single publish batch (max 500)', 400);
+  }
+
+  const pubId = newId('pub');
+  const now = new Date().toISOString();
+  const authorLabel = formatActorLabel(account);
+
+  const published = await db.transaction(async (tx) => {
+    await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
+
+    const groupIdMap = new Map<string, string>();
+    const deviceIdMap = new Map<string, string>();
+
+    for (const op of operations) {
+      if (!op || typeof op !== 'object' || typeof op.kind !== 'string') {
+        throw new DraftValidationError('Invalid operation payload', 400);
+      }
+
+      switch (op.kind) {
+        case 'group.create': {
+          if (account.role !== 'ADMIN') {
+            throw new DraftPermissionError('ADMIN role required to create groups');
+          }
+          const name = typeof op.name === 'string' ? op.name.trim() : '';
+          const description =
+            typeof op.description === 'string'
+              ? op.description.trim().slice(0, MAX_GROUP_DESCRIPTION_LENGTH)
+              : '';
+          const enabled = op.enabled !== false;
+          if (!name || name.length > MAX_GROUP_NAME_LENGTH) {
+            throw new DraftValidationError('Group name is required (max 60 characters)', 400);
+          }
+          const scheduleCheck = validateGroupSchedule({
+            startDate: normalizeScheduleStr(op.startDate),
+            stopDate: normalizeScheduleStr(op.stopDate),
+            startTime: normalizeScheduleStr(op.startTime),
+            stopTime: normalizeScheduleStr(op.stopTime),
+            weekdays: normalizeScheduleWeekdays(op.weekdays),
+          });
+          if (!scheduleCheck.valid) {
+            throw new DraftValidationError(scheduleCheck.error ?? 'Invalid group schedule', 400);
+          }
+
+          const dup = await tx.queryOne<{ id: string }>(
+            'SELECT id FROM groups WHERE LOWER(name) = ?',
+            [name.toLowerCase()]
+          );
+          if (dup) {
+            throw new DraftConflictError(`Group "${name}" already exists`);
+          }
+
+          const realId = newId('grp');
+          if (typeof op.clientId === 'string' && op.clientId.trim()) {
+            groupIdMap.set(op.clientId.trim(), realId);
+          }
+
+          await applyMutationOp(tx, {
+            kind: 'group.upsert',
+            group: {
+              id: realId,
+              name,
+              description,
+              enabled,
+              ...scheduleCheck.value,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+          await writeAuditLog(tx, account, 'group.create', 'Group', realId, { name });
+          break;
+        }
+
+        case 'group.update': {
+          const targetId =
+            typeof op.id === 'string' ? (groupIdMap.get(op.id) ?? op.id) : '';
+          if (!targetId) {
+            throw new DraftValidationError('Group ID is required for group.update', 400);
+          }
+          if (!canEditGroup(account, targetId)) {
+            throw new DraftPermissionError(
+              'ADMIN or MANAGER role with MANAGE permission required to edit this group'
+            );
+          }
+          const existing = await getGroupById(tx, targetId);
+          if (!existing) {
+            throw new DraftConflictError(
+              'A group you edited no longer exists on the server. Discard or refresh and try again.'
+            );
+          }
+          const patch = op.patch ?? {};
+          const nextName =
+            typeof patch.name === 'string' ? patch.name.trim() : existing.name;
+          if (!nextName || nextName.length > MAX_GROUP_NAME_LENGTH) {
+            throw new DraftValidationError('Group name is required (max 60 characters)', 400);
+          }
+          if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
+            const dup = await tx.queryOne<{ id: string }>(
+              'SELECT id FROM groups WHERE LOWER(name) = ? AND id != ?',
+              [nextName.toLowerCase(), targetId]
+            );
+            if (dup) {
+              throw new DraftConflictError(`Group "${nextName}" already exists`);
+            }
+          }
+          const scheduleCheck = validateGroupSchedule({
+            startDate:
+              patch.startDate !== undefined
+                ? normalizeScheduleStr(patch.startDate)
+                : existing.startDate,
+            stopDate:
+              patch.stopDate !== undefined
+                ? normalizeScheduleStr(patch.stopDate)
+                : existing.stopDate,
+            startTime:
+              patch.startTime !== undefined
+                ? normalizeScheduleStr(patch.startTime)
+                : existing.startTime,
+            stopTime:
+              patch.stopTime !== undefined
+                ? normalizeScheduleStr(patch.stopTime)
+                : existing.stopTime,
+            weekdays:
+              patch.weekdays !== undefined
+                ? normalizeScheduleWeekdays(patch.weekdays)
+                : existing.weekdays,
+          });
+          if (!scheduleCheck.valid) {
+            throw new DraftValidationError(scheduleCheck.error ?? 'Invalid group schedule', 400);
+          }
+
+          const nextDescription =
+            typeof patch.description === 'string'
+              ? patch.description.trim().slice(0, MAX_GROUP_DESCRIPTION_LENGTH)
+              : existing.description;
+          const nextEnabled =
+            typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled;
+
+          await applyMutationOp(tx, {
+            kind: 'group.patch',
+            id: targetId,
+            patch: {
+              name: nextName,
+              description: nextDescription,
+              enabled: nextEnabled,
+              ...scheduleCheck.value,
+            },
+          });
+          await writeAuditLog(tx, account, 'group.update', 'Group', targetId, {
+            name: nextName,
+            enabled: nextEnabled,
+          });
+          break;
+        }
+
+        case 'group.delete': {
+          if (account.role !== 'ADMIN') {
+            throw new DraftPermissionError('ADMIN role required to delete groups');
+          }
+          const targetId =
+            typeof op.id === 'string' ? (groupIdMap.get(op.id) ?? op.id) : '';
+          if (!targetId) {
+            throw new DraftValidationError('Group ID is required for group.delete', 400);
+          }
+          const existing = await getGroupById(tx, targetId);
+          if (!existing) {
+            throw new DraftConflictError(
+              'A group you deleted no longer exists on the server.'
+            );
+          }
+          const memberDevices = await tx.queryAll<{ id: string }>(
+            'SELECT id FROM devices WHERE group_id = ?',
+            [targetId]
+          );
+          await applyMutationOp(tx, { kind: 'group.delete', id: targetId });
+          await writeAuditLog(tx, account, 'group.delete', 'Group', targetId, {
+            name: existing.name,
+            unassignedDevices: memberDevices.length,
+          });
+          break;
+        }
+
+        case 'device.create': {
+          const mac = normalizeMac(typeof op.mac === 'string' ? op.mac : '');
+          const name = sanitizeEthersName(typeof op.name === 'string' ? op.name : '');
+          const enabled = op.enabled !== false;
+          const rawGroupId =
+            typeof op.groupId === 'string' && op.groupId.trim() !== ''
+              ? op.groupId.trim()
+              : null;
+          const targetGroupId = rawGroupId
+            ? (groupIdMap.get(rawGroupId) ?? rawGroupId)
+            : null;
+
+          if (!mac) {
+            throw new DraftValidationError(
+              'Valid MAC address is required (AA:BB:CC:DD:EE:FF)',
+              400
+            );
+          }
+          if (!name) {
+            throw new DraftValidationError('Valid ethers device name is required', 400);
+          }
+          if (!canManageGroup(account, targetGroupId)) {
+            throw new DraftPermissionError(
+              targetGroupId
+                ? 'MANAGE permission required for the target group'
+                : 'Only ADMIN accounts can create Ungrouped devices'
+            );
+          }
+          if (targetGroupId && !(await getGroupById(tx, targetGroupId))) {
+            throw new DraftConflictError(
+              `Cannot add "${name}" because its target group no longer exists.`
+            );
+          }
+
+          const dupMac = await tx.queryOne<Record<string, unknown>>(
+            `SELECT d.id, d.name, d.group_id, g.name as group_name
+             FROM devices d LEFT JOIN groups g ON g.id = d.group_id
+             WHERE d.mac = ?`,
+            [mac]
+          );
+          if (dupMac) {
+            const formatted = formatDuplicateResult(
+              account,
+              {
+                id: String(dupMac.id),
+                name: String(dupMac.name),
+                groupId: dupMac.group_id ? String(dupMac.group_id) : null,
+                groupName: dupMac.group_name ? String(dupMac.group_name) : null,
+              },
+              ''
+            );
+            throw new DraftConflictError(`MAC ${formatted.message}`);
+          }
+
+          const dupName = await tx.queryOne<Record<string, unknown>>(
+            `SELECT d.id, d.name, d.group_id, g.name as group_name
+             FROM devices d LEFT JOIN groups g ON g.id = d.group_id
+             WHERE LOWER(d.name) = LOWER(?)`,
+            [name]
+          );
+          if (dupName) {
+            const formatted = formatDuplicateResult(
+              account,
+              {
+                id: String(dupName.id),
+                name: String(dupName.name),
+                groupId: dupName.group_id ? String(dupName.group_id) : null,
+                groupName: dupName.group_name ? String(dupName.group_name) : null,
+              },
+              ''
+            );
+            throw new DraftConflictError(`Name ${formatted.message}`);
+          }
+
+          const realId = newId('dev');
+          if (typeof op.clientId === 'string' && op.clientId.trim()) {
+            deviceIdMap.set(op.clientId.trim(), realId);
+          }
+
+          await applyMutationOp(tx, {
+            kind: 'device.upsert',
+            device: {
+              id: realId,
+              mac,
+              name,
+              enabled,
+              groupId: targetGroupId,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+          await writeAuditLog(tx, account, 'device.create', 'Device', realId, {
+            name,
+            mac,
+            groupId: targetGroupId,
+            enabled,
+          });
+          break;
+        }
+
+        case 'device.update': {
+          const targetId =
+            typeof op.id === 'string' ? (deviceIdMap.get(op.id) ?? op.id) : '';
+          if (!targetId) {
+            throw new DraftValidationError('Device ID is required for device.update', 400);
+          }
+          const existing = await getDeviceById(tx, targetId);
+          if (!existing) {
+            throw new DraftConflictError(
+              'A device you edited no longer exists on the server. Discard or refresh and try again.'
+            );
+          }
+          if (!canManageGroup(account, existing.groupId)) {
+            throw new DraftPermissionError('MANAGE permission required for this device');
+          }
+
+          const patch = op.patch ?? {};
+          const nextMac =
+            patch.mac !== undefined ? normalizeMac(String(patch.mac)) : existing.mac;
+          if (!nextMac) {
+            throw new DraftValidationError('Invalid MAC address', 400);
+          }
+          const nextName =
+            patch.name !== undefined
+              ? sanitizeEthersName(String(patch.name))
+              : existing.name;
+          if (!nextName) {
+            throw new DraftValidationError('Invalid ethers device name', 400);
+          }
+
+          let nextGroupId = existing.groupId;
+          if (patch.groupId !== undefined) {
+            const rawNextGroup =
+              patch.groupId === null || patch.groupId === ''
+                ? null
+                : String(patch.groupId).trim();
+            nextGroupId = rawNextGroup
+              ? (groupIdMap.get(rawNextGroup) ?? rawNextGroup)
+              : null;
+          }
+
+          if (!canManageGroup(account, nextGroupId)) {
+            throw new DraftPermissionError('MANAGE permission required for the target group');
+          }
+          if (nextGroupId && !(await getGroupById(tx, nextGroupId))) {
+            throw new DraftConflictError(
+              `Cannot move "${nextName}" because the target group no longer exists.`
+            );
+          }
+
+          if (nextMac !== existing.mac) {
+            const dupMac = await tx.queryOne<{ id: string }>(
+              'SELECT id FROM devices WHERE mac = ? AND id != ?',
+              [nextMac, targetId]
+            );
+            if (dupMac) {
+              throw new DraftConflictError(`MAC ${nextMac} already exists`);
+            }
+          }
+          if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
+            const dupName = await tx.queryOne<{ id: string }>(
+              'SELECT id FROM devices WHERE LOWER(name) = LOWER(?) AND id != ?',
+              [nextName, targetId]
+            );
+            if (dupName) {
+              throw new DraftConflictError(`Device name "${nextName}" already exists`);
+            }
+          }
+
+          const nextEnabled =
+            typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled;
+
+          await applyMutationOp(tx, {
+            kind: 'device.patch',
+            id: targetId,
+            patch: {
+              mac: nextMac,
+              name: nextName,
+              enabled: nextEnabled,
+              groupId: nextGroupId,
+            },
+          });
+          await writeAuditLog(tx, account, 'device.update', 'Device', targetId, {
+            name: nextName,
+            mac: nextMac,
+            enabled: nextEnabled,
+            groupId: nextGroupId,
+          });
+          break;
+        }
+
+        case 'device.delete': {
+          const targetId =
+            typeof op.id === 'string' ? (deviceIdMap.get(op.id) ?? op.id) : '';
+          if (!targetId) {
+            throw new DraftValidationError('Device ID is required for device.delete', 400);
+          }
+          const existing = await getDeviceById(tx, targetId);
+          if (!existing) {
+            throw new DraftConflictError(
+              'A device you removed no longer exists on the server.'
+            );
+          }
+          if (!canManageGroup(account, existing.groupId)) {
+            throw new DraftPermissionError('MANAGE permission required to remove this device');
+          }
+          await applyMutationOp(tx, { kind: 'device.delete', id: targetId });
+          await writeAuditLog(tx, account, 'device.delete', 'Device', targetId, {
+            name: existing.name,
+            mac: existing.mac,
+          });
+          break;
+        }
+
+        case 'settings.update': {
+          if (account.role !== 'ADMIN') {
+            throw new DraftPermissionError('ADMIN role required to update settings');
+          }
+          const patch = op.patch ?? {};
+          const forwardPatch: { baseFirewallTemplate?: string; allowAllMode?: boolean } = {};
+          if (typeof patch.baseFirewallTemplate === 'string') {
+            if (
+              !patch.baseFirewallTemplate.trim() ||
+              !patch.baseFirewallTemplate.includes('config ') ||
+              patch.baseFirewallTemplate.length > MAX_TEMPLATE_LENGTH
+            ) {
+              throw new DraftValidationError(
+                'Base Firewall Template must contain valid OpenWrt UCI directives (max 64KB)',
+                400
+              );
+            }
+            forwardPatch.baseFirewallTemplate = patch.baseFirewallTemplate;
+          }
+          if (typeof patch.allowAllMode === 'boolean') {
+            forwardPatch.allowAllMode = patch.allowAllMode;
+          }
+          if (
+            forwardPatch.baseFirewallTemplate !== undefined ||
+            forwardPatch.allowAllMode !== undefined
+          ) {
+            await applyMutationOp(tx, { kind: 'settings.patch', patch: forwardPatch });
+            await writeAuditLog(tx, account, 'settings.update', 'RouterSettings', '1', {
+              allowAllMode: forwardPatch.allowAllMode,
+              templateChanged: forwardPatch.baseFirewallTemplate !== undefined,
+            });
+          }
+          break;
+        }
+
+        default:
+          throw new DraftValidationError(
+            `Unsupported operation kind: ${(op as { kind?: unknown }).kind}`,
+            400
+          );
+      }
+    }
+
+    const latestMeta = await getLatestPublishedMeta(tx);
+    const draft = await buildDraftConfig(tx);
+    if (latestMeta && latestMeta.hash === draft.hash) {
+      throw new DraftValidationError(
+        'No changes to firewall or ethers configuration to publish.',
+        400
+      );
+    }
+
+    await tx.execute(
+      `INSERT INTO published_configs (id, hash, firewall_text, ethers_text, snapshot_json, restored_from_version, published_by_id, published_by_label, created_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      [
+        pubId,
+        draft.hash,
+        draft.firewallText,
+        draft.ethersText,
+        JSON.stringify(draft.snapshot),
+        account.id,
+        authorLabel,
+        now,
+      ]
+    );
+
+    await tx.execute('DELETE FROM draft_actions');
+    await tx.execute(
+      'UPDATE router_settings SET has_unpublished_changes = FALSE, updated_at = ? WHERE id = 1',
+      [now]
+    );
+
+    const latest = (await getLatestPublishedConfig(tx))!;
+
+    await writeAuditLog(tx, account, 'config.publish', 'PublishedConfig', latest.id, {
+      version: latest.version,
+      hash: latest.hash.slice(0, 12),
+      allowAllMode: draft.allowAllMode,
+      operationCount: operations.length,
     });
 
     return latest;

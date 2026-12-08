@@ -203,7 +203,7 @@ test('startIdleWarmup skips current path, runs secondary preloads, and cancels o
 
     expect(preloadedRoutes.includes('/')).toBe(false);
     expect(preloadedRoutes.sort()).toEqual(['/devices']);
-    expect(fetchedUrls.includes('/api/config/draft-actions')).toBe(true);
+    expect(fetchedUrls.includes('/api/config/draft-actions')).toBe(false);
     expect(fetchedUrls.includes('/api/config/versions/2')).toBe(true);
     expect(getClientCacheEntry(CACHE_KEYS.configVersion(2))).toBeTruthy();
 

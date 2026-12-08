@@ -1,25 +1,25 @@
 import {
-  canEditGroup,
-  canManageGroup,
   canPublish,
   canViewConfigPreview,
   formatDuplicateResult,
   getAccessibleGroupIds,
   isAdmin,
 } from '../lib/rbac.js';
-import type { Account, AccountRole, AccountStatus, PermissionLevel } from '../lib/types.js';
+import type {
+  Account,
+  AccountRole,
+  AccountStatus,
+  ClientPublishOp,
+  DuplicateFieldStatus,
+  PermissionLevel,
+} from '../lib/types.js';
 import {
   clampInt32,
   isValidAccountRole,
-  MAX_GROUP_DESCRIPTION_LENGTH,
-  MAX_GROUP_NAME_LENGTH,
   MAX_INT32,
   MAX_SYNC_ERROR_LENGTH,
-  MAX_TEMPLATE_LENGTH,
   normalizeMac,
-  parseBulkImportLines,
   sanitizeEthersName,
-  validateGroupSchedule,
 } from '../lib/validators.js';
 import {
   buildClearSessionCookieHeader,
@@ -46,8 +46,6 @@ import {
   ensureBootstrapAdminForLogin,
   getAccountByEmail,
   getAccountWithPermissions,
-  getDeviceById,
-  getGroupById,
   getLatestHeartbeat,
   getLatestPublishedConfig,
   getLatestPublishedMeta,
@@ -67,19 +65,14 @@ import {
   writeAuditLog,
 } from './db.js';
 import {
-  applyMutationOp,
   applyPublishedConfigVersion,
   DraftConflictError,
   DraftPermissionError,
   DraftValidationError,
   getConfigPreview,
   getDraftStateSummary,
-  listVisibleDraftActions,
+  publishBatchOperations,
   publishDraftConfig,
-  recordDraftAction,
-  redoDraftAction,
-  type RestorableGroupPermission,
-  undoDraftAction,
 } from './draft-engine.js';
 import {
   getFirebaseProjectId,
@@ -230,19 +223,6 @@ function matchSingleParam(path: string, prefix: string): string | null {
   } catch {
     return rest;
   }
-}
-
-function asScheduleString(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  return typeof value === 'string' ? value : String(value);
-}
-
-function asScheduleWeekdays(value: unknown): string[] | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (Array.isArray(value)) return value.map((item) => String(item));
-  return undefined;
 }
 
 export async function handleApiRequest(
@@ -889,261 +869,22 @@ async function dispatchApiRoute(
     return jsonWithEtag(req, { groups, draftState });
   }
 
-  if (method === 'POST' && path === '/groups') {
-    const adminDenied = requireAdmin(account);
-    if (adminDenied) return adminDenied;
-    const body = await readJsonBody(req);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const description = typeof body.description === 'string' ? body.description.trim() : '';
-    const enabled = body.enabled !== false;
-
-    if (!name || name.length > 60) {
-      return jsonResponse({ error: 'Group name is required (max 60 characters)' }, { status: 400 });
-    }
-
-    const scheduleCheck = validateGroupSchedule({
-      startDate: asScheduleString(body.startDate),
-      stopDate: asScheduleString(body.stopDate),
-      startTime: asScheduleString(body.startTime),
-      stopTime: asScheduleString(body.stopTime),
-      weekdays: asScheduleWeekdays(body.weekdays),
-    });
-    if (!scheduleCheck.valid) {
-      return jsonResponse({ error: scheduleCheck.error }, { status: 400 });
-    }
-
-    const duplicate = await db.queryOne<{ id: string }>(
-      'SELECT id FROM groups WHERE LOWER(name) = ?',
-      [name.toLowerCase()]
-    );
-    if (duplicate) {
-      return jsonResponse({ error: `Group "${name}" already exists` }, { status: 409 });
-    }
-
-    const now = new Date().toISOString();
-    const id = newId('grp');
-    const newGroup = {
-      id,
-      name,
-      description,
-      enabled,
-      ...scheduleCheck.value,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'group.upsert', group: newGroup });
-      await recordDraftAction(
-        tx,
-        account,
-        'group.create',
-        `Created group ${name}`,
-        { kind: 'group.delete', id },
-        { kind: 'group.upsert', group: newGroup }
-      );
-      await writeAuditLog(tx, account, 'group.create', 'Group', id, { name });
-    });
-
-    return jsonResponse(
+  const retiredDraftResponse = () =>
+    jsonResponse(
       {
-        group: await getGroupById(db, id),
-        draftState: await getDraftStateSummary(db, account),
+        error:
+          'Direct draft mutations and server-side undo/redo are retired. Stage changes locally and submit via POST /api/config/publish.',
       },
-      { status: 201 }
+      { status: 410 }
     );
+
+  if (method === 'POST' && path === '/groups') {
+    return retiredDraftResponse();
   }
 
   const groupIdParam = matchSingleParam(path, '/groups/');
-  if (groupIdParam && method === 'PATCH') {
-    if (!canEditGroup(account, groupIdParam)) {
-      return jsonResponse(
-        { error: 'ADMIN or MANAGER role with MANAGE permission required to edit this group' },
-        { status: 403 }
-      );
-    }
-    const existing = await getGroupById(db, groupIdParam);
-    if (!existing) {
-      return jsonResponse({ error: 'Group not found' }, { status: 404 });
-    }
-
-    const body = await readJsonBody(req);
-    const nextName = typeof body.name === 'string' ? body.name.trim() : existing.name;
-    if (!nextName || nextName.length > MAX_GROUP_NAME_LENGTH) {
-      return jsonResponse({ error: 'Group name is required (max 60 characters)' }, { status: 400 });
-    }
-
-    if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
-      const dup = await db.queryOne<{ id: string }>(
-        'SELECT id FROM groups WHERE LOWER(name) = ? AND id != ?',
-        [nextName.toLowerCase(), groupIdParam]
-      );
-      if (dup) {
-        return jsonResponse({ error: `Group "${nextName}" already exists` }, { status: 409 });
-      }
-    }
-
-    const scheduleCheck = validateGroupSchedule({
-      startDate:
-        body.startDate !== undefined ? asScheduleString(body.startDate) : existing.startDate,
-      stopDate:
-        body.stopDate !== undefined ? asScheduleString(body.stopDate) : existing.stopDate,
-      startTime:
-        body.startTime !== undefined ? asScheduleString(body.startTime) : existing.startTime,
-      stopTime:
-        body.stopTime !== undefined ? asScheduleString(body.stopTime) : existing.stopTime,
-      weekdays:
-        body.weekdays !== undefined ? asScheduleWeekdays(body.weekdays) : existing.weekdays,
-    });
-    if (!scheduleCheck.valid) {
-      return jsonResponse({ error: scheduleCheck.error }, { status: 400 });
-    }
-
-    const nextDescription =
-      typeof body.description === 'string'
-        ? body.description.trim().slice(0, MAX_GROUP_DESCRIPTION_LENGTH)
-        : existing.description;
-    const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : existing.enabled;
-
-    const inversePatch: Record<string, unknown> = {};
-    const forwardPatch: Record<string, unknown> = {};
-
-    if (nextName !== existing.name) {
-      inversePatch.name = existing.name;
-      forwardPatch.name = nextName;
-    }
-    if (nextDescription !== existing.description) {
-      inversePatch.description = existing.description;
-      forwardPatch.description = nextDescription;
-    }
-    if (nextEnabled !== existing.enabled) {
-      inversePatch.enabled = existing.enabled;
-      forwardPatch.enabled = nextEnabled;
-    }
-    if (scheduleCheck.value.startDate !== existing.startDate) {
-      inversePatch.startDate = existing.startDate;
-      forwardPatch.startDate = scheduleCheck.value.startDate;
-    }
-    if (scheduleCheck.value.stopDate !== existing.stopDate) {
-      inversePatch.stopDate = existing.stopDate;
-      forwardPatch.stopDate = scheduleCheck.value.stopDate;
-    }
-    if (scheduleCheck.value.startTime !== existing.startTime) {
-      inversePatch.startTime = existing.startTime;
-      forwardPatch.startTime = scheduleCheck.value.startTime;
-    }
-    if (scheduleCheck.value.stopTime !== existing.stopTime) {
-      inversePatch.stopTime = existing.stopTime;
-      forwardPatch.stopTime = scheduleCheck.value.stopTime;
-    }
-    if (scheduleCheck.value.weekdays.join(',') !== existing.weekdays.join(',')) {
-      inversePatch.weekdays = existing.weekdays;
-      forwardPatch.weekdays = scheduleCheck.value.weekdays;
-    }
-
-    if (Object.keys(forwardPatch).length === 0) {
-      return jsonResponse({
-        group: existing,
-        draftState: await getDraftStateSummary(db, account),
-      });
-    }
-
-    const summary =
-      nextEnabled !== existing.enabled && Object.keys(forwardPatch).length === 1
-        ? `${nextEnabled ? 'Enabled' : 'Disabled'} group ${nextName}`
-        : `Updated group ${nextName}`;
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'group.patch', id: existing.id, patch: forwardPatch });
-      await recordDraftAction(
-        tx,
-        account,
-        'group.update',
-        summary,
-        { kind: 'group.patch', id: existing.id, patch: inversePatch },
-        { kind: 'group.patch', id: existing.id, patch: forwardPatch }
-      );
-      await writeAuditLog(tx, account, 'group.update', 'Group', existing.id, {
-        name: nextName,
-        enabled: nextEnabled,
-      });
-    });
-
-    return jsonResponse({
-      group: await getGroupById(db, groupIdParam),
-      draftState: await getDraftStateSummary(db, account),
-    });
-  }
-
-  if (groupIdParam && method === 'DELETE') {
-    const adminDenied = requireAdmin(account);
-    if (adminDenied) return adminDenied;
-    const existing = await getGroupById(db, groupIdParam);
-    if (!existing) {
-      return jsonResponse({ error: 'Group not found' }, { status: 404 });
-    }
-
-    const [memberDevices, permRows] = await Promise.all([
-      db.queryAll<{ id: string }>('SELECT id FROM devices WHERE group_id = ?', [groupIdParam]),
-      db.queryAll<{ id: string; account_id: string; permission: PermissionLevel }>(
-        'SELECT id, account_id, permission FROM group_permissions WHERE group_id = ?',
-        [groupIdParam]
-      ),
-    ]);
-    const restoreDeviceIds = memberDevices.map((d) => d.id);
-    const restorePermissions: RestorableGroupPermission[] = permRows.map((p) => ({
-      id: String(p.id),
-      accountId: String(p.account_id),
-      permission: String(p.permission) as PermissionLevel,
-    }));
-
-    const prevSnapshot = {
-      id: existing.id,
-      name: existing.name,
-      description: existing.description,
-      enabled: existing.enabled,
-      startDate: existing.startDate,
-      stopDate: existing.stopDate,
-      startTime: existing.startTime,
-      stopTime: existing.stopTime,
-      weekdays: existing.weekdays,
-      createdAt: existing.createdAt,
-      updatedAt: existing.updatedAt,
-    };
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'group.delete', id: groupIdParam });
-      await recordDraftAction(
-        tx,
-        account,
-        'group.delete',
-        `Deleted group ${existing.name}`,
-        {
-          kind: 'group.upsert',
-          group: prevSnapshot,
-          restoreDeviceIds,
-          restorePermissions,
-        },
-        { kind: 'group.delete', id: groupIdParam },
-        {
-          entityKeys: [
-            `group:${groupIdParam}`,
-            ...restoreDeviceIds.map((dId) => `device:${dId}`),
-          ],
-          targetGroupIds: [groupIdParam],
-        }
-      );
-      await writeAuditLog(tx, account, 'group.delete', 'Group', groupIdParam, {
-        name: existing.name,
-        unassignedDevices: restoreDeviceIds.length,
-        restorablePermissions: restorePermissions.length,
-      });
-    });
-
-    return jsonResponse({
-      ok: true,
-      draftState: await getDraftStateSummary(db, account),
-    });
+  if (groupIdParam && (method === 'PATCH' || method === 'DELETE')) {
+    return retiredDraftResponse();
   }
 
   // --- DEVICES ---
@@ -1212,11 +953,26 @@ async function dispatchApiRoute(
       typeof body.excludeId === 'string' && body.excludeId.trim() ? body.excludeId.trim() : null;
     const rawMac = typeof body.mac === 'string' ? body.mac : '';
     const rawName = typeof body.name === 'string' ? body.name : '';
+    const batchMacs = Array.isArray(body.macs)
+      ? body.macs
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => normalizeMac(item))
+          .filter((item): item is string => Boolean(item))
+      : [];
+    const batchNames = Array.isArray(body.names)
+      ? body.names
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => sanitizeEthersName(item))
+          .filter((item) => item.length > 0)
+      : [];
 
     const normalizedMac = normalizeMac(rawMac);
     const sanitizedName = sanitizeEthersName(rawName);
 
-    const allDevices = normalizedMac || sanitizedName ? await listAllDevices(db) : [];
+    const allDevices =
+      normalizedMac || sanitizedName || batchMacs.length > 0 || batchNames.length > 0
+        ? await listAllDevices(db)
+        : [];
 
     let macMatch: {
       id: string;
@@ -1259,432 +1015,66 @@ async function dispatchApiRoute(
       }
     }
 
+    const existingMacs: Record<string, DuplicateFieldStatus> = {};
+    if (batchMacs.length > 0) {
+      const macMap = new Map(allDevices.map((d) => [d.mac, d]));
+      for (const candidateMac of new Set(batchMacs)) {
+        const found = macMap.get(candidateMac);
+        if (found) {
+          existingMacs[candidateMac] = formatDuplicateResult(
+            account,
+            {
+              id: found.id,
+              name: found.name,
+              groupId: found.groupId,
+              groupName: found.groupName ?? null,
+            },
+            ''
+          );
+        }
+      }
+    }
+
+    const existingNames: Record<string, DuplicateFieldStatus> = {};
+    if (batchNames.length > 0) {
+      const nameMap = new Map(allDevices.map((d) => [d.name.toLowerCase(), d]));
+      for (const candidateName of new Set(batchNames)) {
+        const found = nameMap.get(candidateName.toLowerCase());
+        if (found) {
+          existingNames[candidateName.toLowerCase()] = formatDuplicateResult(
+            account,
+            {
+              id: found.id,
+              name: found.name,
+              groupId: found.groupId,
+              groupName: found.groupName ?? null,
+            },
+            ''
+          );
+        }
+      }
+    }
+
     return jsonResponse({
       mac: formatDuplicateResult(account, macMatch, 'MAC available'),
       name: formatDuplicateResult(account, nameMatch, 'Name available'),
+      ...(batchMacs.length > 0 || batchNames.length > 0
+        ? { existingMacs, existingNames }
+        : {}),
     });
   }
 
   if (method === 'POST' && path === '/devices/bulk-import') {
-    const body = await readJsonBody(req);
-    const text = typeof body.text === 'string' ? body.text : '';
-    const groupId =
-      typeof body.groupId === 'string' && body.groupId.trim() !== '' ? body.groupId.trim() : null;
-    const enabled = body.enabled !== false;
-    const dryRun = Boolean(body.dryRun);
-
-    if (!text.trim()) {
-      return jsonResponse(
-        { error: 'Paste at least one "<MAC> <Name>" line to import' },
-        { status: 400 }
-      );
-    }
-    if (!canManageGroup(account, groupId)) {
-      return jsonResponse(
-        { error: 'MANAGE permission required for the target group' },
-        { status: 403 }
-      );
-    }
-    if (groupId && !(await getGroupById(db, groupId))) {
-      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
-    }
-
-    const parsedRows = parseBulkImportLines(text);
-    const existingDevices = await listAllDevices(db);
-    const macMap = new Map(existingDevices.map((d) => [d.mac, d]));
-    const nameMap = new Map(existingDevices.map((d) => [d.name.toLowerCase(), d]));
-
-    const report = parsedRows.map((row) => {
-      if (row.error) {
-        return {
-          lineNumber: row.lineNumber,
-          raw: row.raw,
-          mac: row.mac,
-          name: row.name,
-          status: row.duplicateInBatch ? ('duplicate_in_batch' as const) : ('invalid' as const),
-          reason: row.error,
-        };
-      }
-
-      const existingMac = row.mac ? macMap.get(row.mac) : undefined;
-      if (existingMac) {
-        const formatted = formatDuplicateResult(
-          account,
-          {
-            id: existingMac.id,
-            name: existingMac.name,
-            groupId: existingMac.groupId,
-            groupName: existingMac.groupName ?? null,
-          },
-          ''
-        );
-        return {
-          lineNumber: row.lineNumber,
-          raw: row.raw,
-          mac: row.mac,
-          name: row.name,
-          status: 'duplicate_in_db' as const,
-          reason: `MAC ${formatted.message}`,
-        };
-      }
-
-      const existingName = nameMap.get(row.name.toLowerCase());
-      if (existingName) {
-        const formatted = formatDuplicateResult(
-          account,
-          {
-            id: existingName.id,
-            name: existingName.name,
-            groupId: existingName.groupId,
-            groupName: existingName.groupName ?? null,
-          },
-          ''
-        );
-        return {
-          lineNumber: row.lineNumber,
-          raw: row.raw,
-          mac: row.mac,
-          name: row.name,
-          status: 'duplicate_in_db' as const,
-          reason: `Name ${formatted.message}`,
-        };
-      }
-
-      return {
-        lineNumber: row.lineNumber,
-        raw: row.raw,
-        mac: row.mac,
-        name: row.name,
-        status: 'valid' as const,
-      };
-    });
-
-    const validRows = report.filter((r) => r.status === 'valid' && r.mac);
-
-    if (dryRun || validRows.length === 0) {
-      return jsonResponse({
-        importedCount: 0,
-        skippedCount: report.length - validRows.length,
-        report,
-        draftState: await getDraftStateSummary(db, account),
-      });
-    }
-
-    const now = new Date().toISOString();
-    const toInsert = validRows.map((row) => ({
-      id: newId('dev'),
-      mac: row.mac!,
-      name: row.name,
-      enabled,
-      groupId,
-      createdAt: now,
-      updatedAt: now,
-    }));
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'devices.bulk_upsert', devices: toInsert });
-      await recordDraftAction(
-        tx,
-        account,
-        'device.bulk_import',
-        `Bulk imported ${toInsert.length} device${toInsert.length === 1 ? '' : 's'}`,
-        { kind: 'devices.bulk_delete', ids: toInsert.map((d) => d.id) },
-        { kind: 'devices.bulk_upsert', devices: toInsert }
-      );
-      await writeAuditLog(tx, account, 'device.bulk_import', 'Device', null, {
-        importedCount: toInsert.length,
-        skippedCount: report.length - toInsert.length,
-        groupId,
-      });
-    });
-
-    return jsonResponse(
-      {
-        importedCount: toInsert.length,
-        skippedCount: report.length - toInsert.length,
-        report,
-        draftState: await getDraftStateSummary(db, account),
-      },
-      { status: 201 }
-    );
+    return retiredDraftResponse();
   }
 
   if (method === 'POST' && path === '/devices') {
-    const body = await readJsonBody(req);
-    const mac = normalizeMac(typeof body.mac === 'string' ? body.mac : '');
-    const name = sanitizeEthersName(typeof body.name === 'string' ? body.name : '');
-    const enabled = body.enabled !== false;
-    const groupId =
-      typeof body.groupId === 'string' && body.groupId.trim() !== '' ? body.groupId.trim() : null;
-
-    if (!mac) {
-      return jsonResponse(
-        { error: 'Valid MAC address is required (AA:BB:CC:DD:EE:FF)' },
-        { status: 400 }
-      );
-    }
-    if (!name) {
-      return jsonResponse({ error: 'Valid ethers device name is required' }, { status: 400 });
-    }
-    if (!canManageGroup(account, groupId)) {
-      return jsonResponse(
-        {
-          error: groupId
-            ? 'MANAGE permission required for the target group'
-            : 'Only ADMIN accounts can create Ungrouped devices',
-        },
-        { status: 403 }
-      );
-    }
-    if (groupId && !(await getGroupById(db, groupId))) {
-      return jsonResponse({ error: 'Selected group does not exist' }, { status: 400 });
-    }
-
-    const dupMac = await db.queryOne<Record<string, unknown>>(
-      `SELECT d.id, d.name, d.group_id, g.name as group_name
-       FROM devices d LEFT JOIN groups g ON g.id = d.group_id
-       WHERE d.mac = ?`,
-      [mac]
-    );
-    if (dupMac) {
-      const formatted = formatDuplicateResult(
-        account,
-        {
-          id: String(dupMac.id),
-          name: String(dupMac.name),
-          groupId: dupMac.group_id ? String(dupMac.group_id) : null,
-          groupName: dupMac.group_name ? String(dupMac.group_name) : null,
-        },
-        ''
-      );
-      return jsonResponse({ error: `MAC ${formatted.message}` }, { status: 409 });
-    }
-
-    const dupName = await db.queryOne<Record<string, unknown>>(
-      `SELECT d.id, d.name, d.group_id, g.name as group_name
-       FROM devices d LEFT JOIN groups g ON g.id = d.group_id
-       WHERE LOWER(d.name) = LOWER(?)`,
-      [name]
-    );
-    if (dupName) {
-      const formatted = formatDuplicateResult(
-        account,
-        {
-          id: String(dupName.id),
-          name: String(dupName.name),
-          groupId: dupName.group_id ? String(dupName.group_id) : null,
-          groupName: dupName.group_name ? String(dupName.group_name) : null,
-        },
-        ''
-      );
-      return jsonResponse({ error: `Name ${formatted.message}` }, { status: 409 });
-    }
-
-    const now = new Date().toISOString();
-    const id = newId('dev');
-    const newDevice = {
-      id,
-      mac,
-      name,
-      enabled,
-      groupId,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'device.upsert', device: newDevice });
-      await recordDraftAction(
-        tx,
-        account,
-        'device.create',
-        `Added device ${name} (${mac})`,
-        { kind: 'device.delete', id },
-        { kind: 'device.upsert', device: newDevice }
-      );
-      await writeAuditLog(tx, account, 'device.create', 'Device', id, {
-        name,
-        mac,
-        groupId,
-        enabled,
-      });
-    });
-
-    return jsonResponse(
-      {
-        device: await getDeviceById(db, id),
-        draftState: await getDraftStateSummary(db, account),
-      },
-      { status: 201 }
-    );
+    return retiredDraftResponse();
   }
 
   const deviceIdParam = matchSingleParam(path, '/devices/');
-  if (deviceIdParam && method === 'PATCH') {
-    const existing = await getDeviceById(db, deviceIdParam);
-    if (!existing) {
-      return jsonResponse({ error: 'Device not found' }, { status: 404 });
-    }
-    if (!canManageGroup(account, existing.groupId)) {
-      return jsonResponse(
-        { error: 'MANAGE permission required for this device' },
-        { status: 403 }
-      );
-    }
-
-    const body = await readJsonBody(req);
-    const nextMac = body.mac !== undefined ? normalizeMac(String(body.mac)) : existing.mac;
-    if (!nextMac) {
-      return jsonResponse({ error: 'Invalid MAC address' }, { status: 400 });
-    }
-
-    const nextName =
-      body.name !== undefined ? sanitizeEthersName(String(body.name)) : existing.name;
-    if (!nextName) {
-      return jsonResponse({ error: 'Invalid ethers device name' }, { status: 400 });
-    }
-
-    const nextGroupId =
-      body.groupId !== undefined
-        ? body.groupId === null || body.groupId === ''
-          ? null
-          : String(body.groupId)
-        : existing.groupId;
-
-    if (!canManageGroup(account, nextGroupId)) {
-      return jsonResponse(
-        { error: 'MANAGE permission required for the target group' },
-        { status: 403 }
-      );
-    }
-    if (nextGroupId && !(await getGroupById(db, nextGroupId))) {
-      return jsonResponse({ error: 'Target group does not exist' }, { status: 400 });
-    }
-
-    if (nextMac !== existing.mac) {
-      const dupMac = await db.queryOne<{ id: string }>(
-        'SELECT id FROM devices WHERE mac = ? AND id != ?',
-        [nextMac, deviceIdParam]
-      );
-      if (dupMac) {
-        return jsonResponse({ error: 'MAC address already exists' }, { status: 409 });
-      }
-    }
-    if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
-      const dupName = await db.queryOne<{ id: string }>(
-        'SELECT id FROM devices WHERE LOWER(name) = LOWER(?) AND id != ?',
-        [nextName, deviceIdParam]
-      );
-      if (dupName) {
-        return jsonResponse({ error: 'Device name already exists' }, { status: 409 });
-      }
-    }
-
-    const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : existing.enabled;
-
-    const inversePatch: Record<string, unknown> = {};
-    const forwardPatch: Record<string, unknown> = {};
-
-    if (nextMac !== existing.mac) {
-      inversePatch.mac = existing.mac;
-      forwardPatch.mac = nextMac;
-    }
-    if (nextName !== existing.name) {
-      inversePatch.name = existing.name;
-      forwardPatch.name = nextName;
-    }
-    if (nextEnabled !== existing.enabled) {
-      inversePatch.enabled = existing.enabled;
-      forwardPatch.enabled = nextEnabled;
-    }
-    if (nextGroupId !== existing.groupId) {
-      inversePatch.groupId = existing.groupId;
-      forwardPatch.groupId = nextGroupId;
-    }
-
-    if (Object.keys(forwardPatch).length === 0) {
-      return jsonResponse({
-        device: existing,
-        draftState: await getDraftStateSummary(db, account),
-      });
-    }
-
-    const summary =
-      nextEnabled !== existing.enabled && Object.keys(forwardPatch).length === 1
-        ? `${nextEnabled ? 'Allowed' : 'Blocked'} ${nextName}`
-        : `Updated device ${nextName}`;
-
-    const targetGroupIds = [...new Set([existing.groupId ?? 'UNGROUPED', nextGroupId ?? 'UNGROUPED'])];
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'device.patch', id: existing.id, patch: forwardPatch });
-      await recordDraftAction(
-        tx,
-        account,
-        nextEnabled !== existing.enabled && Object.keys(forwardPatch).length === 1
-          ? 'device.toggle'
-          : 'device.update',
-        summary,
-        { kind: 'device.patch', id: existing.id, patch: inversePatch },
-        { kind: 'device.patch', id: existing.id, patch: forwardPatch },
-        { entityKeys: [`device:${existing.id}`], targetGroupIds }
-      );
-      await writeAuditLog(tx, account, 'device.update', 'Device', existing.id, {
-        name: nextName,
-        mac: nextMac,
-        enabled: nextEnabled,
-        groupId: nextGroupId,
-      });
-    });
-
-    return jsonResponse({
-      device: await getDeviceById(db, deviceIdParam),
-      draftState: await getDraftStateSummary(db, account),
-    });
-  }
-
-  if (deviceIdParam && method === 'DELETE') {
-    const existing = await getDeviceById(db, deviceIdParam);
-    if (!existing) {
-      return jsonResponse({ error: 'Device not found' }, { status: 404 });
-    }
-    if (!canManageGroup(account, existing.groupId)) {
-      return jsonResponse(
-        { error: 'MANAGE permission required to remove this device' },
-        { status: 403 }
-      );
-    }
-
-    const prevDevice = {
-      id: existing.id,
-      mac: existing.mac,
-      name: existing.name,
-      enabled: existing.enabled,
-      groupId: existing.groupId,
-      createdAt: existing.createdAt,
-      updatedAt: existing.updatedAt,
-    };
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, { kind: 'device.delete', id: deviceIdParam });
-      await recordDraftAction(
-        tx,
-        account,
-        'device.delete',
-        `Removed device ${existing.name}`,
-        { kind: 'device.upsert', device: prevDevice },
-        { kind: 'device.delete', id: deviceIdParam }
-      );
-      await writeAuditLog(tx, account, 'device.delete', 'Device', deviceIdParam, {
-        name: existing.name,
-        mac: existing.mac,
-      });
-    });
-
-    return jsonResponse({
-      ok: true,
-      draftState: await getDraftStateSummary(db, account),
-    });
+  if (deviceIdParam && (method === 'PATCH' || method === 'DELETE')) {
+    return retiredDraftResponse();
   }
 
   // --- DRAFT, UNDO/REDO, PREVIEW, VERSIONS & PUBLISH ---
@@ -1700,11 +1090,7 @@ async function dispatchApiRoute(
   }
 
   if (method === 'GET' && path === '/config/draft-actions') {
-    const [actions, draftState] = await Promise.all([
-      listVisibleDraftActions(db, account),
-      getDraftStateSummary(db, account),
-    ]);
-    return jsonWithEtag(req, { actions, draftState });
+    return retiredDraftResponse();
   }
 
   if (method === 'GET' && path === '/config/versions') {
@@ -1764,19 +1150,11 @@ async function dispatchApiRoute(
   }
 
   if (method === 'POST' && path === '/config/undo') {
-    const result = await undoDraftAction(db, account);
-    if (!result) {
-      return jsonResponse({ error: 'Nothing to undo' }, { status: 400 });
-    }
-    return jsonResponse(result);
+    return retiredDraftResponse();
   }
 
   if (method === 'POST' && path === '/config/redo') {
-    const result = await redoDraftAction(db, account);
-    if (!result) {
-      return jsonResponse({ error: 'Nothing to redo' }, { status: 400 });
-    }
-    return jsonResponse(result);
+    return retiredDraftResponse();
   }
 
   if (method === 'POST' && path === '/config/publish') {
@@ -1786,8 +1164,37 @@ async function dispatchApiRoute(
         { status: 403 }
       );
     }
-    const result = await publishDraftConfig(db, account);
-    return jsonResponse(result);
+    const rawText = await req.text();
+    let body: Record<string, unknown> = {};
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>;
+        } else {
+          return jsonResponse({ error: 'JSON object body required' }, { status: 400 });
+        }
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON request body' }, { status: 400 });
+      }
+    }
+    if (Array.isArray(body.operations)) {
+      const result = await publishBatchOperations(
+        db,
+        account,
+        body.operations as ClientPublishOp[]
+      );
+      return jsonResponse(result);
+    }
+    const currentDraftState = await getDraftStateSummary(db, account);
+    if (currentDraftState.hasUnpublishedChanges || currentDraftState.pendingActionCount > 0) {
+      const result = await publishDraftConfig(db, account);
+      return jsonResponse(result);
+    }
+    return jsonResponse(
+      { error: 'At least one local change is required to publish' },
+      { status: 400 }
+    );
   }
 
   // =========================================================================
@@ -1945,78 +1352,7 @@ async function dispatchApiRoute(
   }
 
   if (method === 'PATCH' && path === '/admin/settings') {
-    const prev = await getRouterSettings(db);
-    const body = await readJsonBody(req);
-
-    const nextTemplate =
-      typeof body.baseFirewallTemplate === 'string'
-        ? body.baseFirewallTemplate
-        : prev.baseFirewallTemplate;
-    const nextAllowAll =
-      typeof body.allowAllMode === 'boolean' ? body.allowAllMode : prev.allowAllMode;
-
-    if (!nextTemplate.trim() || !nextTemplate.includes('config ') || nextTemplate.length > MAX_TEMPLATE_LENGTH) {
-      return jsonResponse(
-        { error: 'Base Firewall Template must contain valid OpenWrt UCI directives (max 64KB)' },
-        { status: 400 }
-      );
-    }
-
-    const inversePatch: { baseFirewallTemplate?: string; allowAllMode?: boolean } = {};
-    const forwardPatch: { baseFirewallTemplate?: string; allowAllMode?: boolean } = {};
-
-    if (nextTemplate !== prev.baseFirewallTemplate) {
-      inversePatch.baseFirewallTemplate = prev.baseFirewallTemplate;
-      forwardPatch.baseFirewallTemplate = nextTemplate;
-    }
-    if (nextAllowAll !== prev.allowAllMode) {
-      inversePatch.allowAllMode = prev.allowAllMode;
-      forwardPatch.allowAllMode = nextAllowAll;
-    }
-
-    if (Object.keys(forwardPatch).length === 0) {
-      return jsonResponse({
-        settings: prev,
-        draftState: await getDraftStateSummary(db, account),
-      });
-    }
-
-    const summary =
-      forwardPatch.allowAllMode !== undefined && forwardPatch.baseFirewallTemplate === undefined
-        ? `${nextAllowAll ? 'Enabled' : 'Disabled'} Allow All Mode`
-        : forwardPatch.baseFirewallTemplate !== undefined && forwardPatch.allowAllMode === undefined
-          ? 'Updated Base Firewall Template'
-          : 'Updated Router Settings';
-
-    await db.transaction(async (tx) => {
-      await applyMutationOp(tx, {
-        kind: 'settings.patch',
-        patch: forwardPatch,
-      });
-      await recordDraftAction(
-        tx,
-        account,
-        'settings.update',
-        summary,
-        {
-          kind: 'settings.patch',
-          patch: inversePatch,
-        },
-        {
-          kind: 'settings.patch',
-          patch: forwardPatch,
-        }
-      );
-      await writeAuditLog(tx, account, 'settings.update', 'RouterSettings', '1', {
-        allowAllMode: nextAllowAll,
-        templateChanged: nextTemplate !== prev.baseFirewallTemplate,
-      });
-    });
-
-    return jsonResponse({
-      settings: await getRouterSettings(db),
-      draftState: await getDraftStateSummary(db, account),
-    });
+    return retiredDraftResponse();
   }
 
   if (method === 'GET' && path === '/admin/logs') {

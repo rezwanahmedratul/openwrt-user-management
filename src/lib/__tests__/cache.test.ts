@@ -69,20 +69,26 @@ test('server warm micro-cache eliminates repeated DB queries and invalidates on 
     expect(dupCheck.status).toBe(200);
     expect(countEntityQueries()).toBe(queriesAfterFirst);
 
-    // 3. Creating a device invalidates devices/groups/drafts and subsequent reads see the new device
-    const createRes = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_admin_primary', {
+    // 3. Publishing a device invalidates devices/groups/drafts and subsequent reads see the new device
+    const pubRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
         method: 'POST',
         body: {
-          mac: 'AA:BB:CC:DD:EE:44',
-          name: 'Cached_Test_Device',
-          enabled: true,
-          groupId: 'grp_family',
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_cached_dev',
+              mac: 'AA:BB:CC:DD:EE:44',
+              name: 'Cached_Test_Device',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+          ],
         },
       }),
       db
     );
-    expect(createRes.status).toBe(201);
+    expect(pubRes.status).toBe(200);
 
     const refreshedDevices = await handleApiRequest(makeAuthReq('/api/devices', 'acc_admin_primary'), db);
     expect(refreshedDevices.status).toBe(200);

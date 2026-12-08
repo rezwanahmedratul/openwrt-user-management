@@ -183,6 +183,8 @@ export interface DuplicateFieldStatus {
 export interface DuplicateCheckResponse {
   mac: DuplicateFieldStatus;
   name: DuplicateFieldStatus;
+  existingMacs?: Record<string, DuplicateFieldStatus>;
+  existingNames?: Record<string, DuplicateFieldStatus>;
 }
 
 export interface BulkImportParsedLine {
@@ -213,3 +215,64 @@ export interface ConfigPreviewResponse {
   hasChanges: boolean;
   allowAllMode: boolean;
 }
+
+export type ClientPublishOp =
+  | {
+      kind: 'group.create';
+      clientId: string;
+      name: string;
+      description: string;
+      enabled: boolean;
+      startDate: string | null;
+      stopDate: string | null;
+      startTime: string | null;
+      stopTime: string | null;
+      weekdays: Weekday[];
+    }
+  | {
+      kind: 'group.update';
+      id: string;
+      patch: Partial<{
+        name: string;
+        description: string;
+        enabled: boolean;
+        startDate: string | null;
+        stopDate: string | null;
+        startTime: string | null;
+        stopTime: string | null;
+        weekdays: Weekday[];
+      }>;
+    }
+  | {
+      kind: 'group.delete';
+      id: string;
+    }
+  | {
+      kind: 'device.create';
+      clientId: string;
+      mac: string;
+      name: string;
+      enabled: boolean;
+      groupId: string | null;
+    }
+  | {
+      kind: 'device.update';
+      id: string;
+      patch: Partial<{
+        mac: string;
+        name: string;
+        enabled: boolean;
+        groupId: string | null;
+      }>;
+    }
+  | {
+      kind: 'device.delete';
+      id: string;
+    }
+  | {
+      kind: 'settings.update';
+      patch: Partial<{
+        baseFirewallTemplate: string;
+        allowAllMode: boolean;
+      }>;
+    };

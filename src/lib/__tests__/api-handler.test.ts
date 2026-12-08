@@ -64,11 +64,22 @@ test('private endpoints reject anonymous requests with 401 and enforce cookie CS
 
     // Mutating request with cookie auth but missing CSRF header/Origin -> 403
     const missingCsrf = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_admin_primary', {
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
         method: 'POST',
         viaCookie: true,
         csrfHeader: false,
-        body: { mac: 'AA:BB:CC:DD:EE:22', name: 'Desk_PC', enabled: true, groupId: 'grp_family' },
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_dev_1',
+              mac: 'AA:BB:CC:DD:EE:22',
+              name: 'Desk_PC',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+          ],
+        },
       }),
       db
     );
@@ -76,15 +87,26 @@ test('private endpoints reject anonymous requests with 401 and enforce cookie CS
 
     // Same request with X-Requested-With succeeds
     const withCsrf = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_admin_primary', {
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
         method: 'POST',
         viaCookie: true,
         csrfHeader: true,
-        body: { mac: 'AA:BB:CC:DD:EE:22', name: 'Desk_PC', enabled: true, groupId: 'grp_family' },
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_dev_1',
+              mac: 'AA:BB:CC:DD:EE:22',
+              name: 'Desk_PC',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+          ],
+        },
       }),
       db
     );
-    expect(withCsrf.status).toBe(201);
+    expect(withCsrf.status).toBe(200);
   } finally {
     await db.close();
   }
@@ -232,33 +254,28 @@ test('Section 3 account deletion enforces guards, preserves history labels, and 
       account: { id: string; email: string };
     };
 
-    // 3. Secondary ADMIN adds a device and publishes v2
-    const addDev = await handleApiRequest(
-      makeAuthReq('/api/devices', secondAdmin.id, {
-        method: 'POST',
-        body: { mac: 'AA:BB:CC:DD:EE:99', name: 'Office_Laptop', enabled: true, groupId: 'grp_family' },
-      }),
-      db
-    );
-    expect(addDev.status).toBe(201);
-
+    // 3. Secondary ADMIN publishes a device as v2
     const pubRes = await handleApiRequest(
-      makeAuthReq('/api/config/publish', secondAdmin.id, { method: 'POST' }),
+      makeAuthReq('/api/config/publish', secondAdmin.id, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_dev_sec',
+              mac: 'AA:BB:CC:DD:EE:99',
+              name: 'Office_Laptop',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+          ],
+        },
+      }),
       db
     );
     expect(pubRes.status).toBe(200);
 
-    // 4. Secondary ADMIN creates one more unpublished draft edit before being deleted
-    const addDev2 = await handleApiRequest(
-      makeAuthReq('/api/devices', secondAdmin.id, {
-        method: 'POST',
-        body: { mac: 'AA:BB:CC:DD:EE:88', name: 'Guest_Tablet', enabled: true, groupId: 'grp_family' },
-      }),
-      db
-    );
-    expect(addDev2.status).toBe(201);
-
-    // 5. Primary ADMIN deletes Secondary ADMIN (even though they authored PublishedConfig v2 & DraftAction)
+    // 4. Primary ADMIN deletes Secondary ADMIN (even though they authored PublishedConfig v2 & audit logs)
     const delRes = await handleApiRequest(
       makeAuthReq(`/api/admin/accounts/${secondAdmin.id}`, 'acc_admin_primary', {
         method: 'DELETE',
@@ -267,7 +284,7 @@ test('Section 3 account deletion enforces guards, preserves history labels, and 
     );
     expect(delRes.status).toBe(200);
 
-    // 6. Verify preview preserves publisher label for v2
+    // 5. Verify preview preserves publisher label for v2
     const previewRes = await handleApiRequest(
       makeAuthReq('/api/config/preview', 'acc_admin_primary'),
       db
@@ -279,7 +296,7 @@ test('Section 3 account deletion enforces guards, preserves history labels, and 
     expect(preview.published?.version).toBe(2);
     expect(preview.published?.publishedByName).toBe('Second Admin (second.admin@example.com)');
 
-    // 7. Verify audit logs preserve Second Admin's entries with actorId = null and preserved label
+    // 6. Verify audit logs preserve Second Admin's entries with actorId = null and preserved label
     const logsRes = await handleApiRequest(
       makeAuthReq('/api/admin/logs?search=second.admin', 'acc_admin_primary'),
       db
@@ -293,89 +310,99 @@ test('Section 3 account deletion enforces guards, preserves history labels, and 
     if (!deletedAuthorLog) throw new Error('Expected deletedAuthorLog');
     expect(deletedAuthorLog.actorId).toBe(null);
     expect(deletedAuthorLog.actorName).toBe('Second Admin (second.admin@example.com)');
-
-    // 8. Primary ADMIN can undo the orphaned DraftAction, while MEMBER cannot
-    const memberUndo = await handleApiRequest(
-      makeAuthReq('/api/config/undo', 'acc_member_manager', { method: 'POST' }),
-      db
-    );
-    expect(memberUndo.status).toBe(400);
-
-    const adminUndo = await handleApiRequest(
-      makeAuthReq('/api/config/undo', 'acc_admin_primary', { method: 'POST' }),
-      db
-    );
-    expect(adminUndo.status).toBe(200);
   } finally {
     await db.close();
   }
 });
 
-test('POST /api/config/undo returns 409 on conflict and GET /api/config/draft-actions scopes MEMBER visibility', async () => {
+test('retired direct draft-mutation and server undo/redo endpoints return 410 Gone, while batch publish handles conflicts atomically', async () => {
   const db = createInMemoryTestDb();
   try {
-    // 1. MEMBER creates a device in grp_family
-    const createRes = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_member_manager', {
+    for (const [path, method] of [
+      ['/api/devices', 'POST'],
+      ['/api/groups', 'POST'],
+      ['/api/devices/bulk-import', 'POST'],
+      ['/api/admin/settings', 'PATCH'],
+      ['/api/config/draft-actions', 'GET'],
+      ['/api/config/undo', 'POST'],
+      ['/api/config/redo', 'POST'],
+    ] as const) {
+      const res = await handleApiRequest(makeAuthReq(path, 'acc_admin_primary', { method }), db);
+      expect(res.status).toBe(410);
+    }
+
+    // Batch publish resolves local clientId references (group.create -> device.create) atomically
+    const batchRes = await handleApiRequest(
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
         method: 'POST',
-        body: { mac: 'AA:BB:CC:DD:EE:61', name: 'Kid_Switch', enabled: true, groupId: 'grp_family' },
+        body: {
+          operations: [
+            {
+              kind: 'group.create',
+              clientId: 'local_grp_1',
+              name: 'Kids_Tablets',
+              description: '',
+              enabled: true,
+              startDate: null,
+              stopDate: null,
+              startTime: null,
+              stopTime: null,
+              weekdays: [],
+            },
+            {
+              kind: 'device.create',
+              clientId: 'local_dev_1',
+              mac: 'AA:BB:CC:DD:EE:61',
+              name: 'Kid_Switch',
+              enabled: true,
+              groupId: 'local_grp_1',
+            },
+          ],
+        },
       }),
       db
     );
-    expect(createRes.status).toBe(201);
-    const { device } = (await createRes.json()) as { device: { id: string } };
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as {
+      published: { version: number; firewallText: string; ethersText: string };
+    };
+    expect(batchJson.published.version).toBe(2);
+    expect(batchJson.published.ethersText).toMatch(/AA:BB:CC:DD:EE:61 Kid_Switch/);
+    expect(batchJson.published.firewallText).toMatch(/option name 'Kids_Tablets'/);
 
-    // 2. ADMIN adds a device in grp_homelab (which MEMBER cannot view) and toggles Kid_Switch
-    const labRes = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_admin_primary', {
+    // Duplicate MAC in a subsequent publish rolls back atomically with 409
+    const dupPublish = await handleApiRequest(
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
         method: 'POST',
-        body: { mac: 'AA:BB:CC:DD:EE:62', name: 'Homelab_NAS', enabled: true, groupId: 'grp_homelab' },
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_dev_2',
+              mac: 'AA:BB:CC:DD:EE:62',
+              name: 'Unique_Dev',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+            {
+              kind: 'device.create',
+              clientId: 'local_dev_3',
+              mac: 'AA:BB:CC:DD:EE:61',
+              name: 'Dup_Mac_Dev',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+          ],
+        },
       }),
       db
     );
-    expect(labRes.status).toBe(201);
+    expect(dupPublish.status).toBe(409);
 
-    const toggleRes = await handleApiRequest(
-      makeAuthReq(`/api/devices/${device.id}`, 'acc_admin_primary', {
-        method: 'PATCH',
-        body: { enabled: false },
-      }),
-      db
-    );
-    expect(toggleRes.status).toBe(200);
-
-    // 3. MEMBER fetches /api/config/draft-actions — only sees actions in grp_family (not Homelab_NAS)
-    const memberActionsRes = await handleApiRequest(
-      makeAuthReq('/api/config/draft-actions', 'acc_member_manager'),
-      db
-    );
-    expect(memberActionsRes.status).toBe(200);
-    const memberActionsBody = (await memberActionsRes.json()) as {
-      actions: Array<{ summary: string; blockedReason: string | null }>;
-    };
-    expect(memberActionsBody.actions.some((a) => a.summary.includes('Homelab_NAS'))).toBe(false);
-    const ownAction = memberActionsBody.actions.find((a) => a.summary.includes('Kid_Switch'));
-    expect(ownAction).toBeTruthy();
-    if (!ownAction) throw new Error('Expected ownAction');
-    expect(ownAction.blockedReason?.includes('Blocked Kid_Switch')).toBeTruthy();
-
-    // 4. MEMBER attempting out-of-order undo gets 409 Conflict
-    const conflictUndo = await handleApiRequest(
-      makeAuthReq('/api/config/undo', 'acc_member_manager', { method: 'POST' }),
-      db
-    );
-    expect(conflictUndo.status).toBe(409);
-
-    // 5. ADMIN sees all 3 actions and can undo in order
-    const adminActionsRes = await handleApiRequest(
-      makeAuthReq('/api/config/draft-actions', 'acc_admin_primary'),
-      db
-    );
-    expect(adminActionsRes.status).toBe(200);
-    const adminActionsBody = (await adminActionsRes.json()) as {
-      actions: Array<{ summary: string }>;
-    };
-    expect(adminActionsBody.actions.length).toBe(3);
+    // Verify Unique_Dev was rolled back
+    const devicesRes = await handleApiRequest(makeAuthReq('/api/devices', 'acc_admin_primary'), db);
+    const devicesJson = (await devicesRes.json()) as { devices: Array<{ name: string }> };
+    expect(devicesJson.devices.some((d) => d.name === 'Unique_Dev')).toBe(false);
   } finally {
     await db.close();
   }
@@ -385,44 +412,46 @@ test('config versions list, inspect, and ADMIN-only apply previous version flow'
   const db = createInMemoryTestDb();
   try {
     // 1. Add device A and publish v2
-    const addA = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_admin_primary', {
-        method: 'POST',
-        body: { mac: 'AA:BB:CC:DD:EE:71', name: 'Router_V2_Dev', enabled: true, groupId: 'grp_family' },
-      }),
-      db
-    );
-    expect(addA.status).toBe(201);
     const pub2 = await handleApiRequest(
-      makeAuthReq('/api/config/publish', 'acc_admin_primary', { method: 'POST' }),
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_v2_dev',
+              mac: 'AA:BB:CC:DD:EE:71',
+              name: 'Router_V2_Dev',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+          ],
+        },
+      }),
       db
     );
     expect(pub2.status).toBe(200);
 
     // 2. Add device B and publish v3
-    const addB = await handleApiRequest(
-      makeAuthReq('/api/devices', 'acc_admin_primary', {
-        method: 'POST',
-        body: { mac: 'AA:BB:CC:DD:EE:72', name: 'Router_V3_Dev', enabled: true, groupId: 'grp_homelab' },
-      }),
-      db
-    );
-    expect(addB.status).toBe(201);
     const pub3 = await handleApiRequest(
-      makeAuthReq('/api/config/publish', 'acc_admin_primary', { method: 'POST' }),
+      makeAuthReq('/api/config/publish', 'acc_admin_primary', {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_v3_dev',
+              mac: 'AA:BB:CC:DD:EE:72',
+              name: 'Router_V3_Dev',
+              enabled: true,
+              groupId: 'grp_homelab',
+            },
+          ],
+        },
+      }),
       db
     );
     expect(pub3.status).toBe(200);
-
-    // 3. Make an unpublished draft change (Allow All Mode = true)
-    const draftSetting = await handleApiRequest(
-      makeAuthReq('/api/admin/settings', 'acc_admin_primary', {
-        method: 'PATCH',
-        body: { allowAllMode: true },
-      }),
-      db
-    );
-    expect(draftSetting.status).toBe(200);
 
     // 4. List & inspect versions (ADMIN-only per Q1)
     const memberListRes = await handleApiRequest(
@@ -484,7 +513,7 @@ test('config versions list, inspect, and ADMIN-only apply previous version flow'
     };
     expect(applyBody.published.version).toBe(4);
     expect(applyBody.published.restoredFromVersion).toBe(2);
-    expect(applyBody.discardedActionCount).toBe(1);
+    expect(applyBody.discardedActionCount).toBe(0);
     expect(applyBody.draftState.canUndo).toBe(false);
     expect(applyBody.draftState.canRedo).toBe(false);
     expect(applyBody.draftState.hasUnpublishedChanges).toBe(false);
@@ -772,20 +801,44 @@ test('3-role RBAC (ADMIN/MANAGER/MEMBER), ADMIN-only preview, heartbeat access, 
     );
     expect(adminPrevRes.status).toBe(200);
 
-    // 3. MANAGER can edit assigned group (PATCH /api/groups/:id), MEMBER cannot
+    // 3. MANAGER can edit assigned group via batch publish, MEMBER cannot
     const mgrGroupPatch = await handleApiRequest(
-      makeAuthReq('/api/groups/grp_family', managerId, {
-        method: 'PATCH',
-        body: { description: 'Managed by manager' },
+      makeAuthReq('/api/config/publish', managerId, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'device.create',
+              clientId: 'local_mgr_dev',
+              mac: 'AA:BB:CC:DD:EE:55',
+              name: 'Mgr_Tablet',
+              enabled: true,
+              groupId: 'grp_family',
+            },
+            {
+              kind: 'group.update',
+              id: 'grp_family',
+              patch: { description: 'Managed by manager' },
+            },
+          ],
+        },
       }),
       db
     );
     expect(mgrGroupPatch.status).toBe(200);
 
     const memGroupPatch = await handleApiRequest(
-      makeAuthReq('/api/groups/grp_family', memberId, {
-        method: 'PATCH',
-        body: { description: 'Blocked for member' },
+      makeAuthReq('/api/config/publish', memberId, {
+        method: 'POST',
+        body: {
+          operations: [
+            {
+              kind: 'group.update',
+              id: 'grp_family',
+              patch: { description: 'Blocked for member' },
+            },
+          ],
+        },
       }),
       db
     );
