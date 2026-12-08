@@ -5,7 +5,6 @@ export type CacheBucket =
   | 'groups'
   | 'devices'
   | 'settings'
-  | 'drafts'
   | 'publishedMeta'
   | 'publishedVersions'
   | 'preview'
@@ -146,6 +145,11 @@ export function invalidateCacheBuckets(
   client: DbQueryClient,
   buckets: readonly CacheBucket[]
 ): void {
+  const txScope = txScopes.get(client);
+  if (txScope) {
+    for (const b of buckets) txScope.buckets.add(b);
+    return;
+  }
   const store = clientCaches.get(client);
   if (!store) return;
   const bucketSet = new Set(buckets);
@@ -169,6 +173,26 @@ export function invalidateCacheBuckets(
   }
 }
 
+const txScopes = new WeakMap<object, { root: DbQueryClient; buckets: Set<CacheBucket> }>();
+
+export function registerTransactionCacheScope(tx: DbQueryClient, root: DbQueryClient): void {
+  markClientNonCaching(tx);
+  txScopes.set(tx, { root, buckets: new Set() });
+}
+
+export function commitTransactionCacheInvalidations(tx: DbQueryClient): void {
+  const scope = txScopes.get(tx);
+  if (!scope) return;
+  txScopes.delete(tx);
+  if (scope.buckets.size > 0) {
+    invalidateCacheBuckets(scope.root, [...scope.buckets]);
+  }
+}
+
+export function discardTransactionCacheInvalidations(tx: DbQueryClient): void {
+  txScopes.delete(tx);
+}
+
 export function clearServerCache(client: DbQueryClient): void {
   const store = clientCaches.get(client);
   if (!store) return;
@@ -182,7 +206,6 @@ function inferBucketFromKey(key: string): CacheBucket | null {
   if (key.startsWith('groups')) return 'groups';
   if (key.startsWith('devices')) return 'devices';
   if (key.startsWith('settings')) return 'settings';
-  if (key.startsWith('drafts')) return 'drafts';
   if (key.startsWith('published:meta')) return 'publishedMeta';
   if (key.startsWith('published:list')) return 'publishedVersions';
   if (key.startsWith('published:ver:')) return 'publishedVersions';
@@ -193,52 +216,61 @@ function inferBucketFromKey(key: string): CacheBucket | null {
   return null;
 }
 
-export function inferCacheBucketsFromSql(sql: string): CacheBucket[] {
-  const norm = sql.toLowerCase();
-  const buckets = new Set<CacheBucket>();
-
-  if (norm.includes('accounts') || norm.includes('group_permissions')) {
-    buckets.add('accounts');
-  }
-  if (norm.includes('groups')) {
-    buckets.add('groups');
-    buckets.add('devices');
-    buckets.add('accounts');
-    buckets.add('preview');
-  }
-  if (norm.includes('devices')) {
-    buckets.add('devices');
-    buckets.add('groups');
-    buckets.add('preview');
-  }
-  if (norm.includes('router_settings')) {
-    buckets.add('settings');
-    buckets.add('preview');
-  }
-  if (norm.includes('draft_actions')) {
-    buckets.add('drafts');
-  }
-  if (norm.includes('published_configs')) {
-    buckets.add('publishedMeta');
-    buckets.add('publishedVersions');
-    buckets.add('preview');
-  }
-  if (norm.includes('router_heartbeats')) {
-    buckets.add('heartbeat');
-  }
-  if (norm.includes('router_sync_logs')) {
-    buckets.add('syncLogs');
-  }
-  if (norm.includes('audit_logs')) {
-    buckets.add('auditLogs');
-  }
-
-  return [...buckets];
+export function invalidateAccountCache(client: DbQueryClient): void {
+  invalidateCacheBuckets(client, ['accounts']);
 }
 
-export function invalidateCacheForSql(client: DbQueryClient, sql: string): void {
-  const buckets = inferCacheBucketsFromSql(sql);
-  if (buckets.length > 0) {
-    invalidateCacheBuckets(client, buckets);
+export function invalidateGroupCache(client: DbQueryClient): void {
+  invalidateCacheBuckets(client, ['groups', 'devices', 'accounts', 'preview']);
+}
+
+export function invalidateDeviceCache(client: DbQueryClient): void {
+  invalidateCacheBuckets(client, ['devices', 'groups', 'preview']);
+}
+
+export function invalidateSettingsCache(client: DbQueryClient): void {
+  invalidateCacheBuckets(client, ['settings', 'preview']);
+}
+
+export function invalidatePublishedCache(client: DbQueryClient): void {
+  invalidateCacheBuckets(client, ['publishedMeta', 'publishedVersions', 'preview']);
+}
+
+export function invalidateTelemetryCache(client: DbQueryClient, kinds: ('heartbeat' | 'syncLogs')[] = ['heartbeat', 'syncLogs']): void {
+  invalidateCacheBuckets(client, kinds);
+}
+
+export function invalidateAuditLogCache(client: DbQueryClient): void {
+  invalidateCacheBuckets(client, ['auditLogs']);
+}
+
+const PUBLISHED_BODY_CACHE_LIMIT = 8;
+const publishedBodyCache = new Map<string, { firewallText: string; ethersText: string }>();
+
+export function clearPublishedConfigCache(): void {
+  publishedBodyCache.clear();
+}
+
+export function setPublishedBodyCache(
+  version: number,
+  hash: string,
+  firewallText: string,
+  ethersText: string
+): void {
+  const key = `${version}:${hash}`;
+  if (publishedBodyCache.has(key)) {
+    publishedBodyCache.delete(key);
   }
+  publishedBodyCache.set(key, { firewallText, ethersText });
+  if (publishedBodyCache.size > PUBLISHED_BODY_CACHE_LIMIT) {
+    const oldest = publishedBodyCache.keys().next().value;
+    if (oldest !== undefined) publishedBodyCache.delete(oldest);
+  }
+}
+
+export function getPublishedBodyFromCache(
+  version: number,
+  hash: string
+): { firewallText: string; ethersText: string } | null {
+  return publishedBodyCache.get(`${version}:${hash}`) ?? null;
 }

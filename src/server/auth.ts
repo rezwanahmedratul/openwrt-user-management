@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Account } from '../lib/types.js';
-import { type DbQueryClient, getAccountByEmail, getAccountWithPermissions } from './db.js';
+import { getAccountByEmail, getAccountWithPermissions } from './account-store.js';
+import type { DbQueryClient } from './db.js';
 import { verifyFirebaseIdToken } from './firebase-verify.js';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);

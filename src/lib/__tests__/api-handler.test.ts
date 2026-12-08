@@ -6,7 +6,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from '../../server/auth';
-import { clearPublishedConfigCache } from '../../server/db';
+import { clearPublishedConfigCache } from '../../server/cache';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
 import { computeConfigHash } from '../config-generator';
 import { createInMemoryTestDb } from './_memory-db';
@@ -713,7 +713,7 @@ test('internal database, router secret, Firebase verification, and unexpected er
     expect(badTokenJson.error).not.toContain('FIREBASE_PROJECT_ID');
 
     // 4. Unexpected unhandled DB error returns generic 500 with opaque reference ID
-    const { listAllAccounts } = await import('../../server/db');
+    const { listAllAccounts } = await import('../../server/account-store');
     const accounts = await listAllAccounts(db);
     const adminRow = accounts.find((a) => a.role === 'ADMIN' && a.status === 'ACTIVE');
     expect(adminRow?.id).toBeTruthy();

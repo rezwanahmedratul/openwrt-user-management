@@ -26,6 +26,7 @@
     "tailwind-merge": "^3.2.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "^1.4.5",
     "@types/diff": "^7.0.2",

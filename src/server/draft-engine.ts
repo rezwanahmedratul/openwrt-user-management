@@ -35,8 +35,21 @@ import {
 } from '../lib/validators.js';
 import {
   cachedRead,
+  invalidateDeviceCache,
+  invalidateGroupCache,
+  invalidatePublishedCache,
+  invalidateSettingsCache,
   SERVER_CACHE_TTL,
+  setPublishedBodyCache,
 } from './cache.js';
+import {
+  getLatestPublishedConfig,
+  getLatestPublishedMeta,
+  getPublishedConfigByVersion,
+  getRouterSettings,
+  listAllDevices,
+  listAllGroups,
+} from './config-store.js';
 import {
   buildInPlaceholders,
   buildMultiRowValues,
@@ -44,18 +57,13 @@ import {
   type DbQueryClient,
   type SqlParam,
   formatActorLabel,
-  getLatestHeartbeat,
-  getLatestPublishedConfig,
-  getLatestPublishedMeta,
-  getPublishedConfigByVersion,
-  getRouterSettings,
-  listAllDevices,
-  listAllGroups,
   newId,
-  setPublishedBodyCache,
+} from './db.js';
+import {
+  getLatestHeartbeat,
   writeAuditLog,
   writeAuditLogsBatch,
-} from './db.js';
+} from './telemetry-store.js';
 
 export class DraftConflictError extends Error {
   status = 409;
@@ -586,6 +594,8 @@ export async function expireAllowAllIfDue(
     return false;
   }
 
+  invalidateSettingsCache(db);
+  invalidatePublishedCache(db);
   setPublishedBodyCache(
     expiredPublished.version,
     expiredPublished.hash,
@@ -1486,6 +1496,10 @@ export async function publishBatchOperations(
     );
   });
 
+  invalidateGroupCache(db);
+  invalidateDeviceCache(db);
+  invalidateSettingsCache(db);
+  invalidatePublishedCache(db);
   setPublishedBodyCache(
     published.version,
     published.hash,
@@ -1659,6 +1673,10 @@ export async function applyPublishedConfigVersion(
     return { latest, discardedActionCount };
   });
 
+  invalidateGroupCache(db);
+  invalidateDeviceCache(db);
+  invalidateSettingsCache(db);
+  invalidatePublishedCache(db);
   setPublishedBodyCache(
     result.latest.version,
     result.latest.hash,

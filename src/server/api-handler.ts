@@ -41,30 +41,41 @@ import {
   verifySessionToken,
 } from './auth.js';
 import {
-  type DbClient,
   checkRateLimit,
+  createAccountWithPermissions,
   deleteAccountPreservingHistory,
-  ensureBootstrapAdminForLogin,
+  ensureAnotherActiveAdminExists as hasAnotherActiveAdmin,
   getAccountByEmail,
   getAccountWithPermissions,
-  getLatestHeartbeat,
-  getLatestPublishedConfig,
+  incrementAccountTokenVersion,
+  linkOrUpdateFirebaseIdentity,
+  listAllAccounts,
+  updateAccountWithPermissions,
+} from './account-store.js';
+import {
   getLatestPublishedMeta,
   getPublishedConfigByVersion,
+  getPublishedFileForRouter,
   getRouterSettings,
-  getSharedDatabase,
-  incrementAccountTokenVersion,
-  listAllAccounts,
   listAllDevices,
   listAllGroups,
-  listAuditLogs,
   listPublishedConfigVersions,
+} from './config-store.js';
+import {
+  type DbClient,
+  ensureBootstrapAdminForLogin,
+  getSharedDatabase,
+  UniqueConstraintError,
+} from './db.js';
+import {
+  getLatestHeartbeat,
+  listAuditLogs,
   listSyncLogs,
   listSyncLogsPage,
-  newId,
-  syncMemberGroupPermissions,
-  writeAuditLog,
-} from './db.js';
+  recordRouterHeartbeat,
+  recordRouterSyncStatus,
+  simulateRouterSync,
+} from './telemetry-store.js';
 import {
   applyPublishedConfigVersion,
   DraftConflictError,
@@ -137,10 +148,7 @@ async function ensureAnotherActiveAdminExists(
   db: DbClient,
   errorMessage: string
 ): Promise<Response | null> {
-  const countRow = await db.queryOne<{ cnt: number | string }>(
-    "SELECT COUNT(*) as cnt FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'"
-  );
-  if (Number(countRow?.cnt ?? 0) <= 1) {
+  if (!(await hasAnotherActiveAdmin(db))) {
     return jsonResponse({ error: errorMessage }, { status: 400 });
   }
   return null;
@@ -301,8 +309,7 @@ export async function handleApiRequest(
     if (err instanceof DraftValidationError) {
       return jsonResponse({ error: err.message }, { status: err.status });
     }
-    const pgCode = (err as { code?: unknown })?.code;
-    if (pgCode === '23505') {
+    if (err instanceof UniqueConstraintError) {
       return jsonResponse(
         { error: 'A conflicting record already exists. Please refresh and try again.' },
         { status: 409 }
@@ -319,9 +326,46 @@ async function dispatchApiRoute(
   method: string,
   path: string
 ): Promise<Response> {
-  // =========================================================================
-  // AUTH ROUTES
-  // =========================================================================
+  const authResponse = await handleAuthRoutes(db, req, url, method, path);
+  if (authResponse) return authResponse;
+
+  const routerResponse = await handleRouterSyncRoutes(db, req, url, method, path);
+  if (routerResponse) return routerResponse;
+
+  const auth = await requireAuth(db, req);
+  if ('response' in auth) return auth.response;
+  const account = auth.account;
+
+  if (path.startsWith('/admin/')) {
+    const adminDenied = requireAdmin(account);
+    if (adminDenied) return adminDenied;
+    const adminResponse = await handleAdminRoutes(db, req, url, method, path, account);
+    if (adminResponse) return adminResponse;
+  } else {
+    const operatorResponse = await handleOperatorRoutes(db, req, url, method, path, account);
+    if (operatorResponse) return operatorResponse;
+  }
+
+  return jsonResponse({ error: 'API route not found' }, { status: 404 });
+}
+
+function retiredDraftResponse(): Response {
+  return jsonResponse(
+    {
+      error:
+        'Direct draft mutations and server-side undo/redo are retired. Stage changes locally and submit via POST /api/config/publish.',
+    },
+    { status: 410 }
+  );
+}
+
+async function handleAuthRoutes(
+  db: DbClient,
+  req: Request,
+  _url: URL,
+  method: string,
+  path: string
+): Promise<Response | null> {
 
   if (method === 'GET' && path === '/auth/config') {
     const projectId = safeGetFirebaseProjectId();
@@ -435,13 +479,6 @@ async function dispatchApiRoute(
       };
     }
 
-    const now = new Date().toISOString();
-    const nextName =
-      verified.name && (!account.firebaseUid || account.name === account.email.split('@')[0])
-        ? verified.name
-        : account.name;
-    const nextAvatar = verified.picture ?? account.avatarUrl;
-
     if (account.firebaseUid && account.firebaseUid !== verified.uid) {
       return {
         response: jsonResponse(
@@ -451,14 +488,11 @@ async function dispatchApiRoute(
       };
     }
 
-    await db.execute(
-      `UPDATE accounts
-       SET firebase_uid = ?, name = ?, avatar_url = ?, updated_at = ?
-       WHERE id = ?`,
-      [verified.uid, nextName, nextAvatar, now, account.id]
-    );
-
-    const updatedAccount = (await getAccountWithPermissions(db, account.id))!;
+    const updatedAccount = await linkOrUpdateFirebaseIdentity(db, account, {
+      uid: verified.uid,
+      name: verified.name,
+      picture: verified.picture,
+    });
     return { account: updatedAccount };
   };
 
@@ -647,9 +681,16 @@ async function dispatchApiRoute(
     });
   }
 
-  // =========================================================================
-  // OPENWRT ROUTER SYNC CONTRACT (ROUTER_SECRET Bearer auth)
-  // =========================================================================
+  return null;
+}
+
+async function handleRouterSyncRoutes(
+  db: DbClient,
+  req: Request,
+  url: URL,
+  method: string,
+  path: string
+): Promise<Response | null> {
 
   if (method === 'GET' && path === '/config/version') {
     const denied = requireRouterAuth(req);
@@ -666,60 +707,28 @@ async function dispatchApiRoute(
     );
   }
 
-  if (method === 'GET' && path === '/config/firewall') {
+  if (method === 'GET' && (path === '/config/firewall' || path === '/config/ethers')) {
     const denied = requireRouterAuth(req);
     if (denied) return denied;
-    const versionParam = url.searchParams.get('version');
-    let targetConfig = null;
-    if (versionParam !== null) {
-      const verNum = Number(versionParam);
-      if (!Number.isInteger(verNum) || verNum <= 0 || verNum > MAX_INT32) {
-        return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
-      }
-      targetConfig = await getPublishedConfigByVersion(db, verNum);
-    } else {
-      await expireAllowAllIfDue(db, { bypassCache: true });
-      targetConfig = await getLatestPublishedConfig(db, { bypassMetaCache: true });
-    }
-    if (!targetConfig) {
-      return new Response('No published config available', {
-        status: 404,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      });
+    const kind = path === '/config/firewall' ? 'firewall' : 'ethers';
+    const result = await getPublishedFileForRouter(db, {
+      kind,
+      versionParam: url.searchParams.get('version'),
+      expireDue: () => expireAllowAllIfDue(db, { bypassCache: true }),
+    });
+    if (!result.ok) {
+      return result.status === 400
+        ? jsonResponse({ error: result.error }, { status: 400 })
+        : new Response(result.error, {
+            status: 404,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
     }
     const headers: Record<string, string> = {};
     if (url.searchParams.get('download') === 'true') {
-      headers['Content-Disposition'] = 'attachment; filename="firewall"';
+      headers['Content-Disposition'] = `attachment; filename="${result.filename}"`;
     }
-    return textWithEtag(req, targetConfig.firewallText, { headers });
-  }
-
-  if (method === 'GET' && path === '/config/ethers') {
-    const denied = requireRouterAuth(req);
-    if (denied) return denied;
-    const versionParam = url.searchParams.get('version');
-    let targetConfig = null;
-    if (versionParam !== null) {
-      const verNum = Number(versionParam);
-      if (!Number.isInteger(verNum) || verNum <= 0 || verNum > MAX_INT32) {
-        return jsonResponse({ error: 'Invalid config version' }, { status: 400 });
-      }
-      targetConfig = await getPublishedConfigByVersion(db, verNum);
-    } else {
-      await expireAllowAllIfDue(db, { bypassCache: true });
-      targetConfig = await getLatestPublishedConfig(db, { bypassMetaCache: true });
-    }
-    if (!targetConfig) {
-      return new Response('No published config available', {
-        status: 404,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      });
-    }
-    const headers: Record<string, string> = {};
-    if (url.searchParams.get('download') === 'true') {
-      headers['Content-Disposition'] = 'attachment; filename="ethers"';
-    }
-    return textWithEtag(req, targetConfig.ethersText, { headers });
+    return textWithEtag(req, result.text, { headers });
   }
 
   if (method === 'POST' && path === '/config/status') {
@@ -740,18 +749,11 @@ async function dispatchApiRoute(
       );
     }
 
-    const id = newId('sync');
-    await db.execute(
-      `INSERT INTO router_sync_logs (id, version, status, error, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [
-        id,
-        version,
-        status,
-        error,
-        new Date().toISOString(),
-      ]
-    );
+    const id = await recordRouterSyncStatus(db, {
+      version,
+      status: status as 'applied' | 'failed' | 'rolled_back',
+      error,
+    });
 
     return jsonResponse({ ok: true, id }, { status: 201 });
   }
@@ -782,36 +784,32 @@ async function dispatchApiRoute(
     const lastError =
       typeof rawError === 'string' && rawError.trim() ? rawError.trim().slice(0, 500) : null;
 
-    const id = newId('hb');
-    await db.execute(
-      `INSERT INTO router_heartbeats (id, uptime, openwrt_version, config_version, cpu_usage, memory_usage, disk_free, wan_status, client_count, last_error, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        uptime,
-        openwrtVersion,
-        configVersion,
-        cpuUsage,
-        memoryUsage,
-        diskFree,
-        wanStatus,
-        clientCount,
-        lastError,
-        new Date().toISOString(),
-      ]
-    );
+    const id = await recordRouterHeartbeat(db, {
+      uptime,
+      openwrtVersion,
+      configVersion,
+      cpuUsage,
+      memoryUsage,
+      diskFree,
+      wanStatus,
+      clientCount,
+      lastError,
+    });
 
     return jsonResponse({ ok: true, id }, { status: 201 });
   }
 
-  // =========================================================================
-  // AUTHENTICATED OPERATOR ROUTES
-  // =========================================================================
+  return null;
+}
 
-  const auth = await requireAuth(db, req);
-  if ('response' in auth) return auth.response;
-  const account = auth.account;
-
+async function handleOperatorRoutes(
+  db: DbClient,
+  req: Request,
+  url: URL,
+  method: string,
+  path: string,
+  account: Account
+): Promise<Response | null> {
   // --- DASHBOARD ---
   if (method === 'GET' && path === '/dashboard') {
     await expireAllowAllIfDue(db);
@@ -875,15 +873,6 @@ async function dispatchApiRoute(
     const groups = access === 'ALL' ? allGroups : allGroups.filter((g) => access.includes(g.id));
     return jsonWithEtag(req, { groups, draftState });
   }
-
-  const retiredDraftResponse = () =>
-    jsonResponse(
-      {
-        error:
-          'Direct draft mutations and server-side undo/redo are retired. Stage changes locally and submit via POST /api/config/publish.',
-      },
-      { status: 410 }
-    );
 
   if (method === 'POST' && path === '/groups') {
     return retiredDraftResponse();
@@ -1222,14 +1211,17 @@ async function dispatchApiRoute(
     return jsonResponse(result);
   }
 
-  // =========================================================================
-  // ADMIN ROUTES
-  // =========================================================================
+  return null;
+}
 
-  if (path.startsWith('/admin/')) {
-    const adminDenied = requireAdmin(account);
-    if (adminDenied) return adminDenied;
-  }
+async function handleAdminRoutes(
+  db: DbClient,
+  req: Request,
+  url: URL,
+  method: string,
+  path: string,
+  account: Account
+): Promise<Response | null> {
 
   if (method === 'GET' && path === '/admin/accounts') {
     const [accounts, groups] = await Promise.all([listAllAccounts(db), listAllGroups(db)]);
@@ -1256,29 +1248,13 @@ async function dispatchApiRoute(
       return jsonResponse({ error: `Account "${email}" is already invited` }, { status: 409 });
     }
 
-    const id = newId('acc');
-    const now = new Date().toISOString();
-    const displayName = name || email.split('@')[0];
-
-    await db.transaction(async (tx) => {
-      await tx.execute(
-        `INSERT INTO accounts (id, email, firebase_uid, name, avatar_url, role, status, created_at, updated_at)
-         VALUES (?, ?, NULL, ?, NULL, ?, 'ACTIVE', ?, ?)`,
-        [id, email, displayName, role, now, now]
-      );
-
-      if (role !== 'ADMIN') {
-        await syncMemberGroupPermissions(tx, id, permissions);
-      }
-
-      await writeAuditLog(tx, account, 'account.invite', 'Account', id, {
-        email,
-        role,
-        permissionCount: role !== 'ADMIN' ? permissions.length : 0,
-      });
+    const created = await createAccountWithPermissions(db, account, {
+      email,
+      name,
+      role,
+      permissions,
     });
-
-    return jsonResponse({ account: await getAccountWithPermissions(db, id) }, { status: 201 });
+    return jsonResponse({ account: created }, { status: 201 });
   }
 
   const accountIdParam = matchSingleParam(path, '/admin/accounts/');
@@ -1312,34 +1288,14 @@ async function dispatchApiRoute(
       if (guardErr) return guardErr;
     }
 
-    const shouldBumpTokenVersion =
-      nextStatus === 'DISABLED' || nextRole !== existing.role;
-
-    await db.transaction(async (tx) => {
-      await tx.execute(
-        `UPDATE accounts
-         SET name = ?, role = ?, status = ?, token_version = CASE WHEN ? THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END, updated_at = ?
-         WHERE id = ?`,
-        [nextName, nextRole, nextStatus, tx.bool(shouldBumpTokenVersion), new Date().toISOString(), accountIdParam]
-      );
-
-      if (validatedPerms !== undefined) {
-        await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [accountIdParam]);
-        if (nextRole !== 'ADMIN') {
-          await syncMemberGroupPermissions(tx, accountIdParam, validatedPerms);
-        }
-      } else if (nextRole === 'ADMIN' && existing.role !== 'ADMIN') {
-        await tx.execute('DELETE FROM group_permissions WHERE account_id = ?', [accountIdParam]);
-      }
-
-      await writeAuditLog(tx, account, 'account.update', 'Account', accountIdParam, {
-        email: existing.email,
-        role: nextRole,
-        status: nextStatus,
-      });
+    const updated = await updateAccountWithPermissions(db, account, existing, {
+      name: nextName,
+      role: nextRole,
+      status: nextStatus,
+      permissions: validatedPerms,
     });
 
-    return jsonResponse({ account: await getAccountWithPermissions(db, accountIdParam) });
+    return jsonResponse({ account: updated });
   }
 
   if (accountIdParam && method === 'DELETE') {
@@ -1416,39 +1372,12 @@ async function dispatchApiRoute(
     if (!latest) {
       return jsonResponse({ error: 'No Published Config available yet' }, { status: 400 });
     }
-    const now = new Date().toISOString();
     const [prevHb, allDevices] = await Promise.all([
       getLatestHeartbeat(db),
       listAllDevices(db),
     ]);
     const allowedDevices = allDevices.filter((d) => d.enabled).length;
-
-    await db.execute(
-      `INSERT INTO router_sync_logs (id, version, status, error, created_at)
-       VALUES (?, ?, 'applied', NULL, ?)`,
-      [newId('sync'), latest.version, now]
-    );
-
-    await db.execute(
-      `INSERT INTO router_heartbeats (id, uptime, openwrt_version, config_version, cpu_usage, memory_usage, disk_free, wan_status, client_count, last_error, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'online', ?, NULL, ?)`,
-      [
-        newId('hb'),
-        (prevHb?.uptime ?? 1578000) + 300,
-        prevHb?.openwrtVersion ?? 'OpenWrt 23.05.5 r24106-10cc5fcd00',
-        latest.version,
-        0.16,
-        35.1,
-        19440,
-        allowedDevices,
-        now,
-      ]
-    );
-
-    await writeAuditLog(db, account, 'router.sync_applied', 'RouterSyncLog', null, {
-      version: latest.version,
-      status: 'applied',
-    });
+    await simulateRouterSync(db, account, latest, allowedDevices, prevHb);
 
     const [heartbeat, syncPage, draftState] = await Promise.all([
       getLatestHeartbeat(db),
@@ -1465,5 +1394,5 @@ async function dispatchApiRoute(
     });
   }
 
-  return jsonResponse({ error: 'API route not found' }, { status: 404 });
+  return null;
 }

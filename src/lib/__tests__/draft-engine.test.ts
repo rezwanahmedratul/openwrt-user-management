@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
+import { getAccountWithPermissions } from '../../server/account-store';
 import {
-  getAccountWithPermissions,
   getRouterSettings,
   listAllDevices,
   listAllGroups,
-  listAuditLogs,
   listPublishedConfigVersions,
-} from '../../server/db';
+} from '../../server/config-store';
+import { listAuditLogs } from '../../server/telemetry-store';
 import {
   applyPublishedConfigVersion,
   DraftConflictError,

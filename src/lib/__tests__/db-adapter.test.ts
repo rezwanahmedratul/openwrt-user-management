@@ -3,16 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { computeConfigHash, generateEthers, generateFirewall } from '../config-generator';
 import { DEFAULT_BASE_FIREWALL_TEMPLATE } from '../../server/default-template';
+import { syncMemberGroupPermissions } from '../../server/account-store';
 import {
   buildPgPoolConfig,
   createDatabase,
   ensureBootstrapAdminForLogin,
-  listAuditLogs,
   shouldRunDbBootChecks,
-  syncMemberGroupPermissions,
   translatePlaceholders,
-  writeAuditLog,
 } from '../../server/db';
+import { listAuditLogs, writeAuditLog } from '../../server/telemetry-store';
 import { createInMemoryTestDb } from './_memory-db';
 
 test('translatePlaceholders converts ? to $1..$n outside string literals', () => {
@@ -129,8 +128,8 @@ test('syncMemberGroupPermissions batches group validation and multi-row insert',
   );
 
   expect(inserted).toBe(2);
-  // _memory-db records SELECTs in queryLog: 1 batched IN query instead of N per-group SELECTs
-  expect(db.queryLog.length).toBe(1);
+  // 1 batched IN query + 1 batched multi-row INSERT instead of N per-group round trips
+  expect(db.queryLog.length).toBe(2);
   expect(db.queryLog[0]).toMatch(/^SELECT id FROM groups WHERE id IN \(/);
 });
 
