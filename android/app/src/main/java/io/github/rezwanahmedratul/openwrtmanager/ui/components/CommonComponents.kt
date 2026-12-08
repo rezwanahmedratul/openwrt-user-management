@@ -57,6 +57,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -621,6 +622,10 @@ fun StitchTextInput(
     val r = LocalStitchRadii.current
     val hasError = !errorText.isNullOrBlank()
     val borderColor = if (hasError) c.danger else c.outline
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val tapInteractionSource = remember { MutableInteractionSource() }
+    val innerMinHeight = (minHeight - s.sm * 2).coerceAtLeast(20.dp)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -640,6 +645,19 @@ fun StitchTextInput(
                 .clip(RoundedCornerShape(r.md))
                 .background(if (enabled) containerColor else c.surfaceElevated)
                 .border(1.dp, borderColor, RoundedCornerShape(r.md))
+                .then(
+                    if (enabled && !readOnly) {
+                        Modifier.clickable(
+                            interactionSource = tapInteractionSource,
+                            indication = null,
+                        ) {
+                            focusRequester.requestFocus()
+                            keyboardController?.show()
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = s.md, vertical = s.sm),
             verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(s.sm),
@@ -647,7 +665,11 @@ fun StitchTextInput(
             if (leadingIcon != null) {
                 leadingIcon()
             }
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (!singleLine) Modifier.heightIn(min = innerMinHeight) else Modifier),
+            ) {
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
@@ -667,7 +689,10 @@ fun StitchTextInput(
                     cursorBrush = SolidColor(c.primary),
                     keyboardOptions = keyboardOptions,
                     keyboardActions = keyboardActions,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (!singleLine) Modifier.heightIn(min = innerMinHeight) else Modifier)
+                        .focusRequester(focusRequester),
                 )
             }
         }
@@ -1386,35 +1411,49 @@ fun ConfirmActionDialog(
             color = c.onSurfaceSecondary,
         )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(s.md),
         ) {
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(r.md),
                 border = BorderStroke(1.dp, c.outlineStrong),
+                contentPadding = PaddingValues(horizontal = s.md, vertical = s.sm),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = c.surfaceElevated,
                     contentColor = c.onSurface,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp),
+                    .defaultMinSize(minHeight = 44.dp)
+                    .fillMaxHeight(),
             ) {
-                Text("Cancel", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "Cancel",
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                )
             }
             Button(
                 onClick = onConfirm,
                 shape = RoundedCornerShape(r.md),
+                contentPadding = PaddingValues(horizontal = s.md, vertical = s.sm),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isDestructive) c.dangerContainer else c.primary,
                     contentColor = if (isDestructive) c.onDangerContainer else c.onPrimary,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp),
+                    .defaultMinSize(minHeight = 44.dp)
+                    .fillMaxHeight(),
             ) {
-                Text(confirmLabel, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = confirmLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

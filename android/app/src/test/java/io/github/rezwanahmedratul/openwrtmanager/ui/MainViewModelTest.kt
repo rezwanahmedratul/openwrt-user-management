@@ -520,4 +520,183 @@ class MainViewModelTest {
         assertTrue(vm.effectiveDraftState.value.allowAllMode)
         assertEquals(AllowAllDurationSpec(AllowAllDurationUnit.HOURS, 3), vm.settings.value.pendingAllowAllDuration)
     }
+
+    @Test
+    fun publishDraft_whenServerCommitsAfterClientTimeout_reconcilesInsteadOfDuplicating() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val homeGroup = Group(id = "grp_home", name = "Home", enabled = true)
+        var serverGroups = listOf(homeGroup)
+        var serverDevices = emptyList<Device>()
+        var serverVersion = 5
+
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(
+                    devices = serverDevices,
+                    groups = serverGroups,
+                    draftState = DraftStateSummary(latestPublishedVersion = serverVersion),
+                )
+
+            override suspend fun getDashboard(serverUrl: String, token: String): DashboardResponse =
+                DashboardResponse(
+                    stats = DashboardStats(
+                        totalDevices = serverDevices.size,
+                        allowedDevices = serverDevices.count { it.enabled },
+                        blockedDevices = serverDevices.count { !it.enabled },
+                        totalGroups = serverGroups.size,
+                        activeGroups = serverGroups.count { it.enabled },
+                        ungroupedCount = serverDevices.count { it.groupId == null },
+                    ),
+                    groups = serverGroups,
+                    draftState = DraftStateSummary(latestPublishedVersion = serverVersion),
+                )
+
+            override suspend fun publishDraft(
+                serverUrl: String,
+                token: String,
+                operations: List<ClientPublishOp>,
+            ): PublishResponse {
+                // Simulate server committing v6 before the client hits readTimeout / network drop
+                if (serverVersion == 5) {
+                    val groupIdMap = mutableMapOf<String, String>()
+                    val nextGroups = serverGroups.toMutableList()
+                    val nextDevices = serverDevices.toMutableList()
+                    var gSeq = 1
+                    var dSeq = 1
+                    for (op in operations) {
+                        when (op) {
+                            is ClientPublishOp.GroupCreate -> {
+                                val realId = "grp_srv_${gSeq++}"
+                                groupIdMap[op.clientId] = realId
+                                nextGroups.add(Group(id = realId, name = op.name, enabled = op.enabled))
+                            }
+                            is ClientPublishOp.DeviceCreate -> {
+                                val gid = op.groupId?.let { groupIdMap[it] ?: it }
+                                nextDevices.add(
+                                    Device(
+                                        id = "dev_srv_${dSeq++}",
+                                        mac = op.mac,
+                                        name = op.name,
+                                        enabled = op.enabled,
+                                        groupId = gid,
+                                    )
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                    serverGroups = nextGroups
+                    serverDevices = nextDevices
+                    serverVersion = 6
+                    throw io.github.rezwanahmedratul.openwrtmanager.data.ApiException(
+                        0,
+                        "Unable to reach server. Check your connection.",
+                    )
+                }
+                throw io.github.rezwanahmedratul.openwrtmanager.data.ApiException(
+                    409,
+                    "Group \"House\" already exists",
+                )
+            }
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.loadDevices(forceRefresh = true)
+        advanceUntilIdle()
+
+        val createdGroupIds = mutableListOf<String>(homeGroup.id)
+        val newGroupNames = listOf("House", "Laboni Fuppi", "Neighbors", "Relatives", "Router", "Server", "Shimanto")
+        for (name in newGroupNames) {
+            val saved = vm.saveGroup(null, name, "", true, null, null, null, null, emptyList()).getOrThrow()
+            createdGroupIds.add(saved.id)
+        }
+        for (i in 0 until 57) {
+            val mac = "AA:BB:CC:DD:%02X:%02X".format(i / 256, i % 256)
+            val gid = createdGroupIds[i % createdGroupIds.size]
+            vm.saveDevice(null, mac, "Dev_$i", true, gid).getOrThrow()
+        }
+
+        // First publish times out on client after server committed v6
+        vm.publishDraft()
+        advanceUntilIdle()
+
+        // Switching to Overview / Devices / Config triggers server fetch of v6
+        vm.loadDevices(forceRefresh = true)
+        advanceUntilIdle()
+        vm.loadOverview(forceRefresh = true)
+        advanceUntilIdle()
+
+        assertEquals(8, vm.devices.value.groups.size)
+        assertEquals(57, vm.devices.value.devices.size)
+        assertEquals(8, vm.overview.value.data?.stats?.totalGroups)
+        assertEquals(57, vm.overview.value.data?.stats?.totalDevices)
+        assertFalse(vm.effectiveDraftState.value.hasUnpublishedChanges)
+    }
+
+    @Test
+    fun publishDraft_whenAnotherAdminAlreadyPublishedDifferentGroup_keepsLocalChangesOn409() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val houseGroup = Group(id = "grp_house_other", name = "House", enabled = true)
+        var serverGroups = emptyList<Group>()
+        var serverVersion = 5
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(
+                    devices = emptyList(),
+                    groups = serverGroups,
+                    draftState = DraftStateSummary(latestPublishedVersion = serverVersion),
+                )
+
+            override suspend fun publishDraft(
+                serverUrl: String,
+                token: String,
+                operations: List<ClientPublishOp>,
+            ): PublishResponse {
+                serverGroups = listOf(houseGroup)
+                serverVersion = 6
+                throw io.github.rezwanahmedratul.openwrtmanager.data.ApiException(
+                    409,
+                    "Group \"House\" already exists",
+                )
+            }
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.loadDevices(forceRefresh = true)
+        advanceUntilIdle()
+
+        // User creates "House" AND another un-published group "Guests" with a device
+        val houseLocal = vm.saveGroup(null, "House", "", true, null, null, null, null, emptyList()).getOrThrow()
+        val guestsLocal = vm.saveGroup(null, "Guests", "", true, null, null, null, null, emptyList()).getOrThrow()
+        vm.saveDevice(null, "AA:BB:CC:DD:EE:01", "Guest_Phone", true, guestsLocal.id).getOrThrow()
+        assertTrue(houseLocal.id.isNotBlank())
+
+        vm.publishDraft()
+        advanceUntilIdle()
+
+        // Because "Guests" + "Guest_Phone" are NOT on the server yet, local edits must NOT be cleared!
+        assertTrue(vm.hasAnyLocalEdits.value)
+        assertTrue(vm.effectiveDraftState.value.hasUnpublishedChanges)
+        assertTrue(vm.devices.value.devices.any { it.mac == "AA:BB:CC:DD:EE:01" })
+    }
 }

@@ -535,4 +535,222 @@ object LocalDraftEngine {
             }
         }
     }
+
+    /**
+     * Returns true when every effective local mutation in [ops] is already reflected
+     * in the server's [baseGroups], [baseDevices], and [baseSettings].
+     */
+    fun areOpsAlreadyApplied(
+        baseGroups: List<Group>,
+        baseDevices: List<Device>,
+        baseSettings: RouterSettings?,
+        ops: List<ClientPublishOp>,
+    ): Boolean {
+        val normalized = normalizePublishOps(ops)
+        if (normalized.isEmpty()) return false
+
+        val createdGroups = linkedMapOf<String, Group>()
+        val createdDevices = linkedMapOf<String, Device>()
+        val deletedExistingGroupIds = mutableSetOf<String>()
+        val deletedExistingDeviceIds = mutableSetOf<String>()
+        val existingGroupUpdates = linkedMapOf<String, ClientPublishOp.GroupUpdate>()
+        val existingDeviceUpdates = linkedMapOf<String, ClientPublishOp.DeviceUpdate>()
+        val settingsUpdates = mutableListOf<ClientPublishOp.SettingsUpdate>()
+
+        for (op in normalized) {
+            when (op) {
+                is ClientPublishOp.GroupCreate -> {
+                    createdGroups[op.clientId] = Group(
+                        id = op.clientId,
+                        name = op.name.trim(),
+                        description = op.description.trim(),
+                        enabled = op.enabled,
+                        startDate = op.startDate?.takeIf { it.isNotBlank() },
+                        stopDate = op.stopDate?.takeIf { it.isNotBlank() },
+                        startTime = op.startTime?.takeIf { it.isNotBlank() },
+                        stopTime = op.stopTime?.takeIf { it.isNotBlank() },
+                        weekdays = op.weekdays,
+                    )
+                }
+                is ClientPublishOp.GroupUpdate -> {
+                    val created = createdGroups[op.id]
+                    if (created != null) {
+                        createdGroups[op.id] = created.copy(
+                            name = op.name?.trim() ?: created.name,
+                            description = op.description?.trim() ?: created.description,
+                            enabled = op.enabled ?: created.enabled,
+                            startDate = if (op.includeSchedule) op.startDate?.takeIf { it.isNotBlank() } else created.startDate,
+                            stopDate = if (op.includeSchedule) op.stopDate?.takeIf { it.isNotBlank() } else created.stopDate,
+                            startTime = if (op.includeSchedule) op.startTime?.takeIf { it.isNotBlank() } else created.startTime,
+                            stopTime = if (op.includeSchedule) op.stopTime?.takeIf { it.isNotBlank() } else created.stopTime,
+                            weekdays = if (op.includeSchedule) (op.weekdays ?: emptyList()) else created.weekdays,
+                        )
+                    } else {
+                        val prev = existingGroupUpdates[op.id]
+                        existingGroupUpdates[op.id] = if (prev == null) {
+                            op
+                        } else {
+                            ClientPublishOp.GroupUpdate(
+                                id = op.id,
+                                name = op.name ?: prev.name,
+                                description = op.description ?: prev.description,
+                                enabled = op.enabled ?: prev.enabled,
+                                includeSchedule = prev.includeSchedule || op.includeSchedule,
+                                startDate = if (op.includeSchedule) op.startDate else prev.startDate,
+                                stopDate = if (op.includeSchedule) op.stopDate else prev.stopDate,
+                                startTime = if (op.includeSchedule) op.startTime else prev.startTime,
+                                stopTime = if (op.includeSchedule) op.stopTime else prev.stopTime,
+                                weekdays = if (op.includeSchedule) op.weekdays else prev.weekdays,
+                            )
+                        }
+                    }
+                }
+                is ClientPublishOp.GroupDelete -> {
+                    if (createdGroups.remove(op.id) != null) {
+                        for ((devId, dev) in createdDevices) {
+                            if (dev.groupId == op.id) {
+                                createdDevices[devId] = dev.copy(groupId = null)
+                            }
+                        }
+                    } else {
+                        existingGroupUpdates.remove(op.id)
+                        deletedExistingGroupIds.add(op.id)
+                    }
+                }
+                is ClientPublishOp.DeviceCreate -> {
+                    createdDevices[op.clientId] = Device(
+                        id = op.clientId,
+                        mac = op.mac,
+                        name = op.name,
+                        enabled = op.enabled,
+                        groupId = op.groupId?.takeIf { it.isNotBlank() },
+                    )
+                }
+                is ClientPublishOp.DeviceUpdate -> {
+                    val created = createdDevices[op.id]
+                    if (created != null) {
+                        createdDevices[op.id] = created.copy(
+                            mac = op.mac ?: created.mac,
+                            name = op.name ?: created.name,
+                            enabled = op.enabled ?: created.enabled,
+                            groupId = if (op.updateGroup) op.groupId?.takeIf { it.isNotBlank() } else created.groupId,
+                        )
+                    } else {
+                        val prev = existingDeviceUpdates[op.id]
+                        existingDeviceUpdates[op.id] = if (prev == null) {
+                            op
+                        } else {
+                            ClientPublishOp.DeviceUpdate(
+                                id = op.id,
+                                mac = op.mac ?: prev.mac,
+                                name = op.name ?: prev.name,
+                                enabled = op.enabled ?: prev.enabled,
+                                updateGroup = prev.updateGroup || op.updateGroup,
+                                groupId = if (op.updateGroup) op.groupId else prev.groupId,
+                            )
+                        }
+                    }
+                }
+                is ClientPublishOp.DeviceDelete -> {
+                    if (createdDevices.remove(op.id) == null) {
+                        existingDeviceUpdates.remove(op.id)
+                        deletedExistingDeviceIds.add(op.id)
+                    }
+                }
+                is ClientPublishOp.SettingsUpdate -> settingsUpdates.add(op)
+            }
+        }
+
+        if (createdGroups.isEmpty() &&
+            createdDevices.isEmpty() &&
+            deletedExistingGroupIds.isEmpty() &&
+            deletedExistingDeviceIds.isEmpty() &&
+            existingGroupUpdates.isEmpty() &&
+            existingDeviceUpdates.isEmpty() &&
+            settingsUpdates.isEmpty()
+        ) {
+            return false
+        }
+
+        val groupIdMap = mutableMapOf<String, String>()
+        for ((clientId, g) in createdGroups) {
+            val srv = baseGroups.firstOrNull { it.name.equals(g.name, ignoreCase = true) } ?: return false
+            if (srv.enabled != g.enabled ||
+                srv.description != g.description ||
+                srv.startDate?.takeIf { it.isNotBlank() } != g.startDate ||
+                srv.stopDate?.takeIf { it.isNotBlank() } != g.stopDate ||
+                srv.startTime?.takeIf { it.isNotBlank() } != g.startTime ||
+                srv.stopTime?.takeIf { it.isNotBlank() } != g.stopTime ||
+                srv.weekdays != g.weekdays
+            ) {
+                return false
+            }
+            groupIdMap[clientId] = srv.id
+        }
+
+        for ((_, d) in createdDevices) {
+            val normMac = Validators.normalizeMac(d.mac) ?: return false
+            val normName = Validators.sanitizeEthersName(d.name)
+            if (normName.isEmpty()) return false
+            val srv = baseDevices.firstOrNull { Validators.normalizeMac(it.mac) == normMac } ?: return false
+            val expectedGroupId = d.groupId?.let { groupIdMap[it] ?: it }
+            if (srv.enabled != d.enabled ||
+                srv.groupId != expectedGroupId ||
+                !srv.name.equals(normName, ignoreCase = true)
+            ) {
+                return false
+            }
+        }
+
+        if (deletedExistingGroupIds.any { id -> baseGroups.any { it.id == id } }) return false
+        if (deletedExistingDeviceIds.any { id -> baseDevices.any { it.id == id } }) return false
+
+        for ((id, upd) in existingGroupUpdates) {
+            val srv = baseGroups.firstOrNull { it.id == id } ?: return false
+            if (upd.name != null && !srv.name.equals(upd.name.trim(), ignoreCase = true)) return false
+            if (upd.description != null && srv.description != upd.description.trim()) return false
+            if (upd.enabled != null && srv.enabled != upd.enabled) return false
+            if (upd.includeSchedule) {
+                if (srv.startDate?.takeIf { it.isNotBlank() } != upd.startDate?.takeIf { it.isNotBlank() } ||
+                    srv.stopDate?.takeIf { it.isNotBlank() } != upd.stopDate?.takeIf { it.isNotBlank() } ||
+                    srv.startTime?.takeIf { it.isNotBlank() } != upd.startTime?.takeIf { it.isNotBlank() } ||
+                    srv.stopTime?.takeIf { it.isNotBlank() } != upd.stopTime?.takeIf { it.isNotBlank() } ||
+                    srv.weekdays != (upd.weekdays ?: emptyList<String>())
+                ) {
+                    return false
+                }
+            }
+        }
+
+        for ((id, upd) in existingDeviceUpdates) {
+            val srv = baseDevices.firstOrNull { it.id == id } ?: return false
+            if (upd.mac != null) {
+                val normMac = Validators.normalizeMac(upd.mac) ?: return false
+                if (Validators.normalizeMac(srv.mac) != normMac) return false
+            }
+            if (upd.name != null) {
+                val normName = Validators.sanitizeEthersName(upd.name)
+                if (!srv.name.equals(normName, ignoreCase = true)) return false
+            }
+            if (upd.enabled != null && srv.enabled != upd.enabled) return false
+            if (upd.updateGroup) {
+                val expectedGid = upd.groupId?.takeIf { it.isNotBlank() }?.let { groupIdMap[it] ?: it }
+                if (srv.groupId != expectedGid) return false
+            }
+        }
+
+        for (op in settingsUpdates) {
+            val srv = baseSettings ?: return false
+            if (op.baseFirewallTemplate != null && srv.baseFirewallTemplate != op.baseFirewallTemplate) {
+                return false
+            }
+            if (op.allowAllMode != null && srv.allowAllMode != op.allowAllMode) return false
+            if (op.includeAllowAllDuration && op.allowAllDuration != null) {
+                if (!srv.allowAllMode || srv.allowAllUntil == null) return false
+            }
+            if (op.includeAllowAllUntil && srv.allowAllUntil != op.allowAllUntil) return false
+        }
+
+        return true
+    }
 }

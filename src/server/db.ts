@@ -1243,23 +1243,45 @@ export async function writeAuditLog(
   targetId: string | null,
   details: Record<string, unknown>
 ): Promise<void> {
+  return writeAuditLogsBatch(db, actor, [{ action, targetType, targetId, details }]);
+}
+
+export async function writeAuditLogsBatch(
+  db: DbQueryClient,
+  actor: string | { id: string | null; name?: string | null; email?: string | null },
+  entries: Array<{
+    action: string;
+    targetType: string;
+    targetId: string | null;
+    details: Record<string, unknown>;
+  }>
+): Promise<void> {
+  if (entries.length === 0) return;
   const actorId = typeof actor === 'string' ? actor : actor.id;
   const actorLabel = typeof actor === 'string' ? null : formatActorLabel(actor);
+  const createdAt = new Date().toISOString();
 
-  await db.execute(
-    `INSERT INTO audit_logs (id, actor_id, actor_label, action, target_type, target_id, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      newId('aud'),
-      actorId,
-      actorLabel,
-      action,
-      targetType,
-      targetId,
-      JSON.stringify(details),
-      new Date().toISOString(),
-    ]
-  );
+  for (let offset = 0; offset < entries.length; offset += 500) {
+    const batch = entries.slice(offset, offset + 500);
+    const params: SqlParam[] = [];
+    for (const entry of batch) {
+      params.push(
+        newId('aud'),
+        actorId,
+        actorLabel,
+        entry.action,
+        entry.targetType,
+        entry.targetId,
+        JSON.stringify(entry.details),
+        createdAt
+      );
+    }
+    await db.execute(
+      `INSERT INTO audit_logs (id, actor_id, actor_label, action, target_type, target_id, details, created_at)
+       VALUES ${buildMultiRowValues(batch.length, 8)}`,
+      params
+    );
+  }
 }
 
 export async function listAuditLogs(

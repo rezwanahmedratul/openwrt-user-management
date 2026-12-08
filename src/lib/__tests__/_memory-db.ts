@@ -792,18 +792,20 @@ export function createInMemoryTestDb(): InMemoryTestDb {
         return;
       }
       if (norm.startsWith('INSERT INTO audit_logs')) {
-        const [id, actorId, actorLabel, action, targetType, targetId, details, createdAt] =
-          params;
-        s.audit_logs.push({
-          id,
-          actor_id: actorId,
-          actor_label: actorLabel,
-          action,
-          target_type: targetType,
-          target_id: targetId,
-          details: JSON.parse(String(details)),
-          created_at: createdAt,
-        });
+        for (let i = 0; i < params.length; i += 8) {
+          const [id, actorId, actorLabel, action, targetType, targetId, details, createdAt] =
+            params.slice(i, i + 8);
+          s.audit_logs.push({
+            id,
+            actor_id: actorId,
+            actor_label: actorLabel,
+            action,
+            target_type: targetType,
+            target_id: targetId,
+            details: JSON.parse(String(details)),
+            created_at: createdAt,
+          });
+        }
         return;
       }
       if (norm.startsWith('INSERT INTO router_sync_logs')) {

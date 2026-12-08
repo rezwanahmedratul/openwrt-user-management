@@ -84,6 +84,11 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         }
     }.build()
 
+    private val longMutationHttpClient = httpClient.newBuilder()
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     override suspend fun getAuthConfig(serverUrl: String): AuthConfigResponse =
@@ -189,6 +194,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
                 put("operations", JsonArray(operations.map { it.toJsonObject() }))
             },
             deserializer = PublishResponse.serializer(),
+            client = longMutationHttpClient,
         )
 
     override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse =
@@ -226,6 +232,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
             "/api/config/versions/$version/apply",
             body = buildJsonObject {},
             deserializer = ApplyConfigVersionResponse.serializer(),
+            client = longMutationHttpClient,
         )
 
     override suspend fun getAdminRouter(serverUrl: String, token: String, limit: Int, offset: Int): AdminRouterResponse =
@@ -245,6 +252,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
             "/api/admin/router/simulate-sync?limit=$limit",
             body = buildJsonObject {},
             deserializer = AdminRouterResponse.serializer(),
+            client = longMutationHttpClient,
         )
 
     override suspend fun getAdminLogs(
@@ -388,8 +396,9 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         path: String,
         body: JsonObject? = null,
         deserializer: DeserializationStrategy<T>,
+        client: OkHttpClient = httpClient,
     ): T = withContext(Dispatchers.IO) {
-        val text = executeRaw(serverUrl, token, method, path, body)
+        val text = executeRaw(serverUrl, token, method, path, body, client)
         if (text.trimStart().startsWith("<")) {
             throw ApiException(
                 502,
@@ -409,6 +418,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         method: String,
         path: String,
         body: JsonObject?,
+        client: OkHttpClient = httpClient,
     ): String {
         val url = "${serverUrl.trimEnd('/')}$path"
         val reqBuilder = Request.Builder()
@@ -430,7 +440,7 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
         reqBuilder.method(method, requestBody)
 
         val response = try {
-            httpClient.newCall(reqBuilder.build()).execute()
+            client.newCall(reqBuilder.build()).execute()
         } catch (e: IOException) {
             throw ApiException(0, "Unable to reach server. Check your connection.")
         }

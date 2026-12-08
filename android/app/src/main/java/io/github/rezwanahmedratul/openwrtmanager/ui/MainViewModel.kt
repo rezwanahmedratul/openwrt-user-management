@@ -181,6 +181,7 @@ class MainViewModel(
     private var baseState = LocalDraftBaseState()
     private val draftHistory = mutableListOf<LocalDraftAction>()
     private var draftCursor = 0
+    private var draftBaseVersion: Int? = null
     private var localSeq = 1
     private val versionDetailCache = mutableMapOf<Int, PublishedConfig>()
     private var previousPublishedConfig: PublishedConfig? = null
@@ -335,6 +336,9 @@ class MainViewModel(
 
     private fun stageDraftAction(summary: String, ops: List<ClientPublishOp>) {
         if (ops.isEmpty()) return
+        if (draftHistory.isEmpty()) {
+            draftBaseVersion = baseState.latestPublishedVersion
+        }
         val actorName = session.value.account?.name ?: "Operator"
         while (draftHistory.size > draftCursor) {
             draftHistory.removeAt(draftHistory.lastIndex)
@@ -351,6 +355,32 @@ class MainViewModel(
         )
         draftCursor = draftHistory.size
         recomputeMergedViews(recomputeDiff = true)
+    }
+
+    private fun clearLocalDraftState() {
+        draftHistory.clear()
+        draftCursor = 0
+        draftBaseVersion = null
+    }
+
+    private fun reconcileAppliedDraftIfServerAdvanced(previousBaseVersion: Int): Boolean {
+        if (draftHistory.isEmpty() || !baseState.devicesLoaded) return false
+        val baseline = draftBaseVersion ?: previousBaseVersion
+        if (baseState.latestPublishedVersion <= baseline) return false
+        val activeOps = draftHistory.subList(0, draftCursor.coerceIn(0, draftHistory.size)).flatMap { it.ops }
+        if (activeOps.isEmpty()) return false
+        if (!LocalDraftEngine.areOpsAlreadyApplied(
+                baseGroups = baseState.groups,
+                baseDevices = baseState.devices,
+                baseSettings = baseState.settings,
+                ops = activeOps,
+            )
+        ) {
+            return false
+        }
+        clearLocalDraftState()
+        closeDraftDrawer()
+        return true
     }
 
     fun navigate(route: AppRoute) {
@@ -458,8 +488,7 @@ class MainViewModel(
     }
 
     private fun resetScreenStates() {
-        draftHistory.clear()
-        draftCursor = 0
+        clearLocalDraftState()
         baseState = LocalDraftBaseState()
         versionDetailCache.clear()
         previousPublishedConfig = null
@@ -487,16 +516,14 @@ class MainViewModel(
 
     fun discardDraft() {
         if (draftHistory.isEmpty()) return
-        draftHistory.clear()
-        draftCursor = 0
+        clearLocalDraftState()
         closeDraftDrawer()
         recomputeMergedViews(recomputeDiff = true)
         _snackbar.tryEmit("Discarded local unpublished changes")
     }
 
     fun discardAndRefresh(route: AppRoute) {
-        draftHistory.clear()
-        draftCursor = 0
+        clearLocalDraftState()
         recomputeMergedViews(recomputeDiff = true)
         loadRouteData(route, forceRefresh = true)
     }
@@ -524,13 +551,13 @@ class MainViewModel(
             _snackbar.tryEmit("No changes to publish")
             return
         }
+        val versionBeforePublish = baseState.latestPublishedVersion
         viewModelScope.launch {
             _busyAction.value = "publish"
             runCatching {
                 repo.withAuthedApi { url, tok -> repo.api.publishDraft(url, tok, ops) }
             }.onSuccess { res ->
-                draftHistory.clear()
-                draftCursor = 0
+                clearLocalDraftState()
                 baseState.published?.takeIf { it.version < res.published.version }?.let { prev ->
                     val prevConfig = PublishedConfig(
                         version = prev.version,
@@ -573,6 +600,24 @@ class MainViewModel(
                 _snackbar.tryEmit("Published v${res.published.version}")
                 loadRouteData(_activeRoute.value, forceRefresh = true)
             }.onFailure { err ->
+                val shouldProbeServer = err is ApiException && (err.status == 0 || err.status == 409 || err.status >= 500)
+                if (shouldProbeServer) {
+                    val devicesRes = runCatching {
+                        repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
+                    }.getOrNull()
+                    if (devicesRes != null && devicesRes.draftState.latestPublishedVersion > versionBeforePublish) {
+                        repo.invalidateAllEntityCaches()
+                        repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), devicesRes)
+                        repo.updateDraftState(devicesRes.draftState)
+                        ingestDevicesBase(devicesRes, notifyReconciled = false)
+                        if (draftHistory.isEmpty()) {
+                            _snackbar.tryEmit("Published v${devicesRes.draftState.latestPublishedVersion}")
+                            loadRouteData(_activeRoute.value, forceRefresh = true)
+                            _busyAction.value = null
+                            return@launch
+                        }
+                    }
+                }
                 _snackbar.tryEmit(err.message ?: "Unable to publish")
             }
             _busyAction.value = null
@@ -602,9 +647,20 @@ class MainViewModel(
             runCatching {
                 repo.withAuthedApi { url, tok -> repo.api.getDashboard(url, tok) }
             }.onSuccess { res ->
+                val prevVersion = baseState.latestPublishedVersion
                 repo.writeCache(SwrCacheStore.Keys.DASHBOARD, DashboardResponse.serializer(), res)
                 repo.updateDraftState(res.draftState)
                 ingestDashboardBase(res)
+                if (draftHistory.isNotEmpty() && res.draftState.latestPublishedVersion > prevVersion) {
+                    val devRes = runCatching {
+                        repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
+                    }.getOrNull()
+                    if (devRes != null) {
+                        repo.writeCache(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), devRes)
+                        repo.updateDraftState(devRes.draftState)
+                        ingestDevicesBase(devRes)
+                    }
+                }
             }.onFailure { err ->
                 _overview.update {
                     it.copy(loading = false, refreshing = false, error = err.message ?: "Failed to load overview.")
@@ -670,7 +726,8 @@ class MainViewModel(
         }
     }
 
-    private fun ingestDevicesBase(res: DevicesResponse) {
+    private fun ingestDevicesBase(res: DevicesResponse, notifyReconciled: Boolean = true) {
+        val prevVersion = baseState.latestPublishedVersion
         baseState = baseState.copy(
             devices = res.devices,
             groups = res.groups ?: baseState.groups,
@@ -683,7 +740,11 @@ class MainViewModel(
             serverAllowAllUntil = if (baseState.settings != null) baseState.serverAllowAllUntil else res.draftState.allowAllUntil,
             serverAllowAllSetByRole = if (baseState.settings != null) baseState.serverAllowAllSetByRole else res.draftState.allowAllSetByRole,
         )
+        val reconciled = reconcileAppliedDraftIfServerAdvanced(prevVersion)
         recomputeMergedViews(recomputeDiff = true)
+        if (reconciled && notifyReconciled) {
+            _snackbar.tryEmit("Synced with published v${baseState.latestPublishedVersion}")
+        }
     }
 
     fun setDeviceSearch(query: String) = _devices.update { it.copy(searchQuery = query) }
@@ -1054,10 +1115,11 @@ class MainViewModel(
             runCatching {
                 val preview = repo.withAuthedApi { url, tok -> repo.api.getConfigPreview(url, tok) }
                 val versions = repo.withAuthedApi { url, tok -> repo.api.getConfigVersions(url, tok) }
-                val devicesRes = if (forceRefresh || !baseState.devicesLoaded) {
+                val versionChanged = (preview.published?.version ?: 0) != baseState.latestPublishedVersion
+                val devicesRes = if (forceRefresh || !baseState.devicesLoaded || versionChanged) {
                     repo.withAuthedApi { url, tok -> repo.api.getDevicesWithGroups(url, tok) }
                 } else null
-                val settingsRes = if (forceRefresh || baseState.settings == null) {
+                val settingsRes = if (forceRefresh || baseState.settings == null || versionChanged) {
                     repo.withAuthedApi { url, tok -> repo.api.getAdminSettings(url, tok) }
                 } else null
                 listOf(preview, versions, devicesRes, settingsRes)
@@ -1099,6 +1161,7 @@ class MainViewModel(
         devicesRes: DevicesResponse?,
         settingsRes: AdminSettingsResponse?,
     ) {
+        val prevVersion = baseState.latestPublishedVersion
         baseState = baseState.copy(
             published = preview.published,
             devices = devicesRes?.devices ?: baseState.devices,
@@ -1114,7 +1177,11 @@ class MainViewModel(
         if (versions != null) {
             _config.update { it.copy(versions = versions) }
         }
+        val reconciled = reconcileAppliedDraftIfServerAdvanced(prevVersion)
         recomputeMergedViews(recomputeDiff = true)
+        if (reconciled) {
+            _snackbar.tryEmit("Synced with published v${baseState.latestPublishedVersion}")
+        }
     }
 
     private suspend fun readCachedConfigVersion(version: Int): PublishedConfig? {

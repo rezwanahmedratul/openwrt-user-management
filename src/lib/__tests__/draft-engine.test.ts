@@ -525,3 +525,41 @@ test('applyPublishedConfigVersion enforces ADMIN, rejects legacy snapshots, rest
   }
 });
 
+test('publishBatchOperations batches 7 groups + 57 devices without O(N) per-op DB round trips', async () => {
+  const { publishBatchOperations } = await import('../../server/draft-engine');
+  const db = createInMemoryTestDb();
+  try {
+    const admin = (await getAccountWithPermissions(db, 'acc_admin_primary'))!;
+    const beforeLogLen = db.queryLog.length;
+
+    const ops: any[] = [];
+    const groupNames = ['House', 'Laboni Fuppi', 'Neighbors', 'Relatives', 'Router', 'Server', 'Shimanto'];
+    for (let g = 0; g < groupNames.length; g++) {
+      ops.push({
+        kind: 'group.create',
+        clientId: `local_grp_${g}`,
+        name: groupNames[g],
+        description: '',
+        enabled: true,
+      });
+    }
+    for (let i = 0; i < 57; i++) {
+      ops.push({
+        kind: 'device.create',
+        clientId: `local_dev_${i}`,
+        mac: `AA:BB:CC:DD:${Math.floor(i / 256).toString(16).padStart(2, '0').toUpperCase()}:${(i % 256).toString(16).padStart(2, '0').toUpperCase()}`,
+        name: `Device_${i}`,
+        enabled: true,
+        groupId: `local_grp_${i % groupNames.length}`,
+      });
+    }
+
+    const res = await publishBatchOperations(db, admin, ops);
+    const queryCount = db.queryLog.length - beforeLogLen;
+    expect(res.published.version).toBe(2);
+    expect(queryCount).toBeLessThanOrEqual(30);
+  } finally {
+    await db.close();
+  }
+});
+

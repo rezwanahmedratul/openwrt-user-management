@@ -48,7 +48,6 @@ import {
   type DraftActionMeta,
   type SqlParam,
   formatActorLabel,
-  getDeviceById,
   getGroupById,
   getLatestHeartbeat,
   getLatestPublishedConfig,
@@ -62,6 +61,7 @@ import {
   newId,
   setPublishedBodyCache,
   writeAuditLog,
+  writeAuditLogsBatch,
 } from './db.js';
 
 export class DraftConflictError extends Error {
@@ -1167,7 +1167,11 @@ export async function publishBatchOperations(
   const published = await db.transaction(async (tx) => {
     await tx.queryOne('SELECT id FROM router_settings WHERE id = 1 FOR UPDATE');
 
-    const rawBeforeSettings = await getRouterSettings(tx, { bypassCache: true });
+    const [rawBeforeSettings, existingGroups, existingDevices] = await Promise.all([
+      getRouterSettings(tx, { bypassCache: true }),
+      listAllGroups(tx),
+      listAllDevices(tx),
+    ]);
     const nowMs = Date.now();
     let liveAllowAllMode = rawBeforeSettings.allowAllMode;
     let liveAllowAllUntil = rawBeforeSettings.allowAllUntil;
@@ -1182,6 +1186,101 @@ export async function publishBatchOperations(
       liveAllowAllUntil = null;
       liveAllowAllSetByRole = null;
     }
+
+    const groupsById = new Map<string, GroupSnapshotRecord>();
+    const groupIdsByLowerName = new Map<string, string>();
+    for (const g of existingGroups) {
+      groupsById.set(g.id, {
+        id: g.id,
+        name: g.name,
+        description: g.description,
+        enabled: g.enabled,
+        startDate: g.startDate,
+        stopDate: g.stopDate,
+        startTime: g.startTime,
+        stopTime: g.stopTime,
+        weekdays: [...g.weekdays],
+        createdAt: g.createdAt,
+        updatedAt: g.updatedAt,
+      });
+      groupIdsByLowerName.set(g.name.toLowerCase(), g.id);
+    }
+
+    const devicesById = new Map<string, DeviceSnapshotRecord>();
+    const deviceIdsByMac = new Map<string, string>();
+    const deviceIdsByLowerName = new Map<string, string>();
+    for (const d of existingDevices) {
+      devicesById.set(d.id, {
+        id: d.id,
+        mac: d.mac,
+        name: d.name,
+        enabled: d.enabled,
+        groupId: d.groupId,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      });
+      deviceIdsByMac.set(d.mac, d.id);
+      deviceIdsByLowerName.set(d.name.toLowerCase(), d.id);
+    }
+
+    const pendingNewGroups = new Map<string, GroupSnapshotRecord>();
+    const pendingNewDevices = new Map<string, DeviceSnapshotRecord>();
+    const pendingAuditLogs: Array<{
+      action: string;
+      targetType: string;
+      targetId: string | null;
+      details: Record<string, unknown>;
+    }> = [];
+
+    const flushPendingGroups = async () => {
+      if (pendingNewGroups.size === 0) return;
+      const items = [...pendingNewGroups.values()];
+      pendingNewGroups.clear();
+      for (const batch of chunkArray(items, 500)) {
+        const params: SqlParam[] = [];
+        for (const g of batch) {
+          params.push(
+            g.id,
+            g.name,
+            g.description,
+            tx.bool(g.enabled),
+            g.startDate,
+            g.stopDate,
+            g.startTime,
+            g.stopTime,
+            g.weekdays.join(','),
+            g.createdAt,
+            g.updatedAt
+          );
+        }
+        await tx.execute(
+          `INSERT INTO groups (id, name, description, enabled, start_date, stop_date, start_time, stop_time, weekdays, created_at, updated_at)
+           VALUES ${buildMultiRowValues(batch.length, 11)}
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             description = excluded.description,
+             enabled = excluded.enabled,
+             start_date = excluded.start_date,
+             stop_date = excluded.stop_date,
+             start_time = excluded.start_time,
+             stop_time = excluded.stop_time,
+             weekdays = excluded.weekdays,
+             updated_at = excluded.updated_at`,
+          params
+        );
+      }
+    };
+
+    const flushPendingDevices = async () => {
+      if (pendingNewDevices.size === 0) return;
+      await flushPendingGroups();
+      const items = [...pendingNewDevices.values()];
+      pendingNewDevices.clear();
+      await applyMutationOp(tx, {
+        kind: 'devices.bulk_upsert',
+        devices: items,
+      });
+    };
 
     const groupIdMap = new Map<string, string>();
     const deviceIdMap = new Map<string, string>();
@@ -1216,11 +1315,7 @@ export async function publishBatchOperations(
             throw new DraftValidationError(scheduleCheck.error ?? 'Invalid group schedule', 400);
           }
 
-          const dup = await tx.queryOne<{ id: string }>(
-            'SELECT id FROM groups WHERE LOWER(name) = ?',
-            [name.toLowerCase()]
-          );
-          if (dup) {
+          if (groupIdsByLowerName.has(name.toLowerCase())) {
             throw new DraftConflictError(`Group "${name}" already exists`);
           }
 
@@ -1229,19 +1324,24 @@ export async function publishBatchOperations(
             groupIdMap.set(op.clientId.trim(), realId);
           }
 
-          await applyMutationOp(tx, {
-            kind: 'group.upsert',
-            group: {
-              id: realId,
-              name,
-              description,
-              enabled,
-              ...scheduleCheck.value,
-              createdAt: now,
-              updatedAt: now,
-            },
+          const groupRec: GroupSnapshotRecord = {
+            id: realId,
+            name,
+            description,
+            enabled,
+            ...scheduleCheck.value,
+            createdAt: now,
+            updatedAt: now,
+          };
+          groupsById.set(realId, groupRec);
+          groupIdsByLowerName.set(name.toLowerCase(), realId);
+          pendingNewGroups.set(realId, groupRec);
+          pendingAuditLogs.push({
+            action: 'group.create',
+            targetType: 'Group',
+            targetId: realId,
+            details: { name },
           });
-          await writeAuditLog(tx, account, 'group.create', 'Group', realId, { name });
           break;
         }
 
@@ -1256,7 +1356,7 @@ export async function publishBatchOperations(
               'ADMIN or MANAGER role with MANAGE permission required to edit this group'
             );
           }
-          const existing = await getGroupById(tx, targetId);
+          const existing = groupsById.get(targetId);
           if (!existing) {
             throw new DraftConflictError(
               'A group you edited no longer exists on the server. Discard or refresh and try again.'
@@ -1269,11 +1369,8 @@ export async function publishBatchOperations(
             throw new DraftValidationError('Group name is required (max 60 characters)', 400);
           }
           if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
-            const dup = await tx.queryOne<{ id: string }>(
-              'SELECT id FROM groups WHERE LOWER(name) = ? AND id != ?',
-              [nextName.toLowerCase(), targetId]
-            );
-            if (dup) {
+            const dupId = groupIdsByLowerName.get(nextName.toLowerCase());
+            if (dupId && dupId !== targetId) {
               throw new DraftConflictError(`Group "${nextName}" already exists`);
             }
           }
@@ -1310,19 +1407,37 @@ export async function publishBatchOperations(
           const nextEnabled =
             typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled;
 
-          await applyMutationOp(tx, {
-            kind: 'group.patch',
-            id: targetId,
-            patch: {
-              name: nextName,
-              description: nextDescription,
-              enabled: nextEnabled,
-              ...scheduleCheck.value,
-            },
-          });
-          await writeAuditLog(tx, account, 'group.update', 'Group', targetId, {
+          groupIdsByLowerName.delete(existing.name.toLowerCase());
+          const updated: GroupSnapshotRecord = {
+            ...existing,
             name: nextName,
+            description: nextDescription,
             enabled: nextEnabled,
+            ...scheduleCheck.value,
+            updatedAt: now,
+          };
+          groupsById.set(targetId, updated);
+          groupIdsByLowerName.set(nextName.toLowerCase(), targetId);
+
+          if (pendingNewGroups.has(targetId)) {
+            pendingNewGroups.set(targetId, updated);
+          } else {
+            await applyMutationOp(tx, {
+              kind: 'group.patch',
+              id: targetId,
+              patch: {
+                name: nextName,
+                description: nextDescription,
+                enabled: nextEnabled,
+                ...scheduleCheck.value,
+              },
+            });
+          }
+          pendingAuditLogs.push({
+            action: 'group.update',
+            targetType: 'Group',
+            targetId,
+            details: { name: nextName, enabled: nextEnabled },
           });
           break;
         }
@@ -1336,20 +1451,38 @@ export async function publishBatchOperations(
           if (!targetId) {
             throw new DraftValidationError('Group ID is required for group.delete', 400);
           }
-          const existing = await getGroupById(tx, targetId);
+          const existing = groupsById.get(targetId);
           if (!existing) {
             throw new DraftConflictError(
               'A group you deleted no longer exists on the server.'
             );
           }
-          const memberDevices = await tx.queryAll<{ id: string }>(
-            'SELECT id FROM devices WHERE group_id = ?',
-            [targetId]
-          );
-          await applyMutationOp(tx, { kind: 'group.delete', id: targetId });
-          await writeAuditLog(tx, account, 'group.delete', 'Group', targetId, {
-            name: existing.name,
-            unassignedDevices: memberDevices.length,
+          let unassignedCount = 0;
+          for (const [devId, dev] of devicesById.entries()) {
+            if (dev.groupId === targetId) {
+              unassignedCount++;
+              const nextDev = { ...dev, groupId: null, updatedAt: now };
+              devicesById.set(devId, nextDev);
+              if (pendingNewDevices.has(devId)) {
+                pendingNewDevices.set(devId, nextDev);
+              }
+            }
+          }
+          groupsById.delete(targetId);
+          groupIdsByLowerName.delete(existing.name.toLowerCase());
+          if (pendingNewGroups.has(targetId)) {
+            pendingNewGroups.delete(targetId);
+          } else {
+            await applyMutationOp(tx, { kind: 'group.delete', id: targetId });
+          }
+          pendingAuditLogs.push({
+            action: 'group.delete',
+            targetType: 'Group',
+            targetId,
+            details: {
+              name: existing.name,
+              unassignedDevices: unassignedCount,
+            },
           });
           break;
         }
@@ -1382,46 +1515,40 @@ export async function publishBatchOperations(
                 : 'Only ADMIN accounts can create Ungrouped devices'
             );
           }
-          if (targetGroupId && !(await getGroupById(tx, targetGroupId))) {
+          if (targetGroupId && !groupsById.has(targetGroupId)) {
             throw new DraftConflictError(
               `Cannot add "${name}" because its target group no longer exists.`
             );
           }
 
-          const dupMac = await tx.queryOne<Record<string, unknown>>(
-            `SELECT d.id, d.name, d.group_id, g.name as group_name
-             FROM devices d LEFT JOIN groups g ON g.id = d.group_id
-             WHERE d.mac = ?`,
-            [mac]
-          );
-          if (dupMac) {
+          const dupMacId = deviceIdsByMac.get(mac);
+          if (dupMacId) {
+            const dupDev = devicesById.get(dupMacId)!;
+            const dupGroup = dupDev.groupId ? groupsById.get(dupDev.groupId) : null;
             const formatted = formatDuplicateResult(
               account,
               {
-                id: String(dupMac.id),
-                name: String(dupMac.name),
-                groupId: dupMac.group_id ? String(dupMac.group_id) : null,
-                groupName: dupMac.group_name ? String(dupMac.group_name) : null,
+                id: dupDev.id,
+                name: dupDev.name,
+                groupId: dupDev.groupId,
+                groupName: dupGroup?.name ?? null,
               },
               ''
             );
             throw new DraftConflictError(`MAC ${formatted.message}`);
           }
 
-          const dupName = await tx.queryOne<Record<string, unknown>>(
-            `SELECT d.id, d.name, d.group_id, g.name as group_name
-             FROM devices d LEFT JOIN groups g ON g.id = d.group_id
-             WHERE LOWER(d.name) = LOWER(?)`,
-            [name]
-          );
-          if (dupName) {
+          const dupNameId = deviceIdsByLowerName.get(name.toLowerCase());
+          if (dupNameId) {
+            const dupDev = devicesById.get(dupNameId)!;
+            const dupGroup = dupDev.groupId ? groupsById.get(dupDev.groupId) : null;
             const formatted = formatDuplicateResult(
               account,
               {
-                id: String(dupName.id),
-                name: String(dupName.name),
-                groupId: dupName.group_id ? String(dupName.group_id) : null,
-                groupName: dupName.group_name ? String(dupName.group_name) : null,
+                id: dupDev.id,
+                name: dupDev.name,
+                groupId: dupDev.groupId,
+                groupName: dupGroup?.name ?? null,
               },
               ''
             );
@@ -1433,23 +1560,29 @@ export async function publishBatchOperations(
             deviceIdMap.set(op.clientId.trim(), realId);
           }
 
-          await applyMutationOp(tx, {
-            kind: 'device.upsert',
-            device: {
-              id: realId,
-              mac,
-              name,
-              enabled,
-              groupId: targetGroupId,
-              createdAt: now,
-              updatedAt: now,
-            },
-          });
-          await writeAuditLog(tx, account, 'device.create', 'Device', realId, {
-            name,
+          const deviceRec: DeviceSnapshotRecord = {
+            id: realId,
             mac,
-            groupId: targetGroupId,
+            name,
             enabled,
+            groupId: targetGroupId,
+            createdAt: now,
+            updatedAt: now,
+          };
+          devicesById.set(realId, deviceRec);
+          deviceIdsByMac.set(mac, realId);
+          deviceIdsByLowerName.set(name.toLowerCase(), realId);
+          pendingNewDevices.set(realId, deviceRec);
+          pendingAuditLogs.push({
+            action: 'device.create',
+            targetType: 'Device',
+            targetId: realId,
+            details: {
+              name,
+              mac,
+              groupId: targetGroupId,
+              enabled,
+            },
           });
           break;
         }
@@ -1460,7 +1593,7 @@ export async function publishBatchOperations(
           if (!targetId) {
             throw new DraftValidationError('Device ID is required for device.update', 400);
           }
-          const existing = await getDeviceById(tx, targetId);
+          const existing = devicesById.get(targetId);
           if (!existing) {
             throw new DraftConflictError(
               'A device you edited no longer exists on the server. Discard or refresh and try again.'
@@ -1498,27 +1631,21 @@ export async function publishBatchOperations(
           if (!canManageGroup(account, nextGroupId)) {
             throw new DraftPermissionError('MANAGE permission required for the target group');
           }
-          if (nextGroupId && !(await getGroupById(tx, nextGroupId))) {
+          if (nextGroupId && !groupsById.has(nextGroupId)) {
             throw new DraftConflictError(
               `Cannot move "${nextName}" because the target group no longer exists.`
             );
           }
 
           if (nextMac !== existing.mac) {
-            const dupMac = await tx.queryOne<{ id: string }>(
-              'SELECT id FROM devices WHERE mac = ? AND id != ?',
-              [nextMac, targetId]
-            );
-            if (dupMac) {
+            const dupMacId = deviceIdsByMac.get(nextMac);
+            if (dupMacId && dupMacId !== targetId) {
               throw new DraftConflictError(`MAC ${nextMac} already exists`);
             }
           }
           if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
-            const dupName = await tx.queryOne<{ id: string }>(
-              'SELECT id FROM devices WHERE LOWER(name) = LOWER(?) AND id != ?',
-              [nextName, targetId]
-            );
-            if (dupName) {
+            const dupNameId = deviceIdsByLowerName.get(nextName.toLowerCase());
+            if (dupNameId && dupNameId !== targetId) {
               throw new DraftConflictError(`Device name "${nextName}" already exists`);
             }
           }
@@ -1526,21 +1653,47 @@ export async function publishBatchOperations(
           const nextEnabled =
             typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled;
 
-          await applyMutationOp(tx, {
-            kind: 'device.patch',
-            id: targetId,
-            patch: {
-              mac: nextMac,
+          deviceIdsByMac.delete(existing.mac);
+          deviceIdsByLowerName.delete(existing.name.toLowerCase());
+          const updated: DeviceSnapshotRecord = {
+            ...existing,
+            mac: nextMac,
+            name: nextName,
+            enabled: nextEnabled,
+            groupId: nextGroupId,
+            updatedAt: now,
+          };
+          devicesById.set(targetId, updated);
+          deviceIdsByMac.set(nextMac, targetId);
+          deviceIdsByLowerName.set(nextName.toLowerCase(), targetId);
+
+          if (pendingNewDevices.has(targetId)) {
+            pendingNewDevices.set(targetId, updated);
+          } else {
+            if (nextGroupId && pendingNewGroups.has(nextGroupId)) {
+              await flushPendingGroups();
+            }
+            await applyMutationOp(tx, {
+              kind: 'device.patch',
+              id: targetId,
+              patch: {
+                mac: nextMac,
+                name: nextName,
+                enabled: nextEnabled,
+                groupId: nextGroupId,
+              },
+            });
+          }
+          pendingAuditLogs.push({
+            action: 'device.update',
+            targetType: 'Device',
+            targetId,
+            details: {
               name: nextName,
+              mac: nextMac,
               enabled: nextEnabled,
               groupId: nextGroupId,
             },
-          });
-          await writeAuditLog(tx, account, 'device.update', 'Device', targetId, {
-            name: nextName,
-            mac: nextMac,
-            enabled: nextEnabled,
-            groupId: nextGroupId,
           });
           break;
         }
@@ -1551,7 +1704,7 @@ export async function publishBatchOperations(
           if (!targetId) {
             throw new DraftValidationError('Device ID is required for device.delete', 400);
           }
-          const existing = await getDeviceById(tx, targetId);
+          const existing = devicesById.get(targetId);
           if (!existing) {
             throw new DraftConflictError(
               'A device you removed no longer exists on the server.'
@@ -1560,10 +1713,22 @@ export async function publishBatchOperations(
           if (!canManageGroup(account, existing.groupId)) {
             throw new DraftPermissionError('MANAGE permission required to remove this device');
           }
-          await applyMutationOp(tx, { kind: 'device.delete', id: targetId });
-          await writeAuditLog(tx, account, 'device.delete', 'Device', targetId, {
-            name: existing.name,
-            mac: existing.mac,
+          devicesById.delete(targetId);
+          deviceIdsByMac.delete(existing.mac);
+          deviceIdsByLowerName.delete(existing.name.toLowerCase());
+          if (pendingNewDevices.has(targetId)) {
+            pendingNewDevices.delete(targetId);
+          } else {
+            await applyMutationOp(tx, { kind: 'device.delete', id: targetId });
+          }
+          pendingAuditLogs.push({
+            action: 'device.delete',
+            targetType: 'Device',
+            targetId,
+            details: {
+              name: existing.name,
+              mac: existing.mac,
+            },
           });
           break;
         }
@@ -1731,11 +1896,16 @@ export async function publishBatchOperations(
             forwardPatch.allowAllMode !== undefined
           ) {
             await applyMutationOp(tx, { kind: 'settings.patch', patch: forwardPatch });
-            await writeAuditLog(tx, account, 'settings.update', 'RouterSettings', '1', {
-              allowAllMode: forwardPatch.allowAllMode,
-              allowAllUntil: forwardPatch.allowAllUntil ?? null,
-              allowAllSetByRole: forwardPatch.allowAllSetByRole ?? null,
-              templateChanged: forwardPatch.baseFirewallTemplate !== undefined,
+            pendingAuditLogs.push({
+              action: 'settings.update',
+              targetType: 'RouterSettings',
+              targetId: '1',
+              details: {
+                allowAllMode: forwardPatch.allowAllMode,
+                allowAllUntil: forwardPatch.allowAllUntil ?? null,
+                allowAllSetByRole: forwardPatch.allowAllSetByRole ?? null,
+                templateChanged: forwardPatch.baseFirewallTemplate !== undefined,
+              },
             });
           }
           break;
@@ -1748,6 +1918,10 @@ export async function publishBatchOperations(
           );
       }
     }
+
+    await flushPendingGroups();
+    await flushPendingDevices();
+    await writeAuditLogsBatch(tx, account, pendingAuditLogs);
 
     const afterSettings = await getRouterSettings(tx, { bypassCache: true });
     const allowAllChanged =
