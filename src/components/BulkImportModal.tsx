@@ -1,18 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
-import { canManageGroup, isAdmin } from '../lib/rbac';
-import type { Account, BulkImportParsedLine, Group } from '../lib/types';
+import { newLocalId } from '../lib/local-draft';
+import { canManageGroup, formatDuplicateResult, isAdmin } from '../lib/rbac';
+import type {
+  Account,
+  BulkImportParsedLine,
+  ClientPublishOp,
+  Device,
+  DuplicateFieldStatus,
+  Group,
+} from '../lib/types';
 import { useDialogA11y } from '../lib/ui-hooks';
+import { parseBulkImportLines } from '../lib/validators';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface BulkImportModalProps {
   open: boolean;
   groups: Group[];
+  existingDevices?: Device[];
   account: Account;
   defaultGroupId?: string | null;
   onClose: () => void;
-  onImported: (message: string) => Promise<void>;
+  onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
+  onImported: (message: string) => void;
 }
 
 const SAMPLE_LINES = `AA:BB:CC:DD:EE:01 Living Room TV
@@ -21,9 +32,11 @@ AA-BB-CC-DD-EE-02 Office Printer`;
 export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   open,
   groups,
+  existingDevices = [],
   account,
   defaultGroupId = null,
   onClose,
+  onStageAction,
   onImported,
 }) => {
   const admin = isAdmin(account);
@@ -59,6 +72,121 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
 
   const validCount = report ? report.filter((r) => r.status === 'valid').length : 0;
 
+  const buildDuplicateReport = async (): Promise<BulkImportParsedLine[]> => {
+    const parsedRows = parseBulkImportLines(text);
+    const macMap = new Map(existingDevices.map((d) => [d.mac, d]));
+    const nameMap = new Map(existingDevices.map((d) => [d.name.toLowerCase(), d]));
+
+    let hiddenMacs: Record<string, DuplicateFieldStatus> = {};
+    let hiddenNames: Record<string, DuplicateFieldStatus> = {};
+
+    if (!admin) {
+      const candidateMacs = parsedRows
+        .filter((r) => !r.error && r.mac && !macMap.has(r.mac))
+        .map((r) => r.mac!);
+      const candidateNames = parsedRows
+        .filter((r) => !r.error && r.name && !nameMap.has(r.name.toLowerCase()))
+        .map((r) => r.name);
+      if (candidateMacs.length > 0 || candidateNames.length > 0) {
+        const res = await api.checkDuplicate({
+          macs: candidateMacs,
+          names: candidateNames,
+        });
+        hiddenMacs = res.existingMacs ?? {};
+        hiddenNames = res.existingNames ?? {};
+      }
+    }
+
+    return parsedRows.map((row) => {
+      if (row.error) {
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: row.duplicateInBatch ? ('duplicate_in_batch' as const) : ('invalid' as const),
+          reason: row.error,
+        };
+      }
+
+      const localMac = row.mac ? macMap.get(row.mac) : undefined;
+      if (localMac) {
+        const formatted = formatDuplicateResult(
+          account,
+          {
+            id: localMac.id,
+            name: localMac.name,
+            groupId: localMac.groupId,
+            groupName: localMac.groupName ?? null,
+          },
+          ''
+        );
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: 'duplicate_in_db' as const,
+          reason: `MAC ${formatted.message}`,
+        };
+      }
+
+      const hiddenMac = row.mac ? hiddenMacs[row.mac] : undefined;
+      if (hiddenMac?.hidden) {
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: 'duplicate_in_db' as const,
+          reason: `MAC ${hiddenMac.message}`,
+        };
+      }
+
+      const localName = nameMap.get(row.name.toLowerCase());
+      if (localName) {
+        const formatted = formatDuplicateResult(
+          account,
+          {
+            id: localName.id,
+            name: localName.name,
+            groupId: localName.groupId,
+            groupName: localName.groupName ?? null,
+          },
+          ''
+        );
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: 'duplicate_in_db' as const,
+          reason: `Name ${formatted.message}`,
+        };
+      }
+
+      const hiddenName = hiddenNames[row.name.toLowerCase()];
+      if (hiddenName?.hidden) {
+        return {
+          lineNumber: row.lineNumber,
+          raw: row.raw,
+          mac: row.mac,
+          name: row.name,
+          status: 'duplicate_in_db' as const,
+          reason: `Name ${hiddenName.message}`,
+        };
+      }
+
+      return {
+        lineNumber: row.lineNumber,
+        raw: row.raw,
+        mac: row.mac,
+        name: row.name,
+        status: 'valid' as const,
+      };
+    });
+  };
+
   const handleValidate = async () => {
     setError(null);
     if (!text.trim()) {
@@ -67,13 +195,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
     }
     setLoading(true);
     try {
-      const res = await api.bulkImportDevices({
-        text,
-        groupId: groupId || null,
-        enabled,
-        dryRun: true,
-      });
-      setReport(res.report);
+      const nextReport = await buildDuplicateReport();
+      setReport(nextReport);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Validation failed');
     } finally {
@@ -85,23 +208,33 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
     setError(null);
     setLoading(true);
     try {
-      const res = await api.bulkImportDevices({
-        text,
-        groupId: groupId || null,
-        enabled,
-        dryRun: false,
-      });
-      setReport(res.report);
-      if (res.importedCount > 0) {
-        await onImported(
-          `Imported ${res.importedCount} device${res.importedCount === 1 ? '' : 's'}${
-            res.skippedCount > 0 ? ` (${res.skippedCount} skipped)` : ''
-          }`
-        );
-        onClose();
-      } else {
+      const nextReport = report ?? (await buildDuplicateReport());
+      setReport(nextReport);
+      const validRows = nextReport.filter((r) => r.status === 'valid' && r.mac);
+      if (validRows.length === 0) {
         setError('No valid unique devices to import.');
+        return;
       }
+      const targetGroupId = groupId || null;
+      const ops: ClientPublishOp[] = validRows.map((row) => ({
+        kind: 'device.create',
+        clientId: newLocalId('local_dev'),
+        mac: row.mac!,
+        name: row.name,
+        enabled,
+        groupId: targetGroupId,
+      }));
+      onStageAction(
+        `Bulk imported ${validRows.length} device${validRows.length === 1 ? '' : 's'}`,
+        ops
+      );
+      const skipped = nextReport.length - validRows.length;
+      onImported(
+        `Staged ${validRows.length} device${validRows.length === 1 ? '' : 's'} locally${
+          skipped > 0 ? ` (${skipped} skipped)` : ''
+        }`
+      );
+      onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Import failed');
     } finally {
@@ -202,6 +335,12 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
               className="w-full rounded-xl border border-hairline-strong bg-canvas p-3 font-mono text-xs text-ink placeholder:text-ink-subtle leading-relaxed focus:border-brand"
             />
           </div>
+
+          {loading && (
+            <p role="status" className="text-xs text-ink-muted">
+              Checking for duplicates…
+            </p>
+          )}
 
           {error && (
             <div role="alert" className="rounded-xl border border-status-err/30 bg-status-err/5 px-3.5 py-2.5 text-xs text-status-err">

@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { Pencil, Plus, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { api, ApiError } from '../lib/api-client';
-import type { Account, DraftStateSummary, Group, RouterSettings } from '../lib/types';
+import type { Account, ClientPublishOp, Group, RouterSettings } from '../lib/types';
 import { useDialogA11y, useIsMobile } from '../lib/ui-hooks';
 
 const AccountModal = lazy(() =>
@@ -17,13 +17,10 @@ function formatRoleLabel(role: Account['role']): string {
 
 interface SettingsPageProps {
   currentAccount: Account;
-  initialData: {
-    accounts: Account[];
-    groups: Group[];
-    settings: RouterSettings;
-    draftState: DraftStateSummary;
-  };
-  onDraftStateChange: (next: DraftStateSummary) => void;
+  accounts: Account[];
+  groups: Group[];
+  settings: RouterSettings;
+  onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
   onInvalidate: () => Promise<void>;
 }
@@ -54,22 +51,15 @@ function summarizeGroupAccess(acc: Account, groupNameMap: Map<string, string>): 
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   currentAccount,
-  initialData,
-  onDraftStateChange,
+  accounts: initialAccounts,
+  groups,
+  settings,
+  onStageAction,
   onNotify,
   onInvalidate,
 }) => {
-  const [accounts, setAccounts] = useState<Account[]>(initialData.accounts);
-  const [groups, setGroups] = useState<Group[]>(initialData.groups);
-  const [settings, setSettings] = useState<RouterSettings>(initialData.settings);
-  const [templateDraft, setTemplateDraft] = useState(
-    initialData.settings.baseFirewallTemplate
-  );
-  const [savingSettings, setSavingSettings] = useState(false);
-  const draftStateRef = useRef<DraftStateSummary>(initialData.draftState);
-  const allowAllPendingRef = useRef(0);
-  const allowAllSeqRef = useRef(0);
-  const allowAllQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [accounts, setAccounts] = useState<Account[]>(initialAccounts);
+  const [templateDraft, setTemplateDraft] = useState(settings.baseFirewallTemplate);
 
   const [accountSearch, setAccountSearch] = useState('');
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -87,14 +77,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
 
   useEffect(() => {
-    setAccounts(initialData.accounts);
-    setGroups(initialData.groups);
-    if (allowAllPendingRef.current === 0) {
-      setSettings(initialData.settings);
-      setTemplateDraft(initialData.settings.baseFirewallTemplate);
-      draftStateRef.current = initialData.draftState;
-    }
-  }, [initialData]);
+    setAccounts(initialAccounts);
+  }, [initialAccounts]);
+
+  useEffect(() => {
+    setTemplateDraft(settings.baseFirewallTemplate);
+  }, [settings.baseFirewallTemplate]);
 
   useDialogA11y(
     Boolean(accountPendingDelete),
@@ -122,55 +110,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [accounts, accountSearch]);
 
   const handleToggleAllowAll = (nextAllowAll: boolean) => {
-    const seq = ++allowAllSeqRef.current;
-    allowAllPendingRef.current += 1;
-
-    setSettings((curr) => ({ ...curr, allowAllMode: nextAllowAll }));
-    const optimisticDraft = { ...draftStateRef.current, allowAllMode: nextAllowAll };
-    draftStateRef.current = optimisticDraft;
-    onDraftStateChange(optimisticDraft);
-
-    allowAllQueueRef.current = allowAllQueueRef.current
-      .catch(() => {})
-      .then(async () => {
-        try {
-          const res = await api.updateAdminSettings({ allowAllMode: nextAllowAll });
-          if (allowAllSeqRef.current === seq) {
-            setSettings(res.settings);
-            draftStateRef.current = res.draftState;
-            onDraftStateChange(res.draftState);
-            onNotify(`Allow All Mode ${nextAllowAll ? 'enabled' : 'disabled'}`);
-          }
-        } catch (err) {
-          if (allowAllSeqRef.current === seq) {
-            setSettings((curr) => ({ ...curr, allowAllMode: !nextAllowAll }));
-            const revertedDraft = { ...draftStateRef.current, allowAllMode: !nextAllowAll };
-            draftStateRef.current = revertedDraft;
-            onDraftStateChange(revertedDraft);
-            onNotify(
-              err instanceof ApiError ? err.message : 'Failed to update Allow All Mode',
-              'error'
-            );
-          }
-        } finally {
-          allowAllPendingRef.current = Math.max(0, allowAllPendingRef.current - 1);
-        }
-      });
+    onStageAction(
+      `${nextAllowAll ? 'Enabled' : 'Disabled'} Allow All Mode`,
+      [{ kind: 'settings.update', patch: { allowAllMode: nextAllowAll } }]
+    );
+    onNotify(`Allow All Mode ${nextAllowAll ? 'enabled' : 'disabled'} locally`);
   };
 
-  const handleSaveTemplate = async () => {
-    setSavingSettings(true);
-    try {
-      const res = await api.updateAdminSettings({ baseFirewallTemplate: templateDraft });
-      setSettings(res.settings);
-      draftStateRef.current = res.draftState;
-      onDraftStateChange(res.draftState);
-      onNotify('Saved firewall template');
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Failed to save template', 'error');
-    } finally {
-      setSavingSettings(false);
+  const handleSaveTemplate = () => {
+    if (!templateDraft.trim() || !templateDraft.includes('config ')) {
+      onNotify('Base Firewall Template must contain valid OpenWrt UCI directives', 'error');
+      return;
     }
+    onStageAction('Updated Base Firewall Template', [
+      { kind: 'settings.update', patch: { baseFirewallTemplate: templateDraft } },
+    ]);
+    onNotify('Saved firewall template locally');
   };
 
   const handleConfirmDeleteAccount = async () => {
@@ -435,8 +390,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
             <button
               type="button"
-              disabled={!templateDirty || savingSettings}
-              onClick={() => void handleSaveTemplate()}
+              disabled={!templateDirty}
+              onClick={handleSaveTemplate}
               className="flex-1 sm:flex-none h-10 sm:h-8 px-3.5 rounded-xl bg-accent text-on-accent text-xs font-semibold hover:bg-accent-hover disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Save className="h-3.5 w-3.5" aria-hidden="true" />

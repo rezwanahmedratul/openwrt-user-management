@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { api } from '../../lib/api-client';
 import {
@@ -46,15 +47,36 @@ function SettingsSkeleton() {
 
 function SettingsRouteComponent() {
   const data = Route.useLoaderData();
-  const { account, setDraftState, notify, invalidateRoutes } = useAppContext();
+  const { account, mergedState, ingestServerBase, stageDraftAction, notify, invalidateRoutes } =
+    useAppContext();
+
+  useEffect(() => {
+    ingestServerBase({
+      settings: data.settings,
+      groups: mergedState.devicesLoaded ? undefined : data.groups,
+      latestPublishedVersion: data.draftState.latestPublishedVersion,
+      latestPublishedHash: data.draftState.latestPublishedHash,
+      routerAppliedVersion: data.draftState.routerAppliedVersion,
+      routerOnline: data.draftState.routerOnline,
+      serverAllowAllMode: data.settings.allowAllMode,
+    });
+  }, [data, ingestServerBase, mergedState.devicesLoaded]);
 
   if (!account) return null;
+
+  const effectiveSettings = mergedState.settings ?? data.settings;
+  const effectiveGroups =
+    mergedState.groups.length > 0 || mergedState.hasAnyLocalEdits
+      ? mergedState.groups
+      : data.groups;
 
   return (
     <SettingsPage
       currentAccount={account}
-      initialData={data}
-      onDraftStateChange={setDraftState}
+      accounts={data.accounts}
+      groups={effectiveGroups}
+      settings={effectiveSettings}
+      onStageAction={stageDraftAction}
       onNotify={notify}
       onInvalidate={invalidateRoutes}
     />

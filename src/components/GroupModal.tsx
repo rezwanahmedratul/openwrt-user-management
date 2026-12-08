@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { api, ApiError } from '../lib/api-client';
-import type { Group, Weekday } from '../lib/types';
+import { newLocalId } from '../lib/local-draft';
+import type { ClientPublishOp, Group, Weekday } from '../lib/types';
 import { useDialogA11y } from '../lib/ui-hooks';
 import { ALL_WEEKDAYS, validateGroupSchedule } from '../lib/validators';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -9,16 +9,20 @@ import { ToggleSwitch } from './ToggleSwitch';
 interface GroupModalProps {
   open: boolean;
   group: Group | null;
+  existingGroups?: Group[];
   canDelete: boolean;
   onClose: () => void;
-  onSaved: (message: string) => Promise<void>;
+  onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
+  onSaved: (message: string) => void;
 }
 
 export const GroupModal: React.FC<GroupModalProps> = ({
   open,
   group,
+  existingGroups = [],
   canDelete,
   onClose,
+  onStageAction,
   onSaved,
 }) => {
   const [name, setName] = useState('');
@@ -80,11 +84,19 @@ export const GroupModal: React.FC<GroupModalProps> = ({
     startDate || stopDate || startTime || stopTime || weekdays.length > 0
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
       setError('Group name is required.');
+      return;
+    }
+    const dup = existingGroups.find(
+      (g) => g.id !== group?.id && g.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (dup) {
+      setError(`Group "${trimmedName}" already exists.`);
       return;
     }
     const scheduleCheck = validateGroupSchedule({
@@ -102,7 +114,7 @@ export const GroupModal: React.FC<GroupModalProps> = ({
     setSubmitting(true);
     try {
       const payload = {
-        name: name.trim(),
+        name: trimmedName,
         description: description.trim(),
         enabled,
         startDate: startDate.trim() || null,
@@ -112,30 +124,34 @@ export const GroupModal: React.FC<GroupModalProps> = ({
         weekdays,
       };
       if (group) {
-        await api.updateGroup(group.id, payload);
-        await onSaved(`Updated ${payload.name}`);
+        onStageAction(`Updated group ${payload.name}`, [
+          { kind: 'group.update', id: group.id, patch: payload },
+        ]);
+        onSaved(`Updated ${payload.name} locally`);
       } else {
-        await api.createGroup(payload);
-        await onSaved(`Created ${payload.name}`);
+        onStageAction(`Created group ${payload.name}`, [
+          {
+            kind: 'group.create',
+            clientId: newLocalId('local_grp'),
+            ...payload,
+          },
+        ]);
+        onSaved(`Created ${payload.name} locally`);
       }
       onClose();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to save group');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!group) return;
     setSubmitting(true);
     setError(null);
     try {
-      await api.deleteGroup(group.id);
-      await onSaved(`Deleted ${group.name}`);
+      onStageAction(`Deleted group ${group.name}`, [{ kind: 'group.delete', id: group.id }]);
+      onSaved(`Deleted ${group.name} locally`);
       onClose();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to delete group');
     } finally {
       setSubmitting(false);
     }

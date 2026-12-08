@@ -11,8 +11,22 @@ import React, {
 import { redirect, useRouter } from '@tanstack/react-router';
 import { api, ApiError, getLastMutationAt, setAuthToken } from './api-client';
 import { clearClientCache, subscribeCacheRevalidation } from './client-cache';
+import {
+  buildMergedLocalState,
+  createEmptyBaseState,
+  createLocalDraftAction,
+  type LocalDraftAction,
+  type LocalDraftBaseState,
+  type MergedLocalState,
+  normalizePublishOpsForRequest,
+} from './local-draft';
 import { cancelIdleWarmup, startIdleWarmup } from './prefetch';
-import type { Account, DraftStateSummary } from './types';
+import type {
+  Account,
+  ClientPublishOp,
+  DraftActionListItem,
+  DraftStateSummary,
+} from './types';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -266,6 +280,9 @@ function readInitialTheme(): ThemeMode {
 export interface AppContextValue {
   account: Account | null;
   draftState: DraftStateSummary;
+  draftActions: DraftActionListItem[];
+  mergedState: MergedLocalState;
+  hasAnyLocalEdits: boolean;
   databaseConfigured: boolean;
   booted: boolean;
   theme: ThemeMode;
@@ -276,6 +293,9 @@ export interface AppContextValue {
   dismissToast: () => void;
   busyAction: 'undo' | 'redo' | 'publish' | 'apply' | null;
   setDraftState: (next: DraftStateSummary) => void;
+  ingestServerBase: (partial: Partial<LocalDraftBaseState>) => void;
+  stageDraftAction: (summary: string, ops: ClientPublishOp[]) => void;
+  onDiscardDraft: () => void;
   onAuthenticated: (account: Account, draftState: DraftStateSummary) => Promise<void>;
   onSignOut: () => Promise<void>;
   onSignOutAll: () => Promise<void>;
@@ -299,8 +319,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme);
   const [toast, setToast] = useState<{ kind: 'info' | 'error'; message: string } | null>(null);
   const [busyAction, setBusyAction] = useState<'undo' | 'redo' | 'publish' | 'apply' | null>(null);
+  const [baseState, setBaseState] = useState<LocalDraftBaseState>(() => createEmptyBaseState());
+  const [draftLog, setDraftLog] = useState<{ history: LocalDraftAction[]; cursor: number }>({
+    history: [],
+    cursor: 0,
+  });
   const toastTimerRef = useRef<number | null>(null);
   const lastFocusRevalidateRef = useRef<number>(0);
+
+  const serverDraftSummary = session.draftState ?? DEFAULT_DRAFT_STATE;
+  const effectiveBaseState = useMemo<LocalDraftBaseState>(() => {
+    return {
+      ...baseState,
+      latestPublishedVersion:
+        baseState.latestPublishedVersion || serverDraftSummary.latestPublishedVersion,
+      latestPublishedHash:
+        baseState.latestPublishedHash ?? serverDraftSummary.latestPublishedHash,
+      routerAppliedVersion:
+        baseState.routerAppliedVersion ?? serverDraftSummary.routerAppliedVersion,
+      routerOnline: baseState.dashboard
+        ? baseState.routerOnline
+        : serverDraftSummary.routerOnline,
+      serverAllowAllMode: baseState.settings
+        ? baseState.settings.allowAllMode
+        : serverDraftSummary.allowAllMode,
+    };
+  }, [baseState, serverDraftSummary]);
+
+  const mergedState = useMemo(
+    () => buildMergedLocalState(effectiveBaseState, draftLog.history, draftLog.cursor),
+    [effectiveBaseState, draftLog]
+  );
+
+  const effectiveDraftState = useMemo<DraftStateSummary>(() => {
+    if (draftLog.history.length === 0) {
+      return {
+        ...serverDraftSummary,
+        hasUnpublishedChanges: false,
+        canUndo: false,
+        canRedo: false,
+        undoSummary: null,
+        redoSummary: null,
+        undoBlockedReason: null,
+        redoBlockedReason: null,
+        pendingActionCount: 0,
+      };
+    }
+    return mergedState.draftState;
+  }, [draftLog.history.length, mergedState.draftState, serverDraftSummary]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -410,12 +476,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateDraftStateSnapshot(next);
   }, []);
 
+  const ingestServerBase = useCallback((partial: Partial<LocalDraftBaseState>) => {
+    setBaseState((prev) => {
+      const next: LocalDraftBaseState = { ...prev, ...partial };
+      if (
+        prev.groups === next.groups &&
+        prev.devices === next.devices &&
+        prev.devicesLoaded === next.devicesLoaded &&
+        prev.settings === next.settings &&
+        prev.dashboard === next.dashboard &&
+        prev.published === next.published &&
+        prev.latestPublishedVersion === next.latestPublishedVersion &&
+        prev.latestPublishedHash === next.latestPublishedHash &&
+        prev.routerAppliedVersion === next.routerAppliedVersion &&
+        prev.routerOnline === next.routerOnline &&
+        prev.serverAllowAllMode === next.serverAllowAllMode
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  const stageDraftAction = useCallback(
+    (summary: string, ops: ClientPublishOp[]) => {
+      if (ops.length === 0) return;
+      const actorName = sessionSnapshot.account?.name ?? 'Operator';
+      const action = createLocalDraftAction(summary, actorName, ops);
+      setDraftLog((prev) => {
+        const nextHistory = [...prev.history.slice(0, prev.cursor), action];
+        return { history: nextHistory, cursor: nextHistory.length };
+      });
+    },
+    []
+  );
+
+  const onDiscardDraft = useCallback(() => {
+    setDraftLog({ history: [], cursor: 0 });
+    notify('Discarded local unpublished changes');
+  }, [notify]);
+
   const invalidateRoutes = useCallback(async () => {
     await router.invalidate();
   }, [router]);
 
   const onAuthenticated = useCallback(
     async (account: Account, draftState: DraftStateSummary) => {
+      setBaseState(createEmptyBaseState());
+      setDraftLog({ history: [], cursor: 0 });
       setAuthenticatedSession(account, draftState);
       router.clearCache();
       await router.navigate({ to: '/', replace: true });
@@ -431,6 +539,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Clear local session regardless of network outcome
       }
       void import('./firebase').then((m) => m.signOutFirebase()).catch(() => undefined);
+      setBaseState(createEmptyBaseState());
+      setDraftLog({ history: [], cursor: 0 });
       setAuthToken(null);
       clearAuthenticatedSession();
       router.clearCache();
@@ -444,37 +554,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const onSignOutAll = useCallback(() => finishSignOut(() => api.logoutAll()), [finishSignOut]);
 
   const onUndo = useCallback(async () => {
-    setBusyAction('undo');
-    try {
-      const res = await api.undoDraft();
-      updateDraftStateSnapshot(res.draftState);
-      notify(`Undid: ${res.action.summary}`);
-      await router.invalidate();
-    } catch (err) {
-      notify(err instanceof ApiError ? err.message : 'Unable to undo', 'error');
-    } finally {
-      setBusyAction(null);
-    }
-  }, [notify, router]);
+    setDraftLog((prev) => {
+      if (prev.cursor <= 0) return prev;
+      const target = prev.history[prev.cursor - 1];
+      notify(`Undid: ${target.summary}`);
+      return { ...prev, cursor: prev.cursor - 1 };
+    });
+  }, [notify]);
 
   const onRedo = useCallback(async () => {
-    setBusyAction('redo');
-    try {
-      const res = await api.redoDraft();
-      updateDraftStateSnapshot(res.draftState);
-      notify(`Redid: ${res.action.summary}`);
-      await router.invalidate();
-    } catch (err) {
-      notify(err instanceof ApiError ? err.message : 'Unable to redo', 'error');
-    } finally {
-      setBusyAction(null);
-    }
-  }, [notify, router]);
+    setDraftLog((prev) => {
+      if (prev.cursor >= prev.history.length) return prev;
+      const target = prev.history[prev.cursor];
+      notify(`Redid: ${target.summary}`);
+      return { ...prev, cursor: prev.cursor + 1 };
+    });
+  }, [notify]);
 
   const onPublish = useCallback(async () => {
+    const opsToSend = normalizePublishOpsForRequest(mergedState.activeOps);
+    if (opsToSend.length === 0) {
+      notify('No changes to publish', 'error');
+      return;
+    }
     setBusyAction('publish');
     try {
-      const res = await api.publishDraft();
+      const res = await api.publishDraft(opsToSend);
+      setDraftLog({ history: [], cursor: 0 });
       updateDraftStateSnapshot(res.draftState);
       notify(`Published v${res.published.version}`);
       await router.invalidate();
@@ -483,13 +589,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setBusyAction(null);
     }
-  }, [notify, router]);
+  }, [mergedState.activeOps, notify, router]);
 
   const onApplyConfigVersion = useCallback(
     async (version: number) => {
       setBusyAction('apply');
       try {
         const res = await api.applyConfigVersion(version);
+        setDraftLog({ history: [], cursor: 0 });
         updateDraftStateSnapshot(res.draftState);
         notify(`Applied v${res.restoredFromVersion} as v${res.published.version}`);
         await router.invalidate();
@@ -532,14 +639,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const key = event.key.toLowerCase();
-      const draft = session.draftState ?? DEFAULT_DRAFT_STATE;
 
       if (key === 'z' && !event.shiftKey) {
-        if (!draft.canUndo) return;
+        if (!effectiveDraftState.canUndo) return;
         event.preventDefault();
         void onUndo();
       } else if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey && !event.metaKey)) {
-        if (!draft.canRedo) return;
+        if (!effectiveDraftState.canRedo) return;
         event.preventDefault();
         void onRedo();
       }
@@ -547,12 +653,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [busyAction, onRedo, onUndo, session.account, session.draftState]);
+  }, [busyAction, effectiveDraftState.canRedo, effectiveDraftState.canUndo, onRedo, onUndo, session.account]);
 
   const value = useMemo<AppContextValue>(
     () => ({
       account: session.account,
-      draftState: session.draftState ?? DEFAULT_DRAFT_STATE,
+      draftState: effectiveDraftState,
+      draftActions: mergedState.draftActions,
+      mergedState,
+      hasAnyLocalEdits: mergedState.hasAnyLocalEdits,
       databaseConfigured: session.databaseConfigured,
       booted: session.booted,
       theme,
@@ -563,6 +672,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dismissToast,
       busyAction,
       setDraftState,
+      ingestServerBase,
+      stageDraftAction,
+      onDiscardDraft,
       onAuthenticated,
       onSignOut,
       onSignOutAll,
@@ -575,10 +687,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [
       busyAction,
       dismissToast,
+      effectiveDraftState,
+      ingestServerBase,
       invalidateRoutes,
+      mergedState,
       notify,
       onApplyConfigVersion,
       onAuthenticated,
+      onDiscardDraft,
       onPublish,
       onRedo,
       onSignOut,
@@ -587,9 +703,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       session.account,
       session.booted,
       session.databaseConfigured,
-      session.draftState,
       setDraftState,
       setTheme,
+      stageDraftAction,
       theme,
       toast,
       toggleTheme,

@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Moon,
   Redo2,
+  RotateCcw,
   Router,
   ScrollText,
   Settings,
@@ -19,9 +20,8 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { api, ApiError } from '../lib/api-client';
 import { formatRelativeTime } from '../lib/format';
-import { prefetchDraftActions, prefetchMoreRoutes } from '../lib/prefetch';
+import { prefetchMoreRoutes } from '../lib/prefetch';
 import { canPublish, isAdmin } from '../lib/rbac';
 import { useDialogA11y } from '../lib/ui-hooks';
 import type { Account, DraftActionListItem, DraftStateSummary } from '../lib/types';
@@ -56,10 +56,13 @@ const NAV_ITEMS: NavItem[] = [
 interface AppShellProps {
   account: Account;
   draftState: DraftStateSummary;
+  draftActions: DraftActionListItem[];
+  hasAnyLocalEdits: boolean;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onUndo: () => Promise<void>;
   onRedo: () => Promise<void>;
+  onDiscardDraft: () => void;
   onPublish: () => Promise<void>;
   busyAction: 'undo' | 'redo' | 'publish' | 'apply' | null;
   toast: { kind: 'info' | 'error'; message: string } | null;
@@ -87,10 +90,13 @@ function isRouteActive(pathname: string, to: RoutePath): boolean {
 export const AppShell: React.FC<AppShellProps> = ({
   account,
   draftState,
+  draftActions,
+  hasAnyLocalEdits,
   theme,
   onToggleTheme,
   onUndo,
   onRedo,
+  onDiscardDraft,
   onPublish,
   busyAction,
   toast,
@@ -99,47 +105,31 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [draftDrawerOpen, setDraftDrawerOpen] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [draftActions, setDraftActions] = useState<DraftActionListItem[]>([]);
-  const [loadingDraftActions, setLoadingDraftActions] = useState(false);
-  const [draftDrawerError, setDraftDrawerError] = useState<string | null>(null);
   const moreSheetRef = useRef<HTMLDivElement>(null);
   const draftDrawerRef = useRef<HTMLDivElement>(null);
   const closeMoreSheet = useCallback(() => setMoreSheetOpen(false), []);
-  const closeDraftDrawer = useCallback(() => setDraftDrawerOpen(false), []);
+  const closeDraftDrawer = useCallback(() => {
+    setDraftDrawerOpen(false);
+    setConfirmDiscard(false);
+  }, []);
   useDialogA11y(moreSheetOpen, closeMoreSheet, moreSheetRef);
   useDialogA11y(draftDrawerOpen, closeDraftDrawer, draftDrawerRef);
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
-  const loadDraftActions = async () => {
-    setLoadingDraftActions(true);
-    setDraftDrawerError(null);
-    try {
-      const res = await api.getDraftActions();
-      setDraftActions(res.actions);
-    } catch (err) {
-      setDraftDrawerError(
-        err instanceof ApiError ? err.message : 'Unable to load draft history'
-      );
-    } finally {
-      setLoadingDraftActions(false);
-    }
-  };
-
   const openDraftDrawer = () => {
+    setConfirmDiscard(false);
     setDraftDrawerOpen(true);
-    void loadDraftActions();
   };
 
   const handleDrawerUndo = async () => {
     await onUndo();
-    await loadDraftActions();
   };
 
   const handleDrawerRedo = async () => {
     await onRedo();
-    await loadDraftActions();
   };
 
   const admin = isAdmin(account);
@@ -173,7 +163,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     draftState.canUndo ||
     draftState.canRedo ||
     draftState.pendingActionCount > 0 ||
-    draftState.hasUnpublishedChanges;
+    draftState.hasUnpublishedChanges ||
+    hasAnyLocalEdits;
 
   const undoTitle = draftState.undoBlockedReason
     ? draftState.undoBlockedReason
@@ -451,10 +442,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <button
                   type="button"
                   onClick={openDraftDrawer}
-                  onMouseEnter={() => prefetchDraftActions()}
-                  onFocus={() => prefetchDraftActions()}
-                  onTouchStart={() => prefetchDraftActions()}
-                  title="View draft history"
+                  title="View local changes"
                   aria-label="View draft action history"
                   className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0 tabular-nums"
                 >
@@ -508,10 +496,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <button
                   type="button"
                   onClick={openDraftDrawer}
-                  onMouseEnter={() => prefetchDraftActions()}
-                  onFocus={() => prefetchDraftActions()}
-                  onTouchStart={() => prefetchDraftActions()}
-                  title="View draft history"
+                  title="View local changes"
                   aria-label="View draft action history"
                   className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-canvas text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-95 transition-all shrink-0"
                 >
@@ -590,14 +575,14 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold text-ink">Draft History</h2>
+                  <h2 className="text-sm font-semibold text-ink">Local Changes</h2>
                   <p className="text-xs text-ink-subtle tabular-nums mt-0.5">
-                    {draftState.pendingActionCount} pending · Cleared on Publish
+                    {draftState.pendingActionCount} pending · Kept in memory until Publish
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDraftDrawerOpen(false)}
+                  onClick={closeDraftDrawer}
                   aria-label="Close draft history"
                   className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover"
                 >
@@ -606,13 +591,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               </div>
 
               <div className="flex-1 overflow-y-auto divide-y divide-hairline">
-                {loadingDraftActions ? (
-                  <div className="p-6 text-xs text-ink-muted">Loading draft history…</div>
-                ) : draftDrawerError ? (
-                  <div className="p-6 text-xs text-status-err">{draftDrawerError}</div>
-                ) : draftActions.length === 0 ? (
+                {draftActions.length === 0 ? (
                   <div className="p-6 text-xs text-ink-muted">
-                    No visible unpublished draft actions.
+                    No unpublished local changes.
                   </div>
                 ) : (
                   draftActions.map((item) => (
@@ -631,61 +612,96 @@ export const AppShell: React.FC<AppShellProps> = ({
                           {item.summary}
                         </span>
                         <span className="text-[11px] font-medium text-ink-subtle shrink-0">
-                          {item.undone ? 'Undone' : 'Pending'}
+                          {item.undone ? 'Undone' : 'Staged locally'}
                         </span>
                       </div>
                       <div className="text-[11px] text-ink-subtle flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                        <span>{item.actorName ?? item.actorLabel ?? 'Deleted account'}</span>
+                        <span>{item.actorName ?? item.actorLabel ?? 'Operator'}</span>
                         <span aria-hidden="true">·</span>
                         <span>{formatRelativeTime(item.createdAt)}</span>
                       </div>
-                      {item.blockedReason && (
-                        <div className="text-[11px] text-status-warn pt-0.5">
-                          {item.blockedReason}
-                        </div>
-                      )}
                     </div>
                   ))
                 )}
               </div>
 
-              <div className="px-5 py-3.5 border-t border-hairline bg-surface-2/40 flex items-center justify-between gap-2 pb-safe-sheet sm:pb-3.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!draftState.canUndo || busyAction !== null}
-                    onClick={() => void handleDrawerUndo()}
-                    className="h-10 sm:h-9 px-3.5 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Undo</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!draftState.canRedo || busyAction !== null}
-                    onClick={() => void handleDrawerRedo()}
-                    className="h-10 sm:h-9 px-3.5 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Redo</span>
-                  </button>
+              {confirmDiscard ? (
+                <div className="px-5 py-3.5 border-t border-hairline bg-surface-2/40 flex flex-wrap items-center justify-between gap-2 pb-safe-sheet sm:pb-3.5">
+                  <span className="text-xs font-medium text-ink">
+                    Discard all {draftActions.length} local{' '}
+                    {draftActions.length === 1 ? 'change' : 'changes'}?
+                  </span>
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDiscard(false)}
+                      className="h-9 px-3 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDiscard(false);
+                        setDraftDrawerOpen(false);
+                        onDiscardDraft();
+                      }}
+                      className="h-9 px-3.5 rounded-xl bg-status-err text-white text-xs font-semibold hover:opacity-90"
+                    >
+                      Confirm Discard
+                    </button>
+                  </div>
                 </div>
+              ) : (
+                <div className="px-5 py-3.5 border-t border-hairline bg-surface-2/40 flex flex-wrap items-center justify-between gap-2 pb-safe-sheet sm:pb-3.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!draftState.canUndo || busyAction !== null}
+                      onClick={() => void handleDrawerUndo()}
+                      className="h-10 sm:h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Undo</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!draftState.canRedo || busyAction !== null}
+                      onClick={() => void handleDrawerRedo()}
+                      className="h-10 sm:h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Redo</span>
+                    </button>
+                    {hasAnyLocalEdits && (
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() => setConfirmDiscard(true)}
+                        className="h-10 sm:h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-hairline-strong bg-surface text-xs font-medium text-status-err hover:bg-surface-hover disabled:opacity-35 whitespace-nowrap"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Discard</span>
+                      </button>
+                    )}
+                  </div>
 
-                {publishAllowed && (
-                  <button
-                    type="button"
-                    disabled={!draftState.hasUnpublishedChanges || busyAction !== null}
-                    onClick={() => {
-                      setDraftDrawerOpen(false);
-                      void onPublish();
-                    }}
-                    className="h-10 sm:h-9 px-4 inline-flex items-center gap-1.5 rounded-xl bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover disabled:bg-surface-2 disabled:text-ink-subtle disabled:border disabled:border-hairline disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Publish</span>
-                  </button>
-                )}
-              </div>
+                  {publishAllowed && draftState.hasUnpublishedChanges && (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        setDraftDrawerOpen(false);
+                        void onPublish();
+                      }}
+                      className="h-10 sm:h-9 px-4 inline-flex items-center gap-1.5 rounded-xl bg-brand text-on-brand text-xs font-semibold hover:bg-brand-hover disabled:bg-surface-2 disabled:text-ink-subtle disabled:border disabled:border-hairline disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Publish</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

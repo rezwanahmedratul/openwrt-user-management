@@ -1,96 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { Link } from '@tanstack/react-router';
 import { ChevronRight, Clock, FileDiff, Wifi } from 'lucide-react';
 import { ToggleSwitch } from '../components/ToggleSwitch';
-import { api, ApiError, type DashboardResponse } from '../lib/api-client';
+import type { DashboardResponse } from '../lib/api-client';
 import { formatRelativeTime, formatScheduleSummary, formatUptime } from '../lib/format';
 import { canManageGroup, isAdmin } from '../lib/rbac';
-import type { Account, DraftStateSummary, Group } from '../lib/types';
+import type { Account, ClientPublishOp, Group } from '../lib/types';
 
 interface DashboardPageProps {
   account: Account;
-  initialData: DashboardResponse;
-  onDraftStateChange: (next: DraftStateSummary) => void;
+  data: DashboardResponse;
+  onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   account,
-  initialData,
-  onDraftStateChange,
+  data,
+  onStageAction,
   onNotify,
 }) => {
-  const [data, setData] = useState<DashboardResponse>(initialData);
-  const pendingOpsRef = useRef(0);
-  const groupQueueRef = useRef<Map<string, Promise<void>>>(new Map());
-  const groupSeqRef = useRef<Map<string, number>>(new Map());
-
   const admin = isAdmin(account);
 
-  useEffect(() => {
-    if (pendingOpsRef.current === 0) {
-      setData(initialData);
-    }
-  }, [initialData]);
-
   const handleToggleGroup = (group: Group, nextEnabled: boolean) => {
-    const delta = nextEnabled ? 1 : -1;
-    const nextSeq = (groupSeqRef.current.get(group.id) ?? 0) + 1;
-    groupSeqRef.current.set(group.id, nextSeq);
-    pendingOpsRef.current += 1;
-
-    // Instant optimistic update: flip switch and active count without locking UI
-    setData((curr) => ({
-      ...curr,
-      groups: curr.groups.map((g) =>
-        g.id === group.id ? { ...g, enabled: nextEnabled } : g
-      ),
-      stats: {
-        ...curr.stats,
-        activeGroups: Math.max(0, curr.stats.activeGroups + delta),
-      },
-    }));
-
-    const prevChain = groupQueueRef.current.get(group.id) ?? Promise.resolve();
-    const task = prevChain
-      .catch(() => {})
-      .then(async () => {
-        try {
-          const res = await api.updateGroup(group.id, { enabled: nextEnabled });
-          if (groupSeqRef.current.get(group.id) === nextSeq) {
-            onDraftStateChange(res.draftState);
-            setData((curr) => ({
-              ...curr,
-              draftState: res.draftState,
-              groups: curr.groups.map((g) =>
-                g.id === group.id && res.group ? res.group : g
-              ),
-            }));
-            onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
-          }
-        } catch (err) {
-          if (groupSeqRef.current.get(group.id) === nextSeq) {
-            setData((curr) => ({
-              ...curr,
-              groups: curr.groups.map((g) =>
-                g.id === group.id ? { ...g, enabled: !nextEnabled } : g
-              ),
-              stats: {
-                ...curr.stats,
-                activeGroups: Math.max(0, curr.stats.activeGroups - delta),
-              },
-            }));
-            onNotify(
-              err instanceof ApiError ? err.message : 'Unable to update group',
-              'error'
-            );
-          }
-        } finally {
-          pendingOpsRef.current = Math.max(0, pendingOpsRef.current - 1);
-        }
-      });
-
-    groupQueueRef.current.set(group.id, task);
+    const label = `${nextEnabled ? 'Enabled' : 'Disabled'} group ${group.name}`;
+    onStageAction(label, [
+      { kind: 'group.update', id: group.id, patch: { enabled: nextEnabled } },
+    ]);
+    onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'} locally`);
   };
 
   const { stats, groups, heartbeat, recentActivity, draftState } = data;

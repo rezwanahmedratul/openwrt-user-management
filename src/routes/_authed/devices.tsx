@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { api } from '../../lib/api-client';
 import {
@@ -60,21 +61,36 @@ function DevicesSkeleton() {
 function DevicesRouteComponent() {
   const data = Route.useLoaderData();
   const search = Route.useSearch();
-  const { account, setDraftState, notify, invalidateRoutes } = useAppContext();
+  const { account, mergedState, ingestServerBase, stageDraftAction, notify } = useAppContext();
+
+  useEffect(() => {
+    ingestServerBase({
+      groups: data.groups,
+      devices: data.devices,
+      devicesLoaded: true,
+      latestPublishedVersion: data.draftState.latestPublishedVersion,
+      latestPublishedHash: data.draftState.latestPublishedHash,
+      routerAppliedVersion: data.draftState.routerAppliedVersion,
+      routerOnline: data.draftState.routerOnline,
+      serverAllowAllMode: data.draftState.allowAllMode,
+    });
+  }, [data, ingestServerBase]);
 
   if (!account) return null;
+
+  const groups = mergedState.devicesLoaded || mergedState.hasAnyLocalEdits ? mergedState.groups : data.groups;
+  const devices = mergedState.devicesLoaded || mergedState.hasAnyLocalEdits ? mergedState.devices : data.devices;
 
   return (
     <DevicesPage
       account={account}
-      initialGroups={data.groups}
-      initialDevices={data.devices}
+      groups={groups}
+      devices={devices}
       initialGroupFilter={search.groupId ?? 'ALL'}
       initialStatusFilter={search.status ?? 'all'}
       initialSearch={search.q ?? ''}
-      onDraftStateChange={setDraftState}
+      onStageAction={stageDraftAction}
       onNotify={notify}
-      onInvalidate={invalidateRoutes}
     />
   );
 }

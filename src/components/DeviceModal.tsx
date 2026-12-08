@@ -1,9 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardPaste, X } from 'lucide-react';
-import { api, ApiError } from '../lib/api-client';
-import { CACHE_KEYS, getClientCacheAnyAge } from '../lib/client-cache';
+import { api } from '../lib/api-client';
+import { newLocalId } from '../lib/local-draft';
 import { canManageGroup, formatDuplicateResult, isAdmin } from '../lib/rbac';
-import type { Account, Device, DuplicateCheckResponse, Group } from '../lib/types';
+import type {
+  Account,
+  ClientPublishOp,
+  Device,
+  DuplicateCheckResponse,
+  Group,
+} from '../lib/types';
 import { useDialogA11y } from '../lib/ui-hooks';
 import { macToOctets, normalizeMac, parseSmartPaste, sanitizeEthersName } from '../lib/validators';
 import { MacSegmentInput, type MacSegmentInputHandle } from './MacSegmentInput';
@@ -17,17 +23,19 @@ interface DeviceModalProps {
   account: Account;
   defaultGroupId?: string | null;
   onClose: () => void;
-  onSaved: (message: string) => Promise<void>;
+  onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
+  onSaved: (message: string) => void;
 }
 
 export const DeviceModal: React.FC<DeviceModalProps> = ({
   open,
   device,
   groups,
-  existingDevices,
+  existingDevices = [],
   account,
   defaultGroupId = null,
   onClose,
+  onStageAction,
   onSaved,
 }) => {
   const admin = isAdmin(account);
@@ -93,56 +101,52 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
       return;
     }
 
-    const localDevices =
-      existingDevices ??
-      getClientCacheAnyAge<{ devices: Device[] }>(CACHE_KEYS.devices)?.devices;
+    const localDevices = existingDevices;
 
-    if (localDevices) {
-      const macMatch = combinedMac
-        ? localDevices.find((d) => d.mac === combinedMac && d.id !== device?.id) ?? null
-        : null;
-      const nameMatch = sanitizedName
-        ? localDevices.find(
-            (d) =>
-              d.name.toLowerCase() === sanitizedName.toLowerCase() &&
-              d.id !== device?.id
-          ) ?? null
-        : null;
+    const macMatch = combinedMac
+      ? localDevices.find((d) => d.mac === combinedMac && d.id !== device?.id) ?? null
+      : null;
+    const nameMatch = sanitizedName
+      ? localDevices.find(
+          (d) =>
+            d.name.toLowerCase() === sanitizedName.toLowerCase() &&
+            d.id !== device?.id
+        ) ?? null
+      : null;
 
-      const localMacResult = formatDuplicateResult(
-        account,
-        macMatch
-          ? {
-              id: macMatch.id,
-              name: macMatch.name,
-              groupId: macMatch.groupId,
-              groupName: macMatch.groupName ?? null,
-            }
-          : null,
-        'MAC available'
-      );
-      const localNameResult = formatDuplicateResult(
-        account,
-        nameMatch
-          ? {
-              id: nameMatch.id,
-              name: nameMatch.name,
-              groupId: nameMatch.groupId,
-              groupName: nameMatch.groupName ?? null,
-            }
-          : null,
-        'Name available'
-      );
+    const localMacResult = formatDuplicateResult(
+      account,
+      macMatch
+        ? {
+            id: macMatch.id,
+            name: macMatch.name,
+            groupId: macMatch.groupId,
+            groupName: macMatch.groupName ?? null,
+          }
+        : null,
+      'MAC available'
+    );
+    const localNameResult = formatDuplicateResult(
+      account,
+      nameMatch
+        ? {
+            id: nameMatch.id,
+            name: nameMatch.name,
+            groupId: nameMatch.groupId,
+            groupName: nameMatch.groupName ?? null,
+          }
+        : null,
+      'Name available'
+    );
 
-      // ADMIN sees all devices locally; MEMBER can trust positive local matches immediately
-      const macResolvedLocally = admin || !combinedMac || localMacResult.exists;
-      const nameResolvedLocally = admin || !sanitizedName || localNameResult.exists;
+    // ADMIN sees all devices locally; MEMBER trusts local matches and checks server only for hidden-group collisions
+    const macResolvedLocally = admin || !combinedMac || localMacResult.exists;
+    const nameResolvedLocally = admin || !sanitizedName || localNameResult.exists;
 
-      if (macResolvedLocally && nameResolvedLocally) {
-        setDupStatus({ mac: localMacResult, name: localNameResult });
-        setCheckingDup(false);
-        return;
-      }
+    if (macResolvedLocally && nameResolvedLocally) {
+      setDupStatus({ mac: localMacResult, name: localNameResult });
+      setCheckingDup(false);
+      return;
     }
 
     let cancelled = false;
@@ -155,10 +159,15 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
           excludeId: device?.id,
         });
         if (!cancelled) {
-          setDupStatus(res);
+          setDupStatus({
+            mac: res.mac.hidden ? res.mac : localMacResult,
+            name: res.name.hidden ? res.name : localNameResult,
+          });
         }
       } catch {
-        // Server validates on submit
+        if (!cancelled) {
+          setDupStatus({ mac: localMacResult, name: localNameResult });
+        }
       } finally {
         if (!cancelled) setCheckingDup(false);
       }
@@ -252,7 +261,7 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
     !submitting &&
     (admin || groupId !== '');
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -267,26 +276,35 @@ export const DeviceModal: React.FC<DeviceModalProps> = ({
 
     setSubmitting(true);
     try {
+      const targetGroupId = groupId || null;
       if (device) {
-        await api.updateDevice(device.id, {
-          mac: combinedMac,
-          name: sanitizedName,
-          groupId: groupId || null,
-          enabled,
-        });
-        await onSaved(`Updated ${sanitizedName}`);
+        onStageAction(`Updated device ${sanitizedName}`, [
+          {
+            kind: 'device.update',
+            id: device.id,
+            patch: {
+              mac: combinedMac,
+              name: sanitizedName,
+              groupId: targetGroupId,
+              enabled,
+            },
+          },
+        ]);
+        onSaved(`Updated ${sanitizedName} locally`);
       } else {
-        await api.createDevice({
-          mac: combinedMac,
-          name: sanitizedName,
-          groupId: groupId || null,
-          enabled,
-        });
-        await onSaved(`Added ${sanitizedName}`);
+        onStageAction(`Added device ${sanitizedName} (${combinedMac})`, [
+          {
+            kind: 'device.create',
+            clientId: newLocalId('local_dev'),
+            mac: combinedMac,
+            name: sanitizedName,
+            groupId: targetGroupId,
+            enabled,
+          },
+        ]);
+        onSaved(`Added ${sanitizedName} locally`);
       }
       onClose();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to save device');
     } finally {
       setSubmitting(false);
     }

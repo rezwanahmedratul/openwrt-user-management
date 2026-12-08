@@ -6,6 +6,7 @@ import type { Account } from '../lib/types';
 interface ProfilePageProps {
   account: Account;
   theme: 'dark' | 'light';
+  hasAnyLocalEdits?: boolean;
   onSetTheme: (next: 'dark' | 'light') => void;
   onSignOut: () => Promise<void>;
   onSignOutAll: () => Promise<void>;
@@ -14,6 +15,7 @@ interface ProfilePageProps {
 export const ProfilePage: React.FC<ProfilePageProps> = ({
   account,
   theme,
+  hasAnyLocalEdits = false,
   onSetTheme,
   onSignOut,
   onSignOutAll,
@@ -21,16 +23,22 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const admin = isAdmin(account);
   const manager = isManager(account);
   const [signingOut, setSigningOut] = useState<'local' | 'all' | null>(null);
+  const [confirmSignOutLocal, setConfirmSignOutLocal] = useState(false);
   const [confirmSignOutAll, setConfirmSignOutAll] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const handleSignOutClick = async () => {
     if (signingOut) return;
+    if (hasAnyLocalEdits && !confirmSignOutLocal) {
+      setConfirmSignOutLocal(true);
+      return;
+    }
     setSigningOut('local');
     try {
       await onSignOut();
     } finally {
       setSigningOut(null);
+      setConfirmSignOutLocal(false);
     }
   };
 
@@ -149,15 +157,36 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               </p>
             </div>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={signingOut !== null}
-                onClick={() => void handleSignOutClick()}
-                className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-45 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-                <span>{signingOut === 'local' ? 'Signing out…' : 'Sign Out'}</span>
-              </button>
+              {!confirmSignOutLocal ? (
+                <button
+                  type="button"
+                  disabled={signingOut !== null}
+                  onClick={() => void handleSignOutClick()}
+                  className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-45 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                  <span>{signingOut === 'local' ? 'Signing out…' : 'Sign Out'}</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={signingOut !== null}
+                    onClick={() => void handleSignOutClick()}
+                    className="h-11 sm:h-9 px-4 rounded-xl bg-status-err text-white text-sm sm:text-xs font-semibold hover:opacity-90 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    {signingOut === 'local' ? 'Signing out…' : 'Discard Draft & Sign Out'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={signingOut !== null}
+                    onClick={() => setConfirmSignOutLocal(false)}
+                    className="h-11 sm:h-9 px-3 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
               {!confirmSignOutAll ? (
                 <button
                   type="button"

@@ -30,10 +30,13 @@ function AuthedLayout() {
   const {
     account,
     draftState,
+    draftActions,
+    hasAnyLocalEdits,
     theme,
     toggleTheme,
     onUndo,
     onRedo,
+    onDiscardDraft,
     onPublish,
     busyAction,
     toast,
@@ -48,10 +51,13 @@ function AuthedLayout() {
     <AppShell
       account={account}
       draftState={draftState}
+      draftActions={draftActions}
+      hasAnyLocalEdits={hasAnyLocalEdits}
       theme={theme}
       onToggleTheme={toggleTheme}
       onUndo={onUndo}
       onRedo={onRedo}
+      onDiscardDraft={onDiscardDraft}
       onPublish={onPublish}
       busyAction={busyAction}
       toast={toast}

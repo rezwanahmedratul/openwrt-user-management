@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { api } from '../../lib/api-client';
 import {
@@ -36,15 +37,27 @@ function DashboardSkeleton() {
 
 function DashboardRouteComponent() {
   const data = Route.useLoaderData();
-  const { account, setDraftState, notify } = useAppContext();
+  const { account, mergedState, ingestServerBase, stageDraftAction, notify } = useAppContext();
+
+  useEffect(() => {
+    ingestServerBase({
+      dashboard: data,
+      groups: mergedState.devicesLoaded ? undefined : data.groups,
+      latestPublishedVersion: data.draftState.latestPublishedVersion,
+      latestPublishedHash: data.draftState.latestPublishedHash,
+      routerAppliedVersion: data.draftState.routerAppliedVersion,
+      routerOnline: data.draftState.routerOnline,
+      serverAllowAllMode: data.draftState.allowAllMode,
+    });
+  }, [data, ingestServerBase, mergedState.devicesLoaded]);
 
   if (!account) return null;
 
   return (
     <DashboardPage
       account={account}
-      initialData={data}
-      onDraftStateChange={setDraftState}
+      data={mergedState.dashboard ?? data}
+      onStageAction={stageDraftAction}
       onNotify={notify}
     />
   );

@@ -7,7 +7,7 @@ export const Route = createFileRoute('/_authed/profile')({
 });
 
 function ProfileRouteComponent() {
-  const { account, theme, setTheme, onSignOut, onSignOutAll } = useAppContext();
+  const { account, theme, setTheme, hasAnyLocalEdits, onSignOut, onSignOutAll } = useAppContext();
 
   if (!account) return null;
 
@@ -15,6 +15,7 @@ function ProfileRouteComponent() {
     <ProfilePage
       account={account}
       theme={theme}
+      hasAnyLocalEdits={hasAnyLocalEdits}
       onSetTheme={setTheme}
       onSignOut={onSignOut}
       onSignOutAll={onSignOutAll}

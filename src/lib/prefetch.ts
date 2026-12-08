@@ -135,8 +135,7 @@ export function prefetchMoreRoutes(
 }
 
 export function prefetchDraftActions(): void {
-  if (!isBrowser()) return;
-  void api.getDraftActions().catch(() => {});
+  // Draft actions are staged strictly in client memory; no server prefetch needed.
 }
 
 export function prefetchConfigVersion(version: number): void {

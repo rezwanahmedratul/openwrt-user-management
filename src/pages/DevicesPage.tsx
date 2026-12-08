@@ -12,10 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { ToggleSwitch } from '../components/ToggleSwitch';
-import { api, ApiError } from '../lib/api-client';
 import { formatScheduleSummary } from '../lib/format';
 import { canEditGroup, canManageGroup, isAdmin } from '../lib/rbac';
-import type { Account, Device, DraftStateSummary, Group } from '../lib/types';
+import type { Account, ClientPublishOp, Device, Group } from '../lib/types';
 import { useDialogA11y, useIsMobile } from '../lib/ui-hooks';
 
 const BulkImportModal = lazy(() =>
@@ -30,33 +29,28 @@ const GroupModal = lazy(() =>
 
 interface DevicesPageProps {
   account: Account;
-  initialGroups: Group[];
-  initialDevices: Device[];
+  groups: Group[];
+  devices: Device[];
   initialGroupFilter?: string;
   initialStatusFilter?: 'all' | 'allowed' | 'blocked';
   initialSearch?: string;
-  onDraftStateChange: (next: DraftStateSummary) => void;
+  onStageAction: (summary: string, ops: ClientPublishOp[]) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
-  onInvalidate: () => Promise<void>;
 }
 
 export const DevicesPage: React.FC<DevicesPageProps> = ({
   account,
-  initialGroups,
-  initialDevices,
+  groups,
+  devices,
   initialGroupFilter = 'ALL',
   initialStatusFilter = 'all',
   initialSearch = '',
-  onDraftStateChange,
+  onStageAction,
   onNotify,
-  onInvalidate,
 }) => {
   const admin = isAdmin(account);
   const canManageAny =
     admin || account.groupPermissions.some((p) => p.permission === 'MANAGE');
-
-  const [groups, setGroups] = useState<Group[]>(initialGroups);
-  const [devices, setDevices] = useState<Device[]>(initialDevices);
 
   const [selectedGroup, setSelectedGroup] = useState<string>(initialGroupFilter);
   const [statusFilter, setStatusFilter] = useState<'all' | 'allowed' | 'blocked'>(
@@ -75,30 +69,12 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   const deleteDialogRef = useRef<HTMLDivElement>(null);
   const [groupsExpanded, setGroupsExpanded] = useState(false);
   const [groupQuery, setGroupQuery] = useState('');
-  const [busyDeviceIds, setBusyDeviceIds] = useState<Set<string>>(() => new Set());
   useDialogA11y(
     Boolean(devicePendingDelete),
     () => setDevicePendingDelete(null),
     deleteDialogRef,
-    devicePendingDelete ? busyDeviceIds.has(devicePendingDelete.id) : false
+    false
   );
-  const pendingToggleOpsRef = useRef(0);
-  const deviceQueueRef = useRef<Map<string, Promise<void>>>(new Map());
-  const deviceSeqRef = useRef<Map<string, number>>(new Map());
-  const groupQueueRef = useRef<Map<string, Promise<void>>>(new Map());
-  const groupSeqRef = useRef<Map<string, number>>(new Map());
-
-  useEffect(() => {
-    if (pendingToggleOpsRef.current === 0) {
-      setGroups(initialGroups);
-    }
-  }, [initialGroups]);
-
-  useEffect(() => {
-    if (pendingToggleOpsRef.current === 0) {
-      setDevices(initialDevices);
-    }
-  }, [initialDevices]);
 
   useEffect(() => {
     setSelectedGroup(initialGroupFilter);
@@ -147,145 +123,24 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
   }, [groups, groupQuery]);
 
   const handleToggleDevice = (device: Device, nextEnabled: boolean) => {
-    const delta = nextEnabled ? 1 : -1;
-    const nextSeq = (deviceSeqRef.current.get(device.id) ?? 0) + 1;
-    deviceSeqRef.current.set(device.id, nextSeq);
-    pendingToggleOpsRef.current += 1;
-
-    // Instant optimistic flip without disabling the switch
-    setDevices((curr) =>
-      curr.map((d) => (d.id === device.id ? { ...d, enabled: nextEnabled } : d))
-    );
-    if (device.groupId) {
-      setGroups((curr) =>
-        curr.map((g) =>
-          g.id === device.groupId
-            ? { ...g, allowedCount: Math.max(0, (g.allowedCount ?? 0) + delta) }
-            : g
-        )
-      );
-    }
-
-    const prevChain = deviceQueueRef.current.get(device.id) ?? Promise.resolve();
-    const task = prevChain
-      .catch(() => {})
-      .then(async () => {
-        try {
-          const res = await api.updateDevice(device.id, { enabled: nextEnabled });
-          if (deviceSeqRef.current.get(device.id) === nextSeq) {
-            onDraftStateChange(res.draftState);
-            if (res.device) {
-              setDevices((curr) =>
-                curr.map((d) => (d.id === device.id ? res.device : d))
-              );
-            }
-            onNotify(`${device.name} ${nextEnabled ? 'allowed' : 'blocked'}`);
-          }
-        } catch (err) {
-          if (deviceSeqRef.current.get(device.id) === nextSeq) {
-            setDevices((curr) =>
-              curr.map((d) =>
-                d.id === device.id ? { ...d, enabled: !nextEnabled } : d
-              )
-            );
-            if (device.groupId) {
-              setGroups((curr) =>
-                curr.map((g) =>
-                  g.id === device.groupId
-                    ? { ...g, allowedCount: Math.max(0, (g.allowedCount ?? 0) - delta) }
-                    : g
-                )
-              );
-            }
-            onNotify(
-              err instanceof ApiError ? err.message : 'Unable to update device',
-              'error'
-            );
-          }
-        } finally {
-          pendingToggleOpsRef.current = Math.max(0, pendingToggleOpsRef.current - 1);
-        }
-      });
-
-    deviceQueueRef.current.set(device.id, task);
+    onStageAction(`${nextEnabled ? 'Allowed' : 'Blocked'} ${device.name}`, [
+      { kind: 'device.update', id: device.id, patch: { enabled: nextEnabled } },
+    ]);
+    onNotify(`${device.name} ${nextEnabled ? 'allowed' : 'blocked'} locally`);
   };
 
-  const handleDeleteDevice = async (device: Device) => {
-    setBusyDeviceIds((prev) => new Set(prev).add(device.id));
-    try {
-      const res = await api.deleteDevice(device.id);
-      setDevices((curr) => curr.filter((d) => d.id !== device.id));
-      if (device.groupId) {
-        setGroups((curr) =>
-          curr.map((g) =>
-            g.id === device.groupId
-              ? {
-                  ...g,
-                  deviceCount: Math.max(0, (g.deviceCount ?? 0) - 1),
-                  allowedCount: device.enabled
-                    ? Math.max(0, (g.allowedCount ?? 0) - 1)
-                    : g.allowedCount,
-                }
-              : g
-          )
-        );
-      }
-      onDraftStateChange(res.draftState);
-      onNotify(`Removed ${device.name}`);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Unable to remove device', 'error');
-    } finally {
-      setBusyDeviceIds((prev) => {
-        const next = new Set(prev);
-        next.delete(device.id);
-        return next;
-      });
-    }
+  const handleDeleteDevice = (device: Device) => {
+    onStageAction(`Removed device ${device.name}`, [
+      { kind: 'device.delete', id: device.id },
+    ]);
+    onNotify(`Removed ${device.name} locally`);
   };
 
   const handleToggleGroup = (group: Group, nextEnabled: boolean) => {
-    const nextSeq = (groupSeqRef.current.get(group.id) ?? 0) + 1;
-    groupSeqRef.current.set(group.id, nextSeq);
-    pendingToggleOpsRef.current += 1;
-
-    // Instant optimistic flip without disabling the switch
-    setGroups((curr) =>
-      curr.map((g) => (g.id === group.id ? { ...g, enabled: nextEnabled } : g))
-    );
-
-    const prevChain = groupQueueRef.current.get(group.id) ?? Promise.resolve();
-    const task = prevChain
-      .catch(() => {})
-      .then(async () => {
-        try {
-          const res = await api.updateGroup(group.id, { enabled: nextEnabled });
-          if (groupSeqRef.current.get(group.id) === nextSeq) {
-            onDraftStateChange(res.draftState);
-            if (res.group) {
-              setGroups((curr) =>
-                curr.map((g) => (g.id === group.id ? res.group : g))
-              );
-            }
-            onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'}`);
-          }
-        } catch (err) {
-          if (groupSeqRef.current.get(group.id) === nextSeq) {
-            setGroups((curr) =>
-              curr.map((g) =>
-                g.id === group.id ? { ...g, enabled: !nextEnabled } : g
-              )
-            );
-            onNotify(
-              err instanceof ApiError ? err.message : 'Unable to update group',
-              'error'
-            );
-          }
-        } finally {
-          pendingToggleOpsRef.current = Math.max(0, pendingToggleOpsRef.current - 1);
-        }
-      });
-
-    groupQueueRef.current.set(group.id, task);
+    onStageAction(`${nextEnabled ? 'Enabled' : 'Disabled'} group ${group.name}`, [
+      { kind: 'group.update', id: group.id, patch: { enabled: nextEnabled } },
+    ]);
+    onNotify(`${group.name} ${nextEnabled ? 'enabled' : 'paused'} locally`);
   };
 
   return (
@@ -596,7 +451,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                 <tbody className="divide-y divide-hairline text-sm">
                   {filteredDevices.map((device) => {
                     const manageable = canManageGroup(account, device.groupId);
-                    const busy = busyDeviceIds.has(device.id);
                     return (
                       <tr key={device.id} className="hover:bg-surface-2/40 transition-colors">
                         <td className="py-3 px-4 font-medium text-ink whitespace-nowrap">
@@ -642,7 +496,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={busy}
                                 onClick={() => setDevicePendingDelete(device)}
                                 aria-label={`Remove ${device.name}`}
                                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-err hover:bg-surface-hover disabled:opacity-35 transition-colors"
@@ -664,7 +517,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
             <div className="divide-y divide-hairline">
               {filteredDevices.map((device) => {
                 const manageable = canManageGroup(account, device.groupId);
-                const busy = busyDeviceIds.has(device.id);
                 return (
                   <div key={device.id} className="p-4 space-y-3">
                     <div className="flex items-center justify-between gap-3">
@@ -713,7 +565,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={busy}
                           onClick={() => setDevicePendingDelete(device)}
                           className="h-10 rounded-xl border border-hairline bg-canvas text-xs font-medium text-ink-muted hover:text-status-err active:bg-surface-hover disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
                         >
@@ -733,11 +584,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
-            onClick={() => {
-              if (!busyDeviceIds.has(devicePendingDelete.id)) {
-                setDevicePendingDelete(null);
-              }
-            }}
+            onClick={() => setDevicePendingDelete(null)}
             aria-hidden="true"
           />
           <div
@@ -759,7 +606,6 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
               </div>
               <button
                 type="button"
-                disabled={busyDeviceIds.has(devicePendingDelete.id)}
                 onClick={() => setDevicePendingDelete(null)}
                 aria-label="Close remove confirmation"
                 className="h-9 w-9 -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-surface-hover"
@@ -768,12 +614,11 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
               </button>
             </div>
             <p className="text-xs text-ink-muted">
-              This removes the device from your draft configuration. You can still undo it from Draft History before publishing.
+              This removes the device from your local draft configuration. You can still undo it before publishing.
             </p>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <button
                 type="button"
-                disabled={busyDeviceIds.has(devicePendingDelete.id)}
                 onClick={() => setDevicePendingDelete(null)}
                 className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-xs font-medium text-ink hover:bg-surface-hover"
               >
@@ -781,11 +626,10 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
               </button>
               <button
                 type="button"
-                disabled={busyDeviceIds.has(devicePendingDelete.id)}
                 onClick={() => {
                   const target = devicePendingDelete;
                   setDevicePendingDelete(null);
-                  void handleDeleteDevice(target);
+                  handleDeleteDevice(target);
                 }}
                 className="h-11 sm:h-9 px-4 rounded-xl bg-status-err text-white text-xs font-semibold hover:opacity-90 disabled:opacity-40"
               >
@@ -806,9 +650,9 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
             account={account}
             defaultGroupId={selectedGroup}
             onClose={() => setDeviceModalOpen(false)}
-            onSaved={async (msg) => {
+            onStageAction={onStageAction}
+            onSaved={(msg) => {
               onNotify(msg);
-              await onInvalidate();
             }}
           />
         )}
@@ -817,12 +661,13 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
           <BulkImportModal
             open={bulkModalOpen}
             groups={groups}
+            existingDevices={devices}
             account={account}
             defaultGroupId={selectedGroup}
             onClose={() => setBulkModalOpen(false)}
-            onImported={async (msg) => {
+            onStageAction={onStageAction}
+            onImported={(msg) => {
               onNotify(msg);
-              await onInvalidate();
             }}
           />
         )}
@@ -831,11 +676,12 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({
           <GroupModal
             open={groupModalOpen}
             group={editingGroup}
+            existingGroups={groups}
             canDelete={admin}
             onClose={() => setGroupModalOpen(false)}
-            onSaved={async (msg) => {
+            onStageAction={onStageAction}
+            onSaved={(msg) => {
               onNotify(msg);
-              await onInvalidate();
             }}
           />
         )}

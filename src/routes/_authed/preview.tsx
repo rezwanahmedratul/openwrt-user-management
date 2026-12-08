@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { api } from '../../lib/api-client';
 import {
@@ -16,9 +17,11 @@ export const Route = createFileRoute('/_authed/preview')({
   },
   loader: async () => {
     try {
-      const [preview, versionsRes] = await Promise.all([
+      const [preview, versionsRes, devicesRes, settingsRes] = await Promise.all([
         api.getConfigPreview(),
         api.getConfigVersions(),
+        api.getDevices({ includeGroups: true }),
+        api.getAdminSettings(),
       ]);
       updateDraftStateSnapshot(preview.draftState);
 
@@ -37,6 +40,9 @@ export const Route = createFileRoute('/_authed/preview')({
         preview,
         versions: versionsRes.versions,
         previousPublished,
+        groups: devicesRes.groups ?? [],
+        devices: devicesRes.devices,
+        settings: settingsRes.settings,
       };
     } catch (err) {
       handleLoaderError(err);
@@ -47,16 +53,40 @@ export const Route = createFileRoute('/_authed/preview')({
 });
 
 function PreviewRouteComponent() {
-  const { preview, versions, previousPublished } = Route.useLoaderData();
-  const { account, draftState, busyAction, onPublish, onApplyConfigVersion, notify } =
-    useAppContext();
+  const { preview, versions, previousPublished, groups, devices, settings } =
+    Route.useLoaderData();
+  const {
+    account,
+    draftState,
+    mergedState,
+    ingestServerBase,
+    busyAction,
+    onPublish,
+    onApplyConfigVersion,
+    notify,
+  } = useAppContext();
+
+  useEffect(() => {
+    ingestServerBase({
+      published: preview.published,
+      groups,
+      devices,
+      devicesLoaded: true,
+      settings,
+      latestPublishedVersion: preview.draftState.latestPublishedVersion,
+      latestPublishedHash: preview.draftState.latestPublishedHash,
+      routerAppliedVersion: preview.draftState.routerAppliedVersion,
+      routerOnline: preview.draftState.routerOnline,
+      serverAllowAllMode: settings.allowAllMode,
+    });
+  }, [devices, groups, ingestServerBase, preview, settings]);
 
   if (!account) return null;
 
   return (
     <PreviewPage
       account={account}
-      data={preview}
+      data={mergedState.configPreview ?? preview}
       versions={versions}
       previousPublished={previousPublished}
       draftState={draftState}

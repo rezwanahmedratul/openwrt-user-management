@@ -22,11 +22,13 @@ import type {
   AccountRole,
   AuditLog,
   BulkImportParsedLine,
+  ClientPublishOp,
   ConfigPreviewResponse,
   Device,
   DraftActionListItem,
   DraftStateSummary,
   DuplicateCheckResponse,
+  DuplicateFieldStatus,
   Group,
   PermissionLevel,
   PublishedConfig,
@@ -330,7 +332,24 @@ export const api = {
     );
   },
 
-  checkDuplicate: (payload: { mac?: string; name?: string; excludeId?: string }) => {
+  checkDuplicate: (payload: {
+    mac?: string;
+    name?: string;
+    excludeId?: string;
+    macs?: string[];
+    names?: string[];
+  }) => {
+    if (payload.macs || payload.names) {
+      return apiFetch<
+        DuplicateCheckResponse & {
+          existingMacs?: Record<string, DuplicateFieldStatus>;
+          existingNames?: Record<string, DuplicateFieldStatus>;
+        }
+      >('/api/devices/check-duplicate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
     const key = `${CACHE_KEYS.dupCheckPrefix}${payload.mac ?? ''}|${(payload.name ?? '').toLowerCase()}|${payload.excludeId ?? ''}`;
     return cachedClientFetch(key, CLIENT_CACHE_TTL.dupCheckMs, () =>
       apiFetch<DuplicateCheckResponse>('/api/devices/check-duplicate', {
@@ -482,15 +501,16 @@ export const api = {
     return res;
   },
 
-  publishDraft: async () => {
+  publishDraft: async (operations?: ClientPublishOp[]) => {
     const res = await apiFetch<{ published: PublishedConfig; draftState: DraftStateSummary }>(
       '/api/config/publish',
       {
         method: 'POST',
+        ...(operations ? { body: JSON.stringify({ operations }) } : {}),
       }
     );
     markMutation();
-    applyPublishedToCache(res.published, false);
+    applyPublishedToCache(res.published, true);
     return res;
   },
 
