@@ -216,13 +216,29 @@ vercel env add FIREBASE_PROJECT_ID production
 
 ## 6. Step 5 — Configure OpenWrt Router Sync (`sync-config.sh`)
 
-### 6.1 Install Required Packages on OpenWrt
+### 6.1 Verify Built-in Tools (Install Packages Only If Missing)
 
-SSH into your router (`ssh root@192.168.1.1`) and install HTTPS + SHA-256 tools:
+SSH into your router (`ssh root@192.168.1.1`) and check whether HTTPS fetch, CA certificates, and SHA-256 support are already included in your base firmware:
 
 ```sh
+command -v sha256sum openssl
+command -v curl wget uclient-fetch
+ls -l /etc/ssl/certs/ca-certificates.crt
+```
+
+- **Zero extra packages needed on most modern images:** Recent OpenWrt (`apk`-based) and ImmortalWrt builds typically include `uclient-fetch` (symlinked as `/usr/bin/wget`, with `libustream-openssl` / `libustream-mbedtls`), `ca-bundle` (`/etc/ssl/certs/ca-certificates.crt`), and BusyBox `sha256sum` out of the box. `sync-config.sh` automatically falls back to `wget` (`uclient-fetch`) when `curl` is absent, so **you do not need to install `curl` or `coreutils-sha256sum`**.
+- **Minimal / stripped-down images only:** If any capability is missing on your router, install only the missing piece(s) using your firmware's package manager (or set `ROUTER_CA_CERT` in `/root/openwrt-sync-env.sh` to a single small PEM file instead of `ca-bundle`):
+
+```sh
+# OpenWrt 24.10+ / 25.x / ImmortalWrt (apk) — install only what is missing:
+apk update
+apk add ca-bundle                # only if /etc/ssl/certs/ca-certificates.crt is missing
+apk add coreutils-sha256sum      # only if neither sha256sum nor openssl exists
+apk add curl                     # optional; only if built-in wget/uclient-fetch lacks HTTPS/TLS
+
+# Legacy OpenWrt (opkg) — install only what is missing:
 opkg update
-opkg install curl ca-bundle coreutils-sha256sum
+opkg install ca-bundle coreutils-sha256sum
 ```
 
 ### 6.2 Copy `scripts/sync-config.sh` to the Router
@@ -259,7 +275,7 @@ chmod 700 /root/openwrt-sync-env.sh
 What `sync-config.sh` performs automatically:
 1. Polls `GET /api/config/version` with `Authorization: Bearer $ROUTER_SECRET`.
 2. Compares the remote SHA-256 hash against `/var/run/access-manager/last_config_hash`; if unchanged, sends a heartbeat and exits `0`.
-3. Downloads `/api/config/firewall?version=<n>&download=true` and `/api/config/ethers?version=<n>&download=true` over verified HTTPS (`ca-bundle`).
+3. Downloads `/api/config/firewall?version=<n>&download=true` and `/api/config/ethers?version=<n>&download=true` over verified HTTPS (`curl` or built-in `wget`/`uclient-fetch` with `/etc/ssl/certs/ca-certificates.crt` or `ROUTER_CA_CERT`).
 4. Validates `uci show` syntax, rejects HTML error pages, and verifies the combined SHA-256 checksum.
 5. Backs up `/etc/config/firewall.bak` and `/etc/ethers.bak`, atomically stages and moves the new files (`mv -f`), and reloads `firewall` and `dnsmasq`.
 6. Pings `1.1.1.1` / `8.8.8.8`; **if WAN connectivity fails, it automatically rolls back to `.bak`, reloads services, and reports `rolled_back`.**
@@ -296,4 +312,4 @@ What `sync-config.sh` performs automatically:
 | `MaxClientsInSessionMode` / pool exhaustion | Using Session Pooler (`5432`) or Direct DB under serverless concurrency. | Switch `DATABASE_URL` to Supabase **Transaction Pooler (`6543`)**. |
 | Updated `VITE_FIREBASE_*` not taking effect | `VITE_*` variables are inlined at build time. | Trigger a Vercel **Redeploy** with build cache disabled. |
 | Router gets `401` / `403` / `503` on `/api/config/*` | `ROUTER_SECRET` missing or mismatched between Vercel and router. | Ensure `ROUTER_SECRET` in Vercel matches `/root/openwrt-sync-env.sh` character-for-character. |
-| Router reports `SHA256 checksum mismatch` | Missing `sha256sum`/`openssl` or truncated download. | Install `coreutils-sha256sum` (or `openssl-util`) and `curl` + `ca-bundle` on OpenWrt. |
+| Router reports `SHA256 checksum mismatch` | Missing `sha256sum`/`openssl` or truncated download. | Verify `sha256sum` (BusyBox) or `openssl` exists; on stripped images lacking them, install `coreutils-sha256sum` (or `openssl-util`) and `ca-bundle` (or `curl` if `uclient-fetch` lacks TLS) via `apk add` or `opkg install`. |
