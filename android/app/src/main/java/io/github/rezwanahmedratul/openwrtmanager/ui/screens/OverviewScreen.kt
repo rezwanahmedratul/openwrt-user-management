@@ -1,24 +1,33 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.OverviewUiState
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.EmptyStateCard
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.ErrorBanner
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.HairlineCard
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.StatusDotLabel
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalOpenWrtColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
+import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
+import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -30,7 +39,9 @@ fun OverviewScreen(
     onToggleGroup: (Group, Boolean) -> Unit,
     onOpenDevices: (String) -> Unit,
 ) {
-    val c = LocalOpenWrtColors.current
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    val r = LocalStitchRadii.current
     val admin = Rbac.isAdmin(account)
 
     PullToRefreshBox(
@@ -40,7 +51,7 @@ fun OverviewScreen(
     ) {
         if (state.loading && state.data == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(strokeWidth = 2.dp)
+                CircularProgressIndicator(strokeWidth = 2.dp, color = c.primary)
             }
             return@PullToRefreshBox
         }
@@ -48,8 +59,8 @@ fun OverviewScreen(
         val data = state.data
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = s.lg, vertical = s.xl),
+            verticalArrangement = Arrangement.spacedBy(s.xl),
         ) {
             if (!state.error.isNullOrBlank()) {
                 item(key = "error") { ErrorBanner(state.error) }
@@ -57,208 +68,293 @@ fun OverviewScreen(
 
             if (draftState.allowAllMode) {
                 item(key = "allow_all_warn") {
-                    HairlineCard {
-                        StatusDotLabel(
-                            label = "Allow All Mode is ON — all LAN devices have WAN access",
-                            dotColor = c.statusWarn,
-                        )
-                    }
+                    WarningBanner("Allow All Mode is ON — all LAN devices have WAN access.")
                 }
             }
 
             if (data != null) {
+                // KPI Stat Cards (2x2 Grid)
                 item(key = "stats") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(s.md),
                         ) {
-                            StatTile(
+                            KpiCard(
                                 label = "Allowed",
                                 value = data.stats.allowedDevices.toString(),
-                                valueColor = c.statusOk,
                                 modifier = Modifier.weight(1f),
                             )
-                            StatTile(
+                            KpiCard(
                                 label = "Blocked",
                                 value = data.stats.blockedDevices.toString(),
-                                valueColor = c.ink,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (!admin) {
-                                StatTile(
-                                    label = "Groups",
-                                    value = "${data.stats.activeGroups}/${data.stats.totalGroups}",
-                                    valueColor = c.ink,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
                         }
-                        if (admin) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                StatTile(
-                                    label = "Groups",
-                                    value = "${data.stats.activeGroups}/${data.stats.totalGroups}",
-                                    valueColor = c.ink,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(s.md),
+                        ) {
+                            KpiCard(
+                                label = "Groups",
+                                value = "${data.stats.activeGroups} / ${data.stats.totalGroups}",
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (admin) {
+                                StitchCard(
                                     modifier = Modifier.weight(1f),
-                                )
-                                StatTile(
-                                    label = "Ungrouped",
-                                    value = data.stats.ungroupedCount.toString(),
-                                    valueColor = if (data.stats.ungroupedCount > 0) c.statusWarn else c.ink,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onOpenDevices("UNGROUPED") },
-                                )
+                                    onClick = { onOpenDevices("UNGROUPED") },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Ungrouped",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = c.onSurfaceSecondary,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                            contentDescription = "View ungrouped devices",
+                                            tint = c.onSurfaceMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.height(s.xs))
+                                    Text(
+                                        text = data.stats.ungroupedCount.toString(),
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = if (data.stats.ungroupedCount > 0) c.warning else c.onSurface,
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
 
-                // Router Heartbeat visible to ADMIN, MANAGER, and MEMBER (ADR-0006)
-                item(key = "heartbeat") {
+                // Router Telemetry Card (circular rings matching Stitch Overview)
+                item(key = "router_telemetry") {
                     val hb = data.heartbeat
-                    HairlineCard {
+                    val totalDevices = (data.stats.allowedDevices + data.stats.blockedDevices).coerceAtLeast(1)
+                    val activeFraction = (data.stats.allowedDevices.toFloat() / totalDevices.toFloat()).coerceIn(0f, 1f)
+
+                    StitchCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Router Heartbeat", style = MaterialTheme.typography.titleMedium, color = c.ink)
-                            StatusDotLabel(
-                                label = if (draftState.routerOnline) "Online" else "Offline",
-                                dotColor = if (draftState.routerOnline) c.statusOk else c.statusErr,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Router,
+                                    contentDescription = null,
+                                    tint = c.onSurface,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "Router",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = c.onSurface,
+                                    )
+                                    val sub = if (hb != null) {
+                                        val syncSuffix = if (hb.configVersion < draftState.latestPublishedVersion) {
+                                            " · v${hb.configVersion}/v${draftState.latestPublishedVersion}"
+                                        } else {
+                                            ""
+                                        }
+                                        "Uptime ${Formatters.uptime(hb.uptime)}$syncSuffix"
+                                    } else {
+                                        "No heartbeat yet"
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hb != null && hb.configVersion < draftState.latestPublishedVersion) {
+                                            c.warning
+                                        } else {
+                                            c.onSurfaceMuted
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (draftState.routerOnline) "Connected" else "Offline",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (draftState.routerOnline) c.onSurfaceSecondary else c.danger,
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        if (hb == null) {
-                            Text(
-                                "No heartbeat reported by the OpenWrt router yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.inkMuted,
+
+                        if (hb != null) {
+                            Spacer(Modifier.height(s.lg))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = s.xs),
+                                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                            ) {
+                                CircularMetricRing(
+                                    progress = (hb.cpuUsage.toFloat() / 100f).coerceIn(0f, 1f),
+                                    centerText = "${hb.cpuUsage.toInt()}%",
+                                    label = "CPU",
+                                    isMonoSm = false,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CircularMetricRing(
+                                    progress = (hb.memoryUsage.toFloat() / 100f).coerceIn(0f, 1f),
+                                    centerText = "${hb.memoryUsage.toInt()}%",
+                                    label = "RAM",
+                                    isMonoSm = false,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CircularMetricRing(
+                                    progress = activeFraction,
+                                    centerText = "${data.stats.allowedDevices}/${data.stats.allowedDevices + data.stats.blockedDevices}",
+                                    label = "Devices",
+                                    isMonoSm = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Groups Quick Controls
+                item(key = "groups_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                        Text(
+                            text = "Groups",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = c.onSurface,
+                        )
+
+                        if (data.groups.isEmpty()) {
+                            EmptyStateCard(
+                                title = "No groups available",
+                                subtitle = if (admin) "Create a group in the Devices tab." else "Ask an Admin to assign a group.",
                             )
                         } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Applied v${hb.configVersion} / Published v${draftState.latestPublishedVersion}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = MonoFontFamily,
-                                    color = c.ink,
-                                )
-                                Text(
-                                    text = Formatters.relativeTime(hb.createdAt),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = c.inkMuted,
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+                                data.groups.forEach { group ->
+                                    val canToggle = Rbac.canEditGroup(account, group.id)
+                                    val sched = Formatters.scheduleSummary(group)
+                                    StitchCard(onClick = { onOpenDevices(group.id) }) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = s.md),
+                                                verticalArrangement = Arrangement.spacedBy(s.xs),
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(s.sm),
+                                                ) {
+                                                    Text(
+                                                        text = group.name,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = c.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = "${group.allowedCount}/${group.deviceCount}",
+                                                        style = StitchMonoText.xs,
+                                                        color = c.onSurfaceMuted,
+                                                    )
+                                                }
+                                                Text(
+                                                    text = sched ?: "No schedule restrictions",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = c.onSurfaceSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            StitchSwitch(
+                                                checked = group.enabled,
+                                                enabled = canToggle,
+                                                onCheckedChange = { onToggleGroup(group, it) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "WAN ${hb.wanStatus} · Up ${Formatters.uptime(hb.uptime)} · ${hb.clientCount} leases",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.inkMuted,
-                            )
                         }
                     }
                 }
 
-                item(key = "groups_header") {
-                    Text(
-                        text = "Groups",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = c.ink,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-
-                if (data.groups.isEmpty()) {
-                    item(key = "no_groups") {
-                        EmptyStateCard(
-                            title = "No groups available",
-                            subtitle = if (admin) "Create a group in the Devices tab." else "Ask an Admin to assign a group.",
-                        )
-                    }
-                } else {
-                    items(data.groups, key = { it.id }) { group ->
-                        val canToggle = Rbac.canEditGroup(account, group.id)
-                        val sched = Formatters.scheduleSummary(group)
-                        HairlineCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                // Recent Activity (ADMIN only, divided card matching Stitch Overview)
+                if (admin && data.recentActivity.isNotEmpty()) {
+                    item(key = "recent_activity") {
+                        val entries = data.recentActivity.take(6)
+                        Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                            Text(
+                                text = "Recent Activity",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = c.onSurface,
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(r.lg))
+                                    .background(c.surface)
+                                    .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(group.name, style = MaterialTheme.typography.titleMedium, color = c.ink)
-                                    Text(
-                                        text = "${group.allowedCount}/${group.deviceCount} allowed",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = MonoFontFamily,
-                                        color = c.inkMuted,
-                                    )
-                                    if (sched != null) {
+                                entries.forEachIndexed { idx, log ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(s.lg),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = s.md),
+                                            verticalArrangement = Arrangement.spacedBy(s.xs),
+                                        ) {
+                                            Text(
+                                                text = log.action,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = c.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = log.actorName ?: log.actorLabel ?: "System",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = c.onSurfaceMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                         Text(
-                                            text = sched,
+                                            text = Formatters.relativeTime(log.createdAt),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = c.inkSubtle,
+                                            color = c.onSurfaceMuted,
                                         )
                                     }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    TextButton(onClick = { onOpenDevices(group.id) }) {
-                                        Text("View", color = c.inkMuted)
+                                    if (idx < entries.lastIndex) {
+                                        HorizontalDivider(color = c.outline, thickness = 1.dp)
                                     }
-                                    Switch(
-                                        checked = group.enabled,
-                                        enabled = canToggle,
-                                        onCheckedChange = { onToggleGroup(group, it) },
-                                    )
                                 }
                             }
-                        }
-                    }
-                }
-
-                if (admin && data.recentActivity.isNotEmpty()) {
-                    item(key = "activity_header") {
-                        Text(
-                            text = "Recent Activity",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = c.ink,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    items(data.recentActivity.take(6), key = { it.id }) { log ->
-                        HairlineCard(contentPadding = PaddingValues(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = log.action,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = MonoFontFamily,
-                                    color = c.ink,
-                                )
-                                Text(
-                                    text = Formatters.relativeTime(log.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.inkSubtle,
-                                )
-                            }
-                            Text(
-                                text = "${log.actorName ?: log.actorLabel ?: "System"} · ${log.targetType}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.inkMuted,
-                            )
                         }
                     }
                 }
@@ -268,22 +364,77 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun StatTile(
+private fun KpiCard(
     label: String,
     value: String,
-    valueColor: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier,
 ) {
-    val c = LocalOpenWrtColors.current
-    HairlineCard(modifier = modifier, contentPadding = PaddingValues(14.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = c.inkMuted)
-        Spacer(Modifier.height(4.dp))
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    StitchCard(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = c.onSurfaceSecondary,
+        )
+        Spacer(Modifier.height(s.xs))
         Text(
             text = value,
-            style = MaterialTheme.typography.headlineSmall,
-            fontFamily = MonoFontFamily,
-            fontWeight = FontWeight.SemiBold,
-            color = valueColor,
+            style = MaterialTheme.typography.headlineLarge,
+            color = c.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun CircularMetricRing(
+    progress: Float,
+    centerText: String,
+    label: String,
+    isMonoSm: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    val trackColor = c.outline
+    val progressColor = c.primary
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(s.sm),
+    ) {
+        Box(
+            modifier = Modifier.size(68.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidth = 5.dp.toPx()
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = progressColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress,
+                    useCenter = false,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+            }
+            Text(
+                text = centerText,
+                style = if (isMonoSm) StitchMonoText.sm else StitchMonoText.md,
+                color = c.onSurface,
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = c.onSurfaceSecondary,
         )
     }
 }
