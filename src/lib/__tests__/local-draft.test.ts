@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { generateEthers, generateFirewall } from '../config-generator';
 import {
   buildMergedLocalState,
+  commitPublishedToBaseState,
   createEmptyBaseState,
   createLocalDraftAction,
   mergeLocalDraftBaseState,
@@ -250,4 +251,93 @@ test('configPreview.hasChanges stays false when draft is empty or has no config 
   ]);
   const configChangedMerged = buildMergedLocalState(base, [emptyGroupAct, toggleAct], 2);
   expect(configChangedMerged.configPreview?.hasChanges).toBe(true);
+});
+
+test('normalizePublishOpsForRequest cancels local_grp_* create+update+delete and cascades device groupId to null', () => {
+  const ops = normalizePublishOpsForRequest([
+    {
+      kind: 'group.create',
+      clientId: 'local_grp_temp',
+      name: 'Temp Group',
+      description: '',
+      enabled: true,
+      startDate: null,
+      stopDate: null,
+      startTime: null,
+      stopTime: null,
+      weekdays: [],
+    },
+    {
+      kind: 'group.update',
+      id: 'local_grp_temp',
+      patch: { name: 'Temp Group Renamed' },
+    },
+    {
+      kind: 'device.create',
+      clientId: 'local_dev_keep',
+      mac: 'AA:BB:CC:DD:EE:91',
+      name: 'Kept_Device',
+      enabled: true,
+      groupId: 'local_grp_temp',
+    },
+    {
+      kind: 'group.delete',
+      id: 'local_grp_temp',
+    },
+  ]);
+
+  expect(ops).toHaveLength(1);
+  expect(ops[0]).toMatchObject({
+    kind: 'device.create',
+    clientId: 'local_dev_keep',
+    groupId: null,
+  });
+});
+
+test('commitPublishedToBaseState atomically updates published snapshot and settings from Publish response', () => {
+  const prev = {
+    ...createEmptyBaseState(),
+    settings: sampleSettings,
+    latestPublishedVersion: 1,
+    latestPublishedHash: 'old_hash',
+  };
+  const next = commitPublishedToBaseState(
+    prev,
+    {
+      id: 'pub_2',
+      version: 2,
+      hash: 'new_hash',
+      firewallText: '# new fw\n',
+      ethersText: '',
+      publishedById: 'acc_1',
+      restorable: true,
+      restoredFromVersion: null,
+      createdAt: '2026-12-08T12:00:00.000Z',
+    },
+    {
+      hasUnpublishedChanges: false,
+      canUndo: false,
+      canRedo: false,
+      undoSummary: null,
+      redoSummary: null,
+      undoBlockedReason: null,
+      redoBlockedReason: null,
+      pendingActionCount: 0,
+      latestPublishedVersion: 2,
+      latestPublishedHash: 'new_hash',
+      routerAppliedVersion: 1,
+      routerOnline: true,
+      allowAllMode: true,
+      allowAllUntil: '2026-12-08T14:00:00.000Z',
+      allowAllSetByRole: 'ADMIN',
+    }
+  );
+
+  expect(next.published?.version).toBe(2);
+  expect(next.published?.firewallText).toBe('# new fw\n');
+  expect(next.latestPublishedVersion).toBe(2);
+  expect(next.serverAllowAllMode).toBe(true);
+  expect(next.serverAllowAllUntil).toBe('2026-12-08T14:00:00.000Z');
+  expect(next.settings?.allowAllMode).toBe(true);
+  expect(next.settings?.allowAllUntil).toBe('2026-12-08T14:00:00.000Z');
 });

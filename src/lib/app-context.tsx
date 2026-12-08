@@ -13,6 +13,7 @@ import { api, ApiError, getLastMutationAt, setAuthToken } from './api-client';
 import { clearClientCache, subscribeCacheRevalidation } from './client-cache';
 import {
   buildMergedLocalState,
+  commitPublishedToBaseState,
   createEmptyBaseState,
   createLocalDraftAction,
   type LocalDraftAction,
@@ -572,6 +573,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await api.publishDraft(opsToSend);
       setDraftLog({ history: [], cursor: 0 });
+      setBaseState((prev) => commitPublishedToBaseState(prev, res.published, res.draftState));
       updateDraftStateSnapshot(res.draftState);
       notify(`Published v${res.published.version}`);
       await router.invalidate();
@@ -588,6 +590,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const res = await api.applyConfigVersion(version);
         setDraftLog({ history: [], cursor: 0 });
+        setBaseState((prev) => commitPublishedToBaseState(prev, res.published, res.draftState));
         updateDraftStateSnapshot(res.draftState);
         notify(`Applied v${res.restoredFromVersion} as v${res.published.version}`);
         await router.invalidate();
@@ -712,4 +715,20 @@ export function useAppContext(): AppContextValue {
     throw new Error('useAppContext must be used inside AppProvider');
   }
   return ctx;
+}
+
+export function useMergedDevices() {
+  return useAppContext().mergedState.devices;
+}
+
+export function useMergedGroups() {
+  return useAppContext().mergedState.groups;
+}
+
+export function useMergedSettings() {
+  return useAppContext().mergedState.settings;
+}
+
+export function usePublishStatus() {
+  return useAppContext().draftState;
 }

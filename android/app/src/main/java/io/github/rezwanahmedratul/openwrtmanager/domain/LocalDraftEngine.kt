@@ -1,17 +1,9 @@
 package io.github.rezwanahmedratul.openwrtmanager.domain
 
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import java.time.Instant
 import java.util.UUID
 
 sealed interface ClientPublishOp {
-    fun toJsonObject(): JsonObject
-
     data class GroupCreate(
         val clientId: String,
         val name: String,
@@ -22,20 +14,7 @@ sealed interface ClientPublishOp {
         val startTime: String?,
         val stopTime: String?,
         val weekdays: List<String>,
-    ) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "group.create")
-            put("clientId", clientId)
-            put("name", name)
-            put("description", description)
-            put("enabled", enabled)
-            if (startDate != null) put("startDate", startDate) else put("startDate", JsonNull)
-            if (stopDate != null) put("stopDate", stopDate) else put("stopDate", JsonNull)
-            if (startTime != null) put("startTime", startTime) else put("startTime", JsonNull)
-            if (stopTime != null) put("stopTime", stopTime) else put("stopTime", JsonNull)
-            put("weekdays", JsonArray(weekdays.map { JsonPrimitive(it) }))
-        }
-    }
+    ) : ClientPublishOp
 
     data class GroupUpdate(
         val id: String,
@@ -48,31 +27,9 @@ sealed interface ClientPublishOp {
         val startTime: String? = null,
         val stopTime: String? = null,
         val weekdays: List<String>? = null,
-    ) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "group.update")
-            put("id", id)
-            put("patch", buildJsonObject {
-                if (name != null) put("name", name)
-                if (description != null) put("description", description)
-                if (enabled != null) put("enabled", enabled)
-                if (includeSchedule) {
-                    if (startDate != null) put("startDate", startDate) else put("startDate", JsonNull)
-                    if (stopDate != null) put("stopDate", stopDate) else put("stopDate", JsonNull)
-                    if (startTime != null) put("startTime", startTime) else put("startTime", JsonNull)
-                    if (stopTime != null) put("stopTime", stopTime) else put("stopTime", JsonNull)
-                    put("weekdays", JsonArray((weekdays ?: emptyList()).map { JsonPrimitive(it) }))
-                }
-            })
-        }
-    }
+    ) : ClientPublishOp
 
-    data class GroupDelete(val id: String) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "group.delete")
-            put("id", id)
-        }
-    }
+    data class GroupDelete(val id: String) : ClientPublishOp
 
     data class DeviceCreate(
         val clientId: String,
@@ -80,16 +37,7 @@ sealed interface ClientPublishOp {
         val name: String,
         val enabled: Boolean,
         val groupId: String?,
-    ) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "device.create")
-            put("clientId", clientId)
-            put("mac", mac)
-            put("name", name)
-            put("enabled", enabled)
-            if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
-        }
-    }
+    ) : ClientPublishOp
 
     data class DeviceUpdate(
         val id: String,
@@ -98,27 +46,9 @@ sealed interface ClientPublishOp {
         val enabled: Boolean? = null,
         val updateGroup: Boolean = false,
         val groupId: String? = null,
-    ) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "device.update")
-            put("id", id)
-            put("patch", buildJsonObject {
-                if (mac != null) put("mac", mac)
-                if (name != null) put("name", name)
-                if (enabled != null) put("enabled", enabled)
-                if (updateGroup) {
-                    if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
-                }
-            })
-        }
-    }
+    ) : ClientPublishOp
 
-    data class DeviceDelete(val id: String) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "device.delete")
-            put("id", id)
-        }
-    }
+    data class DeviceDelete(val id: String) : ClientPublishOp
 
     data class SettingsUpdate(
         val baseFirewallTemplate: String? = null,
@@ -127,28 +57,7 @@ sealed interface ClientPublishOp {
         val includeAllowAllUntil: Boolean = false,
         val allowAllDuration: AllowAllDurationSpec? = null,
         val includeAllowAllDuration: Boolean = false,
-    ) : ClientPublishOp {
-        override fun toJsonObject(): JsonObject = buildJsonObject {
-            put("kind", "settings.update")
-            put("patch", buildJsonObject {
-                if (baseFirewallTemplate != null) put("baseFirewallTemplate", baseFirewallTemplate)
-                if (allowAllMode != null) put("allowAllMode", allowAllMode)
-                if (includeAllowAllUntil) {
-                    if (allowAllUntil != null) put("allowAllUntil", allowAllUntil) else put("allowAllUntil", JsonNull)
-                }
-                if (includeAllowAllDuration) {
-                    if (allowAllDuration != null) {
-                        put("allowAllDuration", buildJsonObject {
-                            put("unit", if (allowAllDuration.unit == AllowAllDurationUnit.HOURS) "hours" else "days")
-                            put("value", allowAllDuration.value)
-                        })
-                    } else {
-                        put("allowAllDuration", JsonNull)
-                    }
-                }
-            })
-        }
-    }
+    ) : ClientPublishOp
 }
 
 data class LocalDraftAction(
@@ -527,20 +436,81 @@ object LocalDraftEngine {
     fun normalizePublishOps(ops: List<ClientPublishOp>): List<ClientPublishOp> {
         val createdDevIds = mutableSetOf<String>()
         val deletedDevIds = mutableSetOf<String>()
+        val createdGrpIds = mutableSetOf<String>()
+        val deletedGrpIds = mutableSetOf<String>()
         for (op in ops) {
             if (op is ClientPublishOp.DeviceCreate) createdDevIds.add(op.clientId)
             if (op is ClientPublishOp.DeviceDelete && op.id in createdDevIds) {
                 deletedDevIds.add(op.id)
             }
-        }
-        return ops.filter { op ->
-            when (op) {
-                is ClientPublishOp.DeviceCreate -> op.clientId !in deletedDevIds
-                is ClientPublishOp.DeviceUpdate -> op.id !in deletedDevIds
-                is ClientPublishOp.DeviceDelete -> op.id !in deletedDevIds
-                else -> true
+            if (op is ClientPublishOp.GroupCreate) createdGrpIds.add(op.clientId)
+            if (op is ClientPublishOp.GroupDelete && op.id in createdGrpIds) {
+                deletedGrpIds.add(op.id)
             }
         }
+        return ops.mapNotNull { op ->
+            when (op) {
+                is ClientPublishOp.DeviceCreate -> {
+                    if (op.clientId in deletedDevIds) null
+                    else if (op.groupId != null && op.groupId in deletedGrpIds) op.copy(groupId = null)
+                    else op
+                }
+                is ClientPublishOp.DeviceUpdate -> {
+                    if (op.id in deletedDevIds) null
+                    else if (op.updateGroup && op.groupId != null && op.groupId in deletedGrpIds) op.copy(groupId = null)
+                    else op
+                }
+                is ClientPublishOp.DeviceDelete -> if (op.id in deletedDevIds) null else op
+                is ClientPublishOp.GroupCreate -> if (op.clientId in deletedGrpIds) null else op
+                is ClientPublishOp.GroupUpdate -> if (op.id in deletedGrpIds) null else op
+                is ClientPublishOp.GroupDelete -> if (op.id in deletedGrpIds) null else op
+                else -> op
+            }
+        }
+    }
+
+    fun computeConfigDiff(
+        preview: ConfigPreviewResponse,
+        hasActiveOps: Boolean,
+        previousPublishedConfig: PublishedConfig?,
+    ): Triple<List<UnifiedDiffRow>, List<UnifiedDiffRow>, String?> {
+        val isDraftDiff = preview.published == null || (
+            hasActiveOps &&
+                preview.hasChanges &&
+                (preview.draft.firewallText != preview.published.firewallText ||
+                    preview.draft.ethersText != preview.published.ethersText)
+            )
+        val oldFw: String
+        val oldEth: String
+        val newFw: String
+        val newEth: String
+        val diffLabel: String?
+        if (isDraftDiff) {
+            oldFw = preview.published?.firewallText.orEmpty()
+            oldEth = preview.published?.ethersText.orEmpty()
+            newFw = preview.draft.firewallText
+            newEth = preview.draft.ethersText
+            diffLabel = if (preview.published != null) {
+                "v${preview.published.version} → Draft"
+            } else {
+                "New → Draft"
+            }
+        } else if (previousPublishedConfig != null && preview.published != null) {
+            oldFw = previousPublishedConfig.firewallText
+            oldEth = previousPublishedConfig.ethersText
+            newFw = preview.published.firewallText
+            newEth = preview.published.ethersText
+            diffLabel = "v${previousPublishedConfig.version} → v${preview.published.version}"
+        } else {
+            oldFw = preview.published.firewallText
+            oldEth = preview.published.ethersText
+            newFw = preview.published.firewallText
+            newEth = preview.published.ethersText
+            diffLabel = null
+        }
+        val fw = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldFw, newFw))
+        val eth = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldEth, newEth))
+        return Triple(fw, eth, diffLabel)
     }
 
     /**

@@ -9,6 +9,7 @@ import type {
   DraftActionListItem,
   DraftStateSummary,
   Group,
+  PublishedConfig,
   RouterSettings,
   Weekday,
 } from './types.js';
@@ -112,6 +113,46 @@ export function mergeLocalDraftBaseState(
     return prev;
   }
   return next;
+}
+
+/**
+ * Atomically updates baseState from a successful Publish or Apply Config Version response
+ * so cross-route previews, settings, and version badges never observe stale snapshots.
+ */
+export function commitPublishedToBaseState(
+  prev: LocalDraftBaseState,
+  published: PublishedConfig,
+  draftState: DraftStateSummary
+): LocalDraftBaseState {
+  return {
+    ...prev,
+    published: {
+      version: published.version,
+      hash: published.hash,
+      firewallText: published.firewallText,
+      ethersText: published.ethersText,
+      createdAt: published.createdAt,
+      publishedByName: published.publishedByName,
+      restorable: published.restorable,
+      restoredFromVersion: published.restoredFromVersion,
+    },
+    settings: prev.settings
+      ? {
+          ...prev.settings,
+          allowAllMode: draftState.allowAllMode,
+          allowAllUntil: draftState.allowAllUntil ?? null,
+          allowAllSetByRole: draftState.allowAllSetByRole ?? null,
+          hasUnpublishedChanges: false,
+        }
+      : null,
+    latestPublishedVersion: draftState.latestPublishedVersion,
+    latestPublishedHash: draftState.latestPublishedHash ?? published.hash,
+    routerAppliedVersion: draftState.routerAppliedVersion ?? prev.routerAppliedVersion,
+    routerOnline: draftState.routerOnline ?? prev.routerOnline,
+    serverAllowAllMode: draftState.allowAllMode,
+    serverAllowAllUntil: draftState.allowAllUntil ?? null,
+    serverAllowAllSetByRole: draftState.allowAllSetByRole ?? null,
+  };
 }
 
 function recomputeCounts(
@@ -371,13 +412,14 @@ export function buildMergedLocalState(
 
   let configPreview: ConfigPreviewResponse | null = null;
   if (base.settings) {
-    const fullFw = generateFirewall({
-      baseFirewallTemplate: settings?.baseFirewallTemplate ?? base.settings.baseFirewallTemplate,
-      groups,
-      devices,
-      allowAllMode: effectiveAllowAllMode,
-    });
-    const fullHash = computeConfigHash(fullFw, effectiveEth);
+    const fullFw = base.devicesLoaded
+      ? effectiveFwForDiff
+      : generateFirewall({
+          baseFirewallTemplate: settings?.baseFirewallTemplate ?? base.settings.baseFirewallTemplate,
+          groups,
+          devices,
+          allowAllMode: effectiveAllowAllMode,
+        });
     const textChanged = !base.published
       ? true
       : base.devicesLoaded
@@ -385,13 +427,17 @@ export function buildMergedLocalState(
         : baseFw !== effectiveFwForDiff || baseEth !== effectiveEth;
     const hasDiffAgainstPublished =
       !base.published || (activeOps.length > 0 && textChanged);
+    const fullHash =
+      activeOps.length === 0 && base.published
+        ? base.published.hash
+        : computeConfigHash(fullFw, effectiveEth);
     configPreview = {
       draft: {
         firewallText:
           activeOps.length === 0 && base.published ? base.published.firewallText : fullFw,
         ethersText:
           activeOps.length === 0 && base.published ? base.published.ethersText : effectiveEth,
-        hash: activeOps.length === 0 && base.published ? base.published.hash : fullHash,
+        hash: fullHash,
       },
       published: base.published,
       hasChanges: hasDiffAgainstPublished,
@@ -528,21 +574,47 @@ export function createLocalDraftAction(
 }
 
 export function normalizePublishOpsForRequest(ops: ClientPublishOp[]): ClientPublishOp[] {
-  // Drop local-created entities that were deleted in the same local session when safe
+  // Drop local-created entities (devices & groups) that were deleted in the same local session
   const createdDeviceIds = new Set<string>();
   const deletedCreatedDeviceIds = new Set<string>();
+  const createdGroupIds = new Set<string>();
+  const deletedCreatedGroupIds = new Set<string>();
+
   for (const op of ops) {
     if (op.kind === 'device.create') createdDeviceIds.add(op.clientId);
     if (op.kind === 'device.delete' && createdDeviceIds.has(op.id)) {
       deletedCreatedDeviceIds.add(op.id);
     }
+    if (op.kind === 'group.create') createdGroupIds.add(op.clientId);
+    if (op.kind === 'group.delete' && createdGroupIds.has(op.id)) {
+      deletedCreatedGroupIds.add(op.id);
+    }
   }
-  return ops.filter((op) => {
-    if (op.kind === 'device.create' && deletedCreatedDeviceIds.has(op.clientId)) return false;
-    if (op.kind === 'device.update' && deletedCreatedDeviceIds.has(op.id)) return false;
-    if (op.kind === 'device.delete' && deletedCreatedDeviceIds.has(op.id)) return false;
-    return true;
-  });
+
+  const result: ClientPublishOp[] = [];
+  for (const op of ops) {
+    if (op.kind === 'device.create' && deletedCreatedDeviceIds.has(op.clientId)) continue;
+    if (op.kind === 'device.update' && deletedCreatedDeviceIds.has(op.id)) continue;
+    if (op.kind === 'device.delete' && deletedCreatedDeviceIds.has(op.id)) continue;
+    if (op.kind === 'group.create' && deletedCreatedGroupIds.has(op.clientId)) continue;
+    if (op.kind === 'group.update' && deletedCreatedGroupIds.has(op.id)) continue;
+    if (op.kind === 'group.delete' && deletedCreatedGroupIds.has(op.id)) continue;
+
+    if (op.kind === 'device.create' && op.groupId && deletedCreatedGroupIds.has(op.groupId)) {
+      result.push({ ...op, groupId: null });
+      continue;
+    }
+    if (
+      op.kind === 'device.update' &&
+      op.patch.groupId &&
+      deletedCreatedGroupIds.has(op.patch.groupId)
+    ) {
+      result.push({ ...op, patch: { ...op.patch, groupId: null } });
+      continue;
+    }
+    result.push(op);
+  }
+  return result;
 }
 
 export type { Weekday };

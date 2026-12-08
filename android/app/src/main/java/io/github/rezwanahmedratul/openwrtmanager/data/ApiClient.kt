@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -468,5 +469,84 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
 
     companion object {
         private const val HTTP_CACHE_SIZE_BYTES = 5L * 1024 * 1024
+    }
+}
+
+internal fun ClientPublishOp.toJsonObject(): JsonObject = when (this) {
+    is ClientPublishOp.GroupCreate -> buildJsonObject {
+        put("kind", "group.create")
+        put("clientId", clientId)
+        put("name", name)
+        put("description", description)
+        put("enabled", enabled)
+        if (startDate != null) put("startDate", startDate) else put("startDate", JsonNull)
+        if (stopDate != null) put("stopDate", stopDate) else put("stopDate", JsonNull)
+        if (startTime != null) put("startTime", startTime) else put("startTime", JsonNull)
+        if (stopTime != null) put("stopTime", stopTime) else put("stopTime", JsonNull)
+        put("weekdays", JsonArray(weekdays.map { JsonPrimitive(it) }))
+    }
+    is ClientPublishOp.GroupUpdate -> buildJsonObject {
+        put("kind", "group.update")
+        put("id", id)
+        put("patch", buildJsonObject {
+            if (name != null) put("name", name)
+            if (description != null) put("description", description)
+            if (enabled != null) put("enabled", enabled)
+            if (includeSchedule) {
+                if (startDate != null) put("startDate", startDate) else put("startDate", JsonNull)
+                if (stopDate != null) put("stopDate", stopDate) else put("stopDate", JsonNull)
+                if (startTime != null) put("startTime", startTime) else put("startTime", JsonNull)
+                if (stopTime != null) put("stopTime", stopTime) else put("stopTime", JsonNull)
+                put("weekdays", JsonArray((weekdays ?: emptyList()).map { JsonPrimitive(it) }))
+            }
+        })
+    }
+    is ClientPublishOp.GroupDelete -> buildJsonObject {
+        put("kind", "group.delete")
+        put("id", id)
+    }
+    is ClientPublishOp.DeviceCreate -> buildJsonObject {
+        put("kind", "device.create")
+        put("clientId", clientId)
+        put("mac", mac)
+        put("name", name)
+        put("enabled", enabled)
+        if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
+    }
+    is ClientPublishOp.DeviceUpdate -> buildJsonObject {
+        put("kind", "device.update")
+        put("id", id)
+        put("patch", buildJsonObject {
+            if (mac != null) put("mac", mac)
+            if (name != null) put("name", name)
+            if (enabled != null) put("enabled", enabled)
+            if (updateGroup) {
+                if (groupId != null) put("groupId", groupId) else put("groupId", JsonNull)
+            }
+        })
+    }
+    is ClientPublishOp.DeviceDelete -> buildJsonObject {
+        put("kind", "device.delete")
+        put("id", id)
+    }
+    is ClientPublishOp.SettingsUpdate -> buildJsonObject {
+        put("kind", "settings.update")
+        put("patch", buildJsonObject {
+            if (baseFirewallTemplate != null) put("baseFirewallTemplate", baseFirewallTemplate)
+            if (allowAllMode != null) put("allowAllMode", allowAllMode)
+            if (includeAllowAllUntil) {
+                if (allowAllUntil != null) put("allowAllUntil", allowAllUntil) else put("allowAllUntil", JsonNull)
+            }
+            if (includeAllowAllDuration) {
+                if (allowAllDuration != null) {
+                    put("allowAllDuration", buildJsonObject {
+                        put("unit", if (allowAllDuration.unit == AllowAllDurationUnit.HOURS) "hours" else "days")
+                        put("value", allowAllDuration.value)
+                    })
+                } else {
+                    put("allowAllDuration", JsonNull)
+                }
+            }
+        })
     }
 }

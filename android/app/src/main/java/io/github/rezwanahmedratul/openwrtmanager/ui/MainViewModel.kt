@@ -187,6 +187,7 @@ class MainViewModel(
     private var previousPublishedConfig: PublishedConfig? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var diffJob: Job? = null
     private var sessionDismissedUpdateTag: String? = null
     private var isHandlingAuthCallback = false
     private var deferredAutoUpdatePrompt = false
@@ -284,45 +285,14 @@ class MainViewModel(
             val prevSnapshot = previousPublishedConfig?.takeIf {
                 preview.published != null && it.version < preview.published.version
             }
-            viewModelScope.launch {
+            diffJob?.cancel()
+            diffJob = viewModelScope.launch {
                 val (fwDiff, ethDiff, summary) = withContext(defaultDispatcher) {
-                    val isDraftDiff = preview.published == null || (
-                        merged.activeOps.isNotEmpty() &&
-                            preview.hasChanges &&
-                            (preview.draft.firewallText != preview.published.firewallText ||
-                                preview.draft.ethersText != preview.published.ethersText)
-                        )
-                    val oldFw: String
-                    val oldEth: String
-                    val newFw: String
-                    val newEth: String
-                    val diffLabel: String?
-                    if (isDraftDiff) {
-                        oldFw = preview.published?.firewallText.orEmpty()
-                        oldEth = preview.published?.ethersText.orEmpty()
-                        newFw = preview.draft.firewallText
-                        newEth = preview.draft.ethersText
-                        diffLabel = if (preview.published != null) {
-                            "v${preview.published.version} → Draft"
-                        } else {
-                            "New → Draft"
-                        }
-                    } else if (prevSnapshot != null) {
-                        oldFw = prevSnapshot.firewallText
-                        oldEth = prevSnapshot.ethersText
-                        newFw = preview.published.firewallText
-                        newEth = preview.published.ethersText
-                        diffLabel = "v${prevSnapshot.version} → v${preview.published.version}"
-                    } else {
-                        oldFw = preview.published.firewallText
-                        oldEth = preview.published.ethersText
-                        newFw = preview.published.firewallText
-                        newEth = preview.published.ethersText
-                        diffLabel = null
-                    }
-                    val fw = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldFw, newFw))
-                    val eth = UnifiedDiff.foldUnchangedRows(UnifiedDiff.buildUnifiedRows(oldEth, newEth))
-                    Triple(fw, eth, diffLabel)
+                    LocalDraftEngine.computeConfigDiff(
+                        preview = preview,
+                        hasActiveOps = merged.activeOps.isNotEmpty(),
+                        previousPublishedConfig = prevSnapshot,
+                    )
                 }
                 _config.update {
                     it.copy(
@@ -1237,8 +1207,7 @@ class MainViewModel(
             runCatching {
                 repo.withAuthedApi { url, tok -> repo.api.applyConfigVersion(url, tok, version) }
             }.onSuccess { res ->
-                draftHistory.clear()
-                draftCursor = 0
+                clearLocalDraftState()
                 baseState.published?.takeIf { it.version < res.published.version }?.let { prev ->
                     val prevConfig = PublishedConfig(
                         version = prev.version,
