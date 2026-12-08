@@ -39,9 +39,9 @@ Support **Dark Mode** (primary), **Light Mode**, and **System** (do not use Andr
 ## 2. User Roles & Permissions
 
 The UI adapts dynamically to three invite-only roles:
-1. **`ADMIN`**: Full access to all screens, all `Group`s, `Ungrouped` devices, `Draft History`, `Undo`/`Redo` (any action), `Publish`, `Config`, `Router`, `Audit Log`, and `Settings`.
-2. **`MANAGER`**: Sees only assigned `Group`s (no `Ungrouped`, no `Config`/`Router`/`Audit Log`/`Settings`). Can view (`VIEW`) or edit (`MANAGE`) devices and edit group metadata/schedules in `MANAGE` groups, plus `Undo`/`Redo` own actions and `Publish`.
-3. **`MEMBER`**: Same visibility as `MANAGER`, and can manage devices + `Publish` in `MANAGE` groups, but **cannot** create, edit, delete, or toggle `Group`s.
+1. **`ADMIN`**: Full access to all screens, all `Group`s, `Ungrouped` devices, `Draft History`, `Undo`/`Redo` (any action), `Publish`, `Config`, `Router`, `Audit Log`, and `Settings` (including Indefinite + unlimited timed `Allow All Mode`, accounts, and template).
+2. **`MANAGER`**: Sees only assigned `Group`s (no `Ungrouped`, no `Config`/`Router`/`Audit Log`). When granted `MANAGE`, can edit devices and group metadata/schedules, access `Settings` (timed `Allow All Mode` up to 7 days only), `Undo`/`Redo` own actions, and `Publish`.
+3. **`MEMBER`**: Same visibility as `MANAGER`, and when granted `MANAGE` can manage devices, access `Settings` (timed `Allow All Mode` up to 3 days only), and `Publish`, but **cannot** create, edit, delete, or toggle `Group`s. (`VIEW`-only accounts have no `Settings` access.)
 
 ---
 
@@ -55,7 +55,8 @@ Every configuration change is **staged as a Draft Action** before being **Publis
   - **Draft Controls** (visible only if the user can publish): `Draft History`, `Undo`, `Redo`, and `Publish` CTA. Design these so they feel clean, spacious, and one-handed—never cramped.
 - **Bottom Navigation**:
   - **`ADMIN`**: `Home` (Overview), `Devices`, `Config`, `More` (opens access to `Router`, `Audit Log`, `Settings`, `Account`).
-  - **`MANAGER` & `MEMBER`**: `Home` (Overview), `Devices`, `Account`.
+  - **`MANAGER` & `MEMBER` (`MANAGE`)**: `Home` (Overview), `Devices`, `Settings`, `Account`.
+  - **`MANAGER` & `MEMBER` (`VIEW`-only)**: `Home` (Overview), `Devices`, `Account`.
 - **Draft History Sheet**: List of pending `Draft Action`s showing sequence `#seq` (or `Undone` badge), summary, operator name, relative time, and an amber warning if an item cannot be undone out of order; includes Refresh and empty state.
 - **Publish Confirmation Dialog**: Shows pending draft count + an explicit warning banner if `Allow All Mode` is currently ON.
 
@@ -75,7 +76,7 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 ---
 
 ### B. Overview (`Home` — All Roles)
-- **Allow All Mode Alert** (when ON): Prominent amber warning banner noting that all LAN devices currently have WAN access.
+- **Allow All Mode Alert** (when ON): Prominent warning banner noting that all LAN devices currently have WAN access, including the `12-hour AM/PM` expiration time when timed.
 - **KPI Stat Cards**: `Allowed` count, `Blocked` count, `Groups` (`active/total`), and (`ADMIN` only) tappable `Ungrouped` count (highlighted amber if > 0; taps jump to Devices filtered to `Ungrouped`).
 - **Router Heartbeat Card** (all roles):
   - `Online` / `Offline` status pill.
@@ -137,13 +138,13 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 
 ---
 
-### G. Settings (`Settings` — `ADMIN` only)
-- **Allow All Mode Card**: Switch with destructive confirmation dialog when turning ON (*grants WAN access to all LAN devices regardless of allowlist once published*).
-- **Accounts Management**:
+### G. Settings (`Settings` — `ADMIN` & `MANAGE`-capable `MANAGER`/`MEMBER`)
+- **Access Control Pause (`Allow All Mode`) Card**: Strictly monochrome (`canvas`/`surface`/`hairline`, no extra colors) with plain, jargon-free copy and `12-hour AM/PM` timestamps. Shows active state (`Off`, `Active · Indefinite`, or `Active until <date, h:mm AM/PM>`), **Hours** (`1–12`), **Days** (`1–3` `MEMBER`, `1–7` `MANAGER`, `1–30` `ADMIN`), and **Pick a date and time** (calendar starting Today + `12-hour AM/PM` time picker) with **Save to Draft** and **Turn Off** actions (respecting max-wins / role-precedence rules and showing an inline cap prompt + max-select option when `MANAGER`/`MEMBER` exceed their limit). `ADMIN` also retains the **Indefinite** switch (with confirmation when turning ON).
+- **Accounts Management (`ADMIN` only)**:
   - Header with count + `Invite` CTA.
   - Account cards showing name (`(You)` badge on self), monospace email, `Role · Status · Group count`, and `Edit` / `Delete` actions (no self-delete; Delete shows confirmation).
   - **Invite / Edit Account Sheet**: Google email (locked on edit), Display Name, Role selector (`Admin`, `Manager`, `Member`), `Account Active` toggle (on edit), and a clean **Group Permissions Matrix** (`None` | `View` | `Manage` per group) when role is non-Admin.
-- **Base Firewall Template Card**: Multi-line monospace UCI config editor with `Reset` and `Save to Draft` actions.
+- **Base Firewall Template Card (`ADMIN` only)**: Multi-line monospace UCI config editor with `Reset` and `Save to Draft` actions.
 
 ---
 

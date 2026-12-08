@@ -13,11 +13,11 @@ An invite-only operator role with full control over **MANAGER** and **MEMBER** a
 _Avoid_: Superuser, owner, root
 
 **MANAGER**:
-An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Group**s assigned by an **ADMIN**, able to edit assigned **Group**s (name, description, schedule) as well as manage **DEVICE**s and publish when granted `MANAGE`.
+An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Group**s assigned by an **ADMIN**, able to edit assigned **Group**s (name, description, schedule), manage **DEVICE**s, stage timed **Allow All Mode** (up to 7 days), and publish when granted `MANAGE`.
 _Avoid_: Sub-admin, moderator, editor
 
 **MEMBER**:
-An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Group**s assigned by an **ADMIN**, able to manage **DEVICE**s and publish when granted `MANAGE` without editing **Group** metadata or schedules.
+An invite-only operator role with **Group Permission** (`VIEW` or `MANAGE`) scoped to specific **Group**s assigned by an **ADMIN**, able to manage **DEVICE**s, stage timed **Allow All Mode** (up to 3 days), and publish when granted `MANAGE` without editing **Group** metadata or schedules.
 _Avoid_: User, guest, editor
 
 **DEVICE**:
@@ -41,7 +41,7 @@ The static OpenWrt UCI `/etc/config/firewall` configuration (defaults, zones, an
 _Avoid_: Config skeleton, raw firewall
 
 **Allow All Mode**:
-A global switch that appends `config forwarding` (`lan` to `wan`) to the generated firewall configuration, granting internet access to all LAN **DEVICE**s regardless of individual allowlist state.
+A global access state—indefinite for **ADMIN**, or timed up to 7 days for **MANAGER** and 3 days for **MEMBER**—that appends `config forwarding` (`lan` to `wan`) to the generated firewall configuration, granting internet access to all LAN **DEVICE**s regardless of individual allowlist state until turned off or expired.
 _Avoid_: Bypass mode, open mode
 
 **Draft Action**:
@@ -49,7 +49,7 @@ A reversible, unpublished client-local mutation staged in app memory (never pers
 _Avoid_: Pending commit, change log, staged edit
 
 **Published Config**:
-An immutable, versioned snapshot of the generated `firewall` and `ethers` files—and the underlying **DEVICE**, **Group**, **Base Firewall Template**, and **Allow All Mode** state—exposed to the OpenWrt router for polling and available for **ADMIN** rollback by publishing a restored version.
+An immutable, versioned snapshot of the generated `firewall` and `ethers` files—and the underlying **DEVICE**, **Group**, **Base Firewall Template**, and **Allow All Mode** state (including any active expiration)—exposed to the OpenWrt router for polling and available for **ADMIN** rollback by publishing a restored version.
 _Avoid_: Live state, active draft
 
 **Router Sync Log**:

@@ -21,12 +21,12 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
   - Edit `Base Firewall Template`, toggle `Allow All Mode`, view `/preview` (`Published Config` diffs & version history), view `Audit Log`, view `Router Heartbeat` / `Router Sync Log` status (and run `POST /api/admin/router/simulate-sync`), undo/redo any unpublished `Draft Action`, and `Publish`.
 - **`MANAGER`**:
   - Sees **only** `Group`s explicitly assigned to them via `Group Permission`, plus `Router Heartbeat` status on Overview.
-  - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s.
-  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, edit assigned `Group` metadata/schedules (`PATCH /api/groups/:id`), undo/redo their own unpublished `Draft Action`s, and `Publish`.
+  - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s (no `Settings` access).
+  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, edit assigned `Group` metadata/schedules (`PATCH /api/groups/:id`), access `Settings` to stage timed `Allow All Mode` (up to **7 days**, `1–12` hours, `1–7` days, or date+time), undo/redo their own unpublished `Draft Action`s, and `Publish`.
 - **`MEMBER`**:
   - Sees **only** `Group`s explicitly assigned to them via `Group Permission`, plus `Router Heartbeat` status on Overview.
-  - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s.
-  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, undo/redo their own unpublished `Draft Action`s, and `Publish`, but **cannot** edit `Group` metadata or schedules.
+  - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s (no `Settings` access).
+  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, access `Settings` to stage timed `Allow All Mode` (up to **3 days**, `1–12` hours, `1–3` days, or date+time), undo/redo their own unpublished `Draft Action`s, and `Publish`, but **cannot** edit `Group` metadata or schedules.
 - **Account Deletion (`DELETE /api/admin/accounts/:id`)**:
   - Requires explicit confirmation in the Settings UI modal before deletion.
   - Blocks self-deletion (`400`) and enforces the last-active-`ADMIN` guard (`400`) on `DELETE` as well as `PATCH`.
@@ -56,7 +56,8 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 ## 5. Draft, Undo/Redo, Publish, Version Revert & Audit Log
 - All edits mutate the DB draft state and record a reversible field-level `Draft Action` in the DB-backed Undo/Redo stack (`draft_actions`), tagged with `entity_keys`, `target_group_ids`, and `undone_by_admin`.
 - Out-of-order Undo/Redo is rejected (`409 Conflict`) if a newer active `Draft Action` touches the same entity or if a uniqueness/referential conflict exists; `group.delete` undo restores `Group Permission`s and only re-attaches `Ungrouped` `DEVICE`s.
-- Clicking **Publish** creates an immutable `Published Config` snapshot (including a structured `snapshot_json` of `DEVICE`s, `Group`s, `Base Firewall Template`, and `Allow All Mode`), increments the config version, and resets `draft_actions`.
+- Clicking **Publish** creates an immutable `Published Config` snapshot (including a structured `snapshot_json` of `DEVICE`s, `Group`s, `Base Firewall Template`, and `Allow All Mode` state), increments the config version, and resets `draft_actions`. Publishing is also permitted when `Allow All Mode` or its `allowAllUntil` timer changes even if the rendered `firewall` text is identical.
+- **Timed `Allow All Mode` Precedence & Auto-Expiry**: See [ADR-0010](adr/0010-timed-allow-all-server-expiry.md). Non-`ADMIN` accounts obey a maximum-wins rule (cannot shorten or turn off an active timer set by a higher role or extend past 3 days for `MEMBER` / 7 days for `MANAGER`), while `ADMIN` can set any duration, toggle indefinite mode, shorten, or turn off anytime. Server polling (`/api/config/version`) and app reads auto-expire due timers (`System (Auto-Expire)`).
 - **Config Preview, Diff & Version History**: Compare current draft `firewall` / `ethers` output against the latest (or any historical) `Published Config`, download files, or (for `ADMIN`) **Apply** a previous snapshotted `Published Config` version to restore DB state and immediately publish a new monotonic version.
 - **Audit Log**: Records who performed each mutation, undo/redo, account change, simulated sync, version revert, and publish.
 
@@ -80,7 +81,7 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
   3. **Config (`PreviewPage`, `ADMIN`)** — `firewall` and `ethers` tabs comparing Draft vs latest `Published Config`, historical version diff/rollback, and raw download.
   4. **Router (`RouterPage`, `ADMIN`)** — `Router Heartbeat` telemetry, applied config version, `Router Sync Log` history, `Simulate Sync` button, and `sync-config.sh` setup snippet.
   5. **Audit Log (`LogsPage`, `ADMIN`)** — Filterable and searchable `Audit Log`.
-  6. **Settings (`SettingsPage`, `ADMIN`)** — `Allow All Mode` toggle, `Account` invite list & per-`Group` `VIEW`/`MANAGE` permission matrix, and `Base Firewall Template` editor.
+  6. **Settings (`SettingsPage`, `ADMIN` + `MANAGE` `MANAGER`/`MEMBER`)** — Minimal monochrome **Allow All Mode** card (plain copy, `12-hour AM/PM` times): `ADMIN` gets an Indefinite switch plus `1–12` hours, `1–30` days, and **Pick a date and time** (`Save to Draft` / `Turn Off`); `MANAGE`-capable `MANAGER` (max 7 days) and `MEMBER` (max 3 days) see *only* the timed controls and receive an inline cap prompt with one-click max selection if exceeding their limit. `Account` invite list & per-`Group` `VIEW`/`MANAGE` permission matrix and `Base Firewall Template` editor remain `ADMIN`-only.
   7. **Account (`ProfilePage`)** — Signed-in Google account info, role & assigned groups, theme preference, local `Sign Out`, and global `Sign Out All Devices`.
 - **UX & Input Ergonomics**:
   - **Segmented MAC Input (`MacSegmentInput`)**: 6 two-character hex boxes (`XX:XX:XX:XX:XX:XX`) with auto-advance and backspace-to-previous-box navigation.
