@@ -3,6 +3,7 @@ import {
   buildMergedLocalState,
   createEmptyBaseState,
   createLocalDraftAction,
+  mergeLocalDraftBaseState,
   newLocalId,
   normalizePublishOpsForRequest,
 } from '../local-draft';
@@ -119,4 +120,26 @@ test('normalizePublishOpsForRequest drops locally created devices deleted before
     },
   ]);
   expect(ops.length).toBe(0);
+});
+
+test('mergeLocalDraftBaseState ignores undefined keys when navigating from Config back to Overview', () => {
+  const afterPreview = mergeLocalDraftBaseState(createEmptyBaseState(), {
+    groups: [sampleGroup],
+    devices: [sampleDevice],
+    devicesLoaded: true,
+    settings: sampleSettings,
+    latestPublishedVersion: 5,
+  });
+
+  const afterOverview = mergeLocalDraftBaseState(afterPreview, {
+    groups: undefined,
+    latestPublishedVersion: 5,
+  });
+
+  expect(afterOverview.groups).toEqual([sampleGroup]);
+  expect(afterOverview.devices).toEqual([sampleDevice]);
+  expect(afterOverview.devicesLoaded).toBe(true);
+
+  const merged = buildMergedLocalState(afterOverview, [], 0);
+  expect(merged.groups.length).toBe(1);
 });

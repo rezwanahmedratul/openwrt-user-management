@@ -71,6 +71,40 @@ export function createEmptyBaseState(): LocalDraftBaseState {
   };
 }
 
+/**
+ * Merges a partial server snapshot into the local draft base state, ignoring
+ * explicit `undefined` properties so conditional route fields never clobber
+ * previously loaded slices.
+ */
+export function mergeLocalDraftBaseState(
+  prev: LocalDraftBaseState,
+  partial: Partial<LocalDraftBaseState>
+): LocalDraftBaseState {
+  const next: LocalDraftBaseState = { ...prev };
+  for (const key of Object.keys(partial) as Array<keyof LocalDraftBaseState>) {
+    const value = partial[key];
+    if (value !== undefined) {
+      (next as Record<keyof LocalDraftBaseState, unknown>)[key] = value;
+    }
+  }
+  if (
+    prev.groups === next.groups &&
+    prev.devices === next.devices &&
+    prev.devicesLoaded === next.devicesLoaded &&
+    prev.settings === next.settings &&
+    prev.dashboard === next.dashboard &&
+    prev.published === next.published &&
+    prev.latestPublishedVersion === next.latestPublishedVersion &&
+    prev.latestPublishedHash === next.latestPublishedHash &&
+    prev.routerAppliedVersion === next.routerAppliedVersion &&
+    prev.routerOnline === next.routerOnline &&
+    prev.serverAllowAllMode === next.serverAllowAllMode
+  ) {
+    return prev;
+  }
+  return next;
+}
+
 function recomputeCounts(
   rawGroups: Group[],
   rawDevices: Device[]

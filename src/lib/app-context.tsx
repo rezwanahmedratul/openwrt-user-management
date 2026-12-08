@@ -18,6 +18,7 @@ import {
   type LocalDraftAction,
   type LocalDraftBaseState,
   type MergedLocalState,
+  mergeLocalDraftBaseState,
   normalizePublishOpsForRequest,
 } from './local-draft';
 import { cancelIdleWarmup, startIdleWarmup } from './prefetch';
@@ -477,25 +478,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const ingestServerBase = useCallback((partial: Partial<LocalDraftBaseState>) => {
-    setBaseState((prev) => {
-      const next: LocalDraftBaseState = { ...prev, ...partial };
-      if (
-        prev.groups === next.groups &&
-        prev.devices === next.devices &&
-        prev.devicesLoaded === next.devicesLoaded &&
-        prev.settings === next.settings &&
-        prev.dashboard === next.dashboard &&
-        prev.published === next.published &&
-        prev.latestPublishedVersion === next.latestPublishedVersion &&
-        prev.latestPublishedHash === next.latestPublishedHash &&
-        prev.routerAppliedVersion === next.routerAppliedVersion &&
-        prev.routerOnline === next.routerOnline &&
-        prev.serverAllowAllMode === next.serverAllowAllMode
-      ) {
-        return prev;
-      }
-      return next;
-    });
+    setBaseState((prev) => mergeLocalDraftBaseState(prev, partial));
   }, []);
 
   const stageDraftAction = useCallback(
