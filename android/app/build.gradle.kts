@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.rezwanahmedratul.openwrtmanager"
         minSdk = 30
         targetSdk = 35
-        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1)
-        versionName = (System.getenv("ANDROID_VERSION_NAME") ?: "1.0.0")
+        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 10052)
+        versionName = (System.getenv("ANDROID_VERSION_NAME") ?: "1.0.52")
         val githubReleaseRepo = System.getenv("ANDROID_GITHUB_REPO")
             ?.takeIf { it.isNotBlank() }
             ?: "rezwanahmedratul/openwrt-user-management"
