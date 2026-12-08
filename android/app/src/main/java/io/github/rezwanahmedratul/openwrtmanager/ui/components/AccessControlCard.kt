@@ -63,15 +63,12 @@ fun AccessControlCard(
 
     val isAdmin = Rbac.isAdmin(currentAccount)
     val maxDays = Rbac.getAllowAllMaxDays(currentAccount.role)
-    val dropdownMaxDays = Rbac.getAllowAllDropdownMaxDays(currentAccount.role)
     val zone = remember { ZoneId.systemDefault() }
 
     var selectedHours by remember { mutableStateOf<Int?>(null) }
-    var selectedDays by remember { mutableStateOf<Int?>(null) }
     var calendarOpen by remember { mutableStateOf(false) }
 
     var hoursMenuOpen by remember { mutableStateOf(false) }
-    var daysMenuOpen by remember { mutableStateOf(false) }
     var hour12MenuOpen by remember { mutableStateOf(false) }
     var minuteMenuOpen by remember { mutableStateOf(false) }
 
@@ -113,11 +110,10 @@ fun AccessControlCard(
         null
     }
 
-    val candidateInstant: Instant? = remember(selectedHours, selectedDays, pickedInstant, capError, calendarOpen) {
+    val candidateInstant: Instant? = remember(selectedHours, pickedInstant, capError, calendarOpen) {
         val now = Instant.now()
         when {
             selectedHours != null -> now.plusSeconds(selectedHours!!.toLong() * 3_600L)
-            selectedDays != null -> now.plusSeconds(selectedDays!!.toLong() * 86_400L)
             calendarOpen && pickedInstant != null && capError == null -> pickedInstant
             else -> null
         }
@@ -169,7 +165,7 @@ fun AccessControlCard(
     val canSaveDraft = !saving &&
         blockedByHigherWindow == null &&
         capError == null &&
-        (selectedHours != null || selectedDays != null || (calendarOpen && pickedInstant != null))
+        (selectedHours != null || (calendarOpen && pickedInstant != null))
 
     StitchCard {
         Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
@@ -245,70 +241,33 @@ fun AccessControlCard(
 
             HorizontalDivider(color = c.outline, thickness = 1.dp)
 
-            // Hours & Days Dropdowns
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(s.sm),
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    MonochromeSelectField(
-                        label = "Hours",
-                        valueText = selectedHours?.let { "$it ${if (it == 1) "hour" else "hours"}" } ?: "Select",
-                        onClick = { hoursMenuOpen = true },
-                    )
-                    DropdownMenu(
-                        expanded = hoursMenuOpen,
-                        onDismissRequest = { hoursMenuOpen = false },
-                        modifier = Modifier.background(c.surface),
-                    ) {
-                        (1..12).forEach { h ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "$h ${if (h == 1) "hour" else "hours"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurface,
-                                    )
-                                },
-                                onClick = {
-                                    hoursMenuOpen = false
-                                    selectedHours = h
-                                    selectedDays = null
-                                    calendarOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f)) {
-                    MonochromeSelectField(
-                        label = if (maxDays != null) "Days (max $maxDays)" else "Days",
-                        valueText = selectedDays?.let { "$it ${if (it == 1) "day" else "days"}" } ?: "Select",
-                        onClick = { daysMenuOpen = true },
-                    )
-                    DropdownMenu(
-                        expanded = daysMenuOpen,
-                        onDismissRequest = { daysMenuOpen = false },
-                        modifier = Modifier.background(c.surface),
-                    ) {
-                        (1..dropdownMaxDays).forEach { d ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "$d ${if (d == 1) "day" else "days"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurface,
-                                    )
-                                },
-                                onClick = {
-                                    daysMenuOpen = false
-                                    selectedDays = d
-                                    selectedHours = null
-                                    calendarOpen = false
-                                },
-                            )
-                        }
+            // Hours Dropdown
+            Box(modifier = Modifier.fillMaxWidth()) {
+                MonochromeSelectField(
+                    label = "Hours",
+                    valueText = selectedHours?.let { "$it ${if (it == 1) "hour" else "hours"}" } ?: "Select",
+                    onClick = { hoursMenuOpen = true },
+                )
+                DropdownMenu(
+                    expanded = hoursMenuOpen,
+                    onDismissRequest = { hoursMenuOpen = false },
+                    modifier = Modifier.background(c.surface),
+                ) {
+                    listOf(1, 2, 3, 6, 8, 12).forEach { h ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "$h ${if (h == 1) "hour" else "hours"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.onSurface,
+                                )
+                            },
+                            onClick = {
+                                hoursMenuOpen = false
+                                selectedHours = h
+                                calendarOpen = false
+                            },
+                        )
                     }
                 }
             }
@@ -330,7 +289,6 @@ fun AccessControlCard(
                         calendarOpen = next
                         if (next) {
                             selectedHours = null
-                            selectedDays = null
                             if (pickedDate == null) pickedDate = today
                         }
                     }
@@ -623,7 +581,7 @@ fun AccessControlCard(
             ) {
                 val previewCopy = when {
                     candidateInstant == null -> ""
-                    selectedHours != null || selectedDays != null ->
+                    selectedHours != null ->
                         "Ends around ${Formatters.dateTime12h(candidateInstant.toString())} once published"
                     else -> "Until ${Formatters.dateTime12h(candidateInstant.toString())}"
                 }
@@ -643,10 +601,6 @@ fun AccessControlCard(
                             selectedHours != null -> {
                                 onStageDuration(AllowAllDurationUnit.HOURS, selectedHours!!)
                                 selectedHours = null
-                            }
-                            selectedDays != null -> {
-                                onStageDuration(AllowAllDurationUnit.DAYS, selectedDays!!)
-                                selectedDays = null
                             }
                             calendarOpen && pickedInstant != null && capError == null -> {
                                 onStageUntil(pickedInstant.toString())

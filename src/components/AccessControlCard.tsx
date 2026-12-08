@@ -4,7 +4,6 @@ import { ToggleSwitch } from './ToggleSwitch';
 import { formatDateTime12h } from '../lib/format';
 import {
   canTurnOffAllowAll,
-  getAllowAllDropdownMaxDays,
   getAllowAllMaxDays,
   isAdmin,
 } from '../lib/rbac';
@@ -80,10 +79,8 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
 }) => {
   const admin = isAdmin(currentAccount);
   const maxDays = getAllowAllMaxDays(currentAccount.role);
-  const dropdownMaxDays = getAllowAllDropdownMaxDays(currentAccount.role);
 
   const [selectedHours, setSelectedHours] = useState<string>('');
-  const [selectedDays, setSelectedDays] = useState<string>('');
   const [calendarOpen, setCalendarOpen] = useState(false);
 
   const initialNow = useMemo(() => new Date(), []);
@@ -131,14 +128,11 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
     if (selectedHours) {
       return Date.now() + Number(selectedHours) * 3_600_000;
     }
-    if (selectedDays) {
-      return Date.now() + Number(selectedDays) * 86_400_000;
-    }
     if (calendarOpen && pickedTimestamp && !selectionError) {
       return pickedTimestamp.getTime();
     }
     return null;
-  }, [calendarOpen, pickedTimestamp, selectedDays, selectedHours, selectionError]);
+  }, [calendarOpen, pickedTimestamp, selectedHours, selectionError]);
 
   const blockedByLongerActiveWindow = useMemo(() => {
     if (admin || !allowAllMode) return null;
@@ -191,15 +185,6 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
   const handleHoursChange = (val: string) => {
     setSelectedHours(val);
     if (val) {
-      setSelectedDays('');
-      setCalendarOpen(false);
-    }
-  };
-
-  const handleDaysChange = (val: string) => {
-    setSelectedDays(val);
-    if (val) {
-      setSelectedHours('');
       setCalendarOpen(false);
     }
   };
@@ -209,7 +194,6 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
     setCalendarOpen(next);
     if (next) {
       setSelectedHours('');
-      setSelectedDays('');
       if (!pickedDate) {
         setPickedDate(todayStart);
         setViewYear(todayStart.getFullYear());
@@ -248,23 +232,6 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
       ]);
       onNotify(`Saved ${hrs} ${hrs === 1 ? 'hour' : 'hours'} pause to draft`);
       setSelectedHours('');
-      return;
-    }
-
-    if (selectedDays) {
-      const days = Number(selectedDays);
-      onStageAction(`Pause access control for ${days} ${days === 1 ? 'day' : 'days'}`, [
-        {
-          kind: 'settings.update',
-          patch: {
-            allowAllMode: true,
-            allowAllUntil: null,
-            allowAllDuration: { unit: 'days', value: days },
-          },
-        },
-      ]);
-      onNotify(`Saved ${days} ${days === 1 ? 'day' : 'days'} pause to draft`);
-      setSelectedDays('');
       return;
     }
 
@@ -311,7 +278,7 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
   const canSaveDraft =
     !blockedByLongerActiveWindow &&
     !selectionError &&
-    (Boolean(selectedHours) || Boolean(selectedDays) || (calendarOpen && Boolean(pickedTimestamp)));
+    (Boolean(selectedHours) || (calendarOpen && Boolean(pickedTimestamp)));
 
   return (
     <section className="rounded-2xl card-surface p-4 sm:p-5 space-y-4">
@@ -355,7 +322,7 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
       )}
 
       {/* Duration Selectors */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 border-t border-hairline">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-hairline">
         <div className="space-y-1">
           <label htmlFor="allow-all-hours" className="block text-[11px] font-medium text-ink-muted">
             Hours
@@ -367,28 +334,9 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
             className="w-full h-10 px-3 rounded-xl border border-hairline-strong bg-canvas text-xs text-ink focus:border-ink"
           >
             <option value="">Select hours</option>
-            {Array.from({ length: 12 }, (_, idx) => idx + 1).map((h) => (
+            {[1, 2, 3, 6, 8, 12].map((h) => (
               <option key={h} value={String(h)}>
                 {h} {h === 1 ? 'hour' : 'hours'}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="space-y-1">
-          <label htmlFor="allow-all-days" className="block text-[11px] font-medium text-ink-muted">
-            Days{maxDays !== null ? ` (max ${maxDays})` : ''}
-          </label>
-          <select
-            id="allow-all-days"
-            value={selectedDays}
-            onChange={(e) => handleDaysChange(e.target.value)}
-            className="w-full h-10 px-3 rounded-xl border border-hairline-strong bg-canvas text-xs text-ink focus:border-ink"
-          >
-            <option value="">Select days</option>
-            {Array.from({ length: dropdownMaxDays }, (_, idx) => idx + 1).map((d) => (
-              <option key={d} value={String(d)}>
-                {d} {d === 1 ? 'day' : 'days'}
               </option>
             ))}
           </select>
@@ -555,7 +503,7 @@ export const AccessControlCard: React.FC<AccessControlCardProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <span className="text-xs text-ink-muted">
           {candidateTargetMs && !selectionError
-            ? selectedHours || selectedDays
+            ? selectedHours
               ? `Ends around ${formatDateTime12h(new Date(candidateTargetMs).toISOString())} once published`
               : `Until ${formatDateTime12h(new Date(candidateTargetMs).toISOString())}`
             : ''}
