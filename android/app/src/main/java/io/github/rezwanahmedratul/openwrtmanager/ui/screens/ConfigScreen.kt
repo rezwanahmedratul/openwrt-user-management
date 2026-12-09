@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,8 +27,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.ConfigUiState
@@ -344,61 +350,64 @@ fun ConfigScreen(
                             subtitle = emptySubtitle,
                         )
                     } else {
-                        val hScroll = rememberScrollState()
-                        Box(
+                        val maxLineNum = remember(diffRows) {
+                            diffRows.maxOfOrNull { maxOf(it.oldLine ?: 0, it.newLine ?: 0) } ?: 0
+                        }
+                        val lineNumDigits = maxLineNum.toString().length.coerceAtLeast(3)
+                        val lineNumSample = "${"9".repeat(lineNumDigits)} ${"9".repeat(lineNumDigits)}"
+                        val diffLinesForMeasure = remember(diffRows) {
+                            diffRows.map { row ->
+                                val prefix = when (row.type) {
+                                    DiffRowType.ADDED -> "+"
+                                    DiffRowType.REMOVED -> "-"
+                                    DiffRowType.HUNK -> "⋯"
+                                    DiffRowType.CONTEXT -> " "
+                                }
+                                "$prefix ${row.text}"
+                            }
+                        }
+                        HorizontallyScrollableCodeBox(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .weight(1f)
-                                .padding(bottom = s.lg)
-                                .clip(RoundedCornerShape(r.lg))
-                                .background(c.surface)
-                                .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
+                                .padding(bottom = s.lg),
+                            resetKey = cardTab to viewMode,
+                            measureKey = diffLinesForMeasure,
+                            lineNumberSample = lineNumSample,
+                            lines = diffLinesForMeasure,
                         ) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(vertical = s.sm),
-                            ) {
-                                items(diffRows.size) { idx ->
-                                    val row = diffRows[idx]
-                                    val bg = when (row.type) {
-                                        DiffRowType.ADDED -> c.successContainer
-                                        DiffRowType.REMOVED -> c.dangerContainer
-                                        DiffRowType.HUNK -> c.surfaceElevated
-                                        DiffRowType.CONTEXT -> Color.Transparent
-                                    }
-                                    val prefix = when (row.type) {
-                                        DiffRowType.ADDED -> "+"
-                                        DiffRowType.REMOVED -> "-"
-                                        DiffRowType.HUNK -> "⋯"
-                                        DiffRowType.CONTEXT -> " "
-                                    }
-                                    val txtColor = when (row.type) {
-                                        DiffRowType.ADDED -> c.onSuccessContainer
-                                        DiffRowType.REMOVED -> c.onDangerContainer
-                                        DiffRowType.HUNK -> c.onSurfaceMuted
-                                        DiffRowType.CONTEXT -> c.onSurfaceSecondary
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(bg)
-                                            .horizontalScroll(hScroll)
-                                            .padding(horizontal = s.md, vertical = 3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(s.sm),
-                                    ) {
-                                        Text(
-                                            text = "${row.oldLine?.toString()?.padStart(3) ?: "   "} ${row.newLine?.toString()?.padStart(3) ?: "   "}",
-                                            style = StitchMonoText.xs,
-                                            color = c.onSurfaceMuted,
-                                            softWrap = false,
-                                        )
-                                        Text(
-                                            text = "$prefix ${row.text}",
-                                            style = StitchMonoText.xs,
-                                            color = txtColor,
-                                            softWrap = false,
-                                        )
-                                    }
+                            items(diffRows.size) { idx ->
+                                val row = diffRows[idx]
+                                val bg = when (row.type) {
+                                    DiffRowType.ADDED -> c.successContainer
+                                    DiffRowType.REMOVED -> c.dangerContainer
+                                    DiffRowType.HUNK -> c.surfaceElevated
+                                    DiffRowType.CONTEXT -> Color.Transparent
+                                }
+                                val txtColor = when (row.type) {
+                                    DiffRowType.ADDED -> c.onSuccessContainer
+                                    DiffRowType.REMOVED -> c.onDangerContainer
+                                    DiffRowType.HUNK -> c.onSurfaceMuted
+                                    DiffRowType.CONTEXT -> c.onSurfaceSecondary
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(bg)
+                                        .padding(horizontal = s.md, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(s.sm),
+                                ) {
+                                    Text(
+                                        text = "${row.oldLine?.toString()?.padStart(3) ?: "   "} ${row.newLine?.toString()?.padStart(3) ?: "   "}",
+                                        style = StitchMonoText.xs,
+                                        color = c.onSurfaceMuted,
+                                        softWrap = false,
+                                    )
+                                    Text(
+                                        text = diffLinesForMeasure[idx],
+                                        style = StitchMonoText.xs,
+                                        color = txtColor,
+                                        softWrap = false,
+                                    )
                                 }
                             }
                         }
@@ -407,41 +416,36 @@ fun ConfigScreen(
                     val rawLines = remember(viewMode, draftText, publishedText) {
                         (if (viewMode == "published") publishedText else draftText).split("\n")
                     }
-                    val hScroll = rememberScrollState()
-                    Box(
+                    val lineNumDigits = rawLines.size.toString().length.coerceAtLeast(3)
+                    val lineNumSample = "9".repeat(lineNumDigits)
+                    HorizontallyScrollableCodeBox(
                         modifier = Modifier
-                            .fillMaxWidth()
                             .weight(1f)
-                            .padding(bottom = s.lg)
-                            .clip(RoundedCornerShape(r.lg))
-                            .background(c.surface)
-                            .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
+                            .padding(bottom = s.lg),
+                        resetKey = cardTab to viewMode,
+                        measureKey = rawLines,
+                        lineNumberSample = lineNumSample,
+                        lines = rawLines,
                     ) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = s.sm),
-                        ) {
-                            items(rawLines.size) { idx ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(hScroll)
-                                        .padding(horizontal = s.md, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                                ) {
-                                    Text(
-                                        text = (idx + 1).toString().padStart(3),
-                                        style = StitchMonoText.xs,
-                                        color = c.onSurfaceMuted,
-                                        softWrap = false,
-                                    )
-                                    Text(
-                                        text = rawLines[idx],
-                                        style = StitchMonoText.xs,
-                                        color = c.onSurface,
-                                        softWrap = false,
-                                    )
-                                }
+                        items(rawLines.size) { idx ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = s.md, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                            ) {
+                                Text(
+                                    text = (idx + 1).toString().padStart(3),
+                                    style = StitchMonoText.xs,
+                                    color = c.onSurfaceMuted,
+                                    softWrap = false,
+                                )
+                                Text(
+                                    text = rawLines[idx],
+                                    style = StitchMonoText.xs,
+                                    color = c.onSurface,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }
@@ -564,6 +568,97 @@ fun ConfigScreen(
             },
             onDismiss = { confirmApplyVersion = null },
         )
+    }
+}
+
+@Composable
+private fun HorizontallyScrollableCodeBox(
+    modifier: Modifier = Modifier,
+    resetKey: Any?,
+    measureKey: Any?,
+    lineNumberSample: String,
+    lines: List<String>,
+    content: LazyListScope.() -> Unit,
+) {
+    val c = LocalStitchColors.current
+    val s = LocalStitchSpacing.current
+    val r = LocalStitchRadii.current
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val hScroll = rememberScrollState()
+
+    LaunchedEffect(resetKey) {
+        hScroll.scrollTo(0)
+    }
+
+    val requiredWidthDp = remember(measureKey, lineNumberSample, density, textMeasurer) {
+        measureRequiredCodeWidthDp(
+            lines = lines,
+            lineNumberSample = lineNumberSample,
+            horizontalPadding = s.md * 2,
+            columnSpacing = s.sm,
+            density = density,
+            textMeasurer = textMeasurer,
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(r.lg))
+            .background(c.surface)
+            .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
+    ) {
+        val contentWidth = maxOf(maxWidth, requiredWidthDp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .horizontalScroll(hScroll),
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .width(contentWidth)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(vertical = s.sm),
+                content = content,
+            )
+        }
+    }
+}
+
+private fun measureRequiredCodeWidthDp(
+    lines: List<String>,
+    lineNumberSample: String,
+    horizontalPadding: Dp,
+    columnSpacing: Dp,
+    density: Density,
+    textMeasurer: TextMeasurer,
+): Dp {
+    val lineNumWidthPx = textMeasurer.measure(
+        text = lineNumberSample,
+        style = StitchMonoText.xs,
+        softWrap = false,
+    ).size.width
+
+    // Measure the longest candidates so wide glyphs/tabs are accounted for without O(N) TextMeasurer calls.
+    val maxCodeWidthPx = lines
+        .sortedByDescending { it.length }
+        .take(5)
+        .maxOfOrNull { line ->
+            textMeasurer.measure(
+                text = line,
+                style = StitchMonoText.xs,
+                softWrap = false,
+            ).size.width
+        } ?: 0
+
+    return with(density) {
+        val totalPx = horizontalPadding.roundToPx() +
+            lineNumWidthPx +
+            columnSpacing.roundToPx() +
+            maxCodeWidthPx +
+            4.dp.roundToPx()
+        totalPx.toDp()
     }
 }
 
