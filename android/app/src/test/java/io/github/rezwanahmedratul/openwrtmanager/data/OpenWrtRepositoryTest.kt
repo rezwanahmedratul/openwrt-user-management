@@ -346,7 +346,11 @@ class OpenWrtRepositoryTest {
         cache.write(
             SwrCacheStore.Keys.DEVICES,
             DevicesResponse.serializer(),
-            DevicesResponse(devices = listOf(Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:01", name = "OldPhone"))),
+            DevicesResponse(
+                devices = listOf(
+                    Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:01", name = "OldPhone", enabled = true)
+                )
+            ),
         )
         val api = object : FakeOpenWrtApi() {
             override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse =
