@@ -10,7 +10,12 @@ import React, {
 } from 'react';
 import { redirect, useRouter } from '@tanstack/react-router';
 import { api, ApiError, getLastMutationAt, setAuthToken } from './api-client';
-import { clearClientCache, subscribeCacheRevalidation } from './client-cache';
+import {
+  clearClientCache,
+  emitCacheRevalidated,
+  invalidatePublishedVersionCaches,
+  subscribeCacheRevalidation,
+} from './client-cache';
 import {
   buildMergedLocalState,
   commitPublishedToBaseState,
@@ -137,10 +142,25 @@ export function getSessionSnapshot(): SessionSnapshot {
   return sessionSnapshot;
 }
 
+function hasPublishedVersionChanged(
+  prev: DraftStateSummary | null,
+  next: DraftStateSummary
+): boolean {
+  if (!prev) return false;
+  if (prev.latestPublishedVersion === 0 && prev.latestPublishedHash === null) {
+    return false;
+  }
+  return (
+    prev.latestPublishedVersion !== next.latestPublishedVersion ||
+    prev.latestPublishedHash !== next.latestPublishedHash
+  );
+}
+
 export function setAuthenticatedSession(
   account: Account,
   draftState: DraftStateSummary
 ): void {
+  const versionChanged = hasPublishedVersionChanged(sessionSnapshot.draftState, draftState);
   writeCachedSession(account, draftState);
   sessionSnapshot = {
     booted: true,
@@ -148,6 +168,10 @@ export function setAuthenticatedSession(
     draftState,
     databaseConfigured: true,
   };
+  if (versionChanged) {
+    invalidatePublishedVersionCaches();
+    emitCacheRevalidated();
+  }
   emitSessionChange();
 }
 
@@ -165,13 +189,21 @@ export function clearAuthenticatedSession(databaseConfigured = true): void {
   emitSessionChange();
 }
 
-export function updateDraftStateSnapshot(next: DraftStateSummary): void {
+export function updateDraftStateSnapshot(
+  next: DraftStateSummary,
+  options?: { revalidate?: boolean }
+): void {
   if (!sessionSnapshot.account) return;
+  const versionChanged = hasPublishedVersionChanged(sessionSnapshot.draftState, next);
   writeCachedSession(sessionSnapshot.account, next);
   sessionSnapshot = {
     ...sessionSnapshot,
     draftState: next,
   };
+  if (versionChanged && options?.revalidate !== false) {
+    invalidatePublishedVersionCaches();
+    emitCacheRevalidated();
+  }
   emitSessionChange();
 }
 
@@ -574,7 +606,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await api.publishDraft(opsToSend);
       setDraftLog({ history: [], cursor: 0 });
       setBaseState((prev) => commitPublishedToBaseState(prev, res.published, res.draftState));
-      updateDraftStateSnapshot(res.draftState);
+      updateDraftStateSnapshot(res.draftState, { revalidate: false });
       notify(`Published v${res.published.version}`);
       await router.invalidate();
     } catch (err) {
@@ -591,7 +623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const res = await api.applyConfigVersion(version);
         setDraftLog({ history: [], cursor: 0 });
         setBaseState((prev) => commitPublishedToBaseState(prev, res.published, res.draftState));
-        updateDraftStateSnapshot(res.draftState);
+        updateDraftStateSnapshot(res.draftState, { revalidate: false });
         notify(`Applied v${res.restoredFromVersion} as v${res.published.version}`);
         await router.invalidate();
       } catch (err) {
