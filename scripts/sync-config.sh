@@ -107,31 +107,42 @@ http_get() {
     _url="$1"
     _output="$2"
     _attempt=1
+    _err_file="$TMP_DIR/.http_get.err.$$"
     while [ "$_attempt" -le "$MAX_RETRIES" ]; do
-        rm -f "$_output" 2>/dev/null
+        rm -f "$_output" "$_err_file" 2>/dev/null
         _rc=1
         if command -v curl >/dev/null 2>&1; then
             {
                 printf 'header = "Authorization: Bearer %s"\n' "$AUTH_TOKEN"
                 [ -n "$CA_CERT" ] && printf 'cacert = "%s"\n' "$CA_CERT"
-            } | curl -s -f -m "$TRANSFER_TIMEOUT" -K - -o "$_output" "$_url" 2>/dev/null
+            } | curl -s -S -f -m "$TRANSFER_TIMEOUT" -K - -o "$_output" "$_url" 2>"$_err_file"
             _rc=$?
         else
             if [ -n "$CA_CERT" ]; then
                 wget -q -T "$TRANSFER_TIMEOUT" --ca-certificate="$CA_CERT" \
                     --header="Authorization: Bearer $AUTH_TOKEN" \
-                    -O "$_output" "$_url" 2>/dev/null
+                    -O "$_output" "$_url" 2>"$_err_file"
             else
                 wget -q -T "$TRANSFER_TIMEOUT" \
                     --header="Authorization: Bearer $AUTH_TOKEN" \
-                    -O "$_output" "$_url" 2>/dev/null
+                    -O "$_output" "$_url" 2>"$_err_file"
             fi
             _rc=$?
         fi
         if [ "$_rc" -eq 0 ] && [ -f "$_output" ]; then
+            rm -f "$_err_file" 2>/dev/null
             return 0
         fi
         rm -f "$_output" 2>/dev/null
+        if [ "$_attempt" -eq "$MAX_RETRIES" ]; then
+            _detail=$(tr '\r\n' ' ' < "$_err_file" 2>/dev/null | sed 's/[[:space:]]*$//')
+            if [ -n "$_detail" ]; then
+                log_error "GET $_url failed (exit $_rc): $_detail"
+            else
+                log_error "GET $_url failed (exit $_rc)"
+            fi
+        fi
+        rm -f "$_err_file" 2>/dev/null
         _attempt=$(( _attempt + 1 ))
         [ "$_attempt" -le "$MAX_RETRIES" ] && sleep "$RETRY_DELAY"
     done
