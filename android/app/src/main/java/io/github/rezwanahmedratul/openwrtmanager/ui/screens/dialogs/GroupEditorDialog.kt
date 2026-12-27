@@ -1,26 +1,25 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.Group
 import io.github.rezwanahmedratul.openwrtmanager.domain.Validators
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.ErrorBanner
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchDialogCard
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchSwitch
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchTextInput
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 import kotlinx.coroutines.launch
 
@@ -40,9 +39,7 @@ fun GroupEditorDialog(
     ) -> Result<Group>,
     onDismiss: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
 
     var name by remember(editing) { mutableStateOf(editing?.name.orEmpty()) }
@@ -64,146 +61,147 @@ fun GroupEditorDialog(
         title = if (editing == null) "New Group" else "Edit Group",
         onDismiss = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(s.lg)) {
-            StitchTextInput(
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            DialogPillField(
+                label = "GROUP NAME",
                 value = name,
                 onValueChange = { name = it },
-                label = "Group Name",
                 placeholder = "e.g. Guest_Devices",
-                containerColor = c.canvas,
                 textStyle = StitchMonoText.md,
             )
 
-            StitchTextInput(
+            DialogPillField(
+                label = "DESCRIPTION",
                 value = description,
                 onValueChange = { description = it },
-                label = "Description",
                 placeholder = "Optional description",
-                containerColor = c.canvas,
+                textStyle = MaterialTheme.typography.bodyMedium,
             )
 
-            // Enabled Switch Card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.canvas)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                    .padding(horizontal = s.md, vertical = s.md),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // Tonal Enabled Switch Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainerHigh,
+                tonalElevation = 0.dp,
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = s.md),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Enabled", style = MaterialTheme.typography.titleMedium, color = c.onSurface)
-                    Text(
-                        text = "Allow internet access for assigned devices",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.onSurfaceSecondary,
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("Enabled", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                        Text(
+                            text = "Allow access for assigned devices",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    StitchSwitch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
                     )
                 }
-                StitchSwitch(
-                    checked = enabled,
-                    onCheckedChange = { enabled = it },
-                )
             }
 
-            // Schedule (Local Time)
-            Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
-                Text(
-                    text = "Schedule (Local Time)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onSurface,
-                )
-
-                // 7-col weekday pills (M T W T F S S)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(s.xs),
+            // Tonal Schedule Sub-Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainerHigh,
+                tonalElevation = 0.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Validators.ALL_WEEKDAYS.forEach { day ->
-                        val active = day in weekdays
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(r.sm))
-                                .background(if (active) c.surfaceElevated else c.canvas)
-                                .border(1.dp, if (active) c.outlineStrong else c.outline, RoundedCornerShape(r.sm))
-                                .clickable {
-                                    weekdays = if (active) weekdays - day else weekdays + day
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = day.first().toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) c.onSurface else c.onSurfaceMuted,
-                            )
+                    Text(
+                        text = "SCHEDULE (LOCAL TIME)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurfaceVariant,
+                    )
+
+                    // 7-col weekday pills (M T W T F S S)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Validators.ALL_WEEKDAYS.forEach { day ->
+                            val active = day in weekdays
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (active) cs.primaryContainer else cs.surfaceContainerHighest)
+                                    .clickable {
+                                        weekdays = if (active) weekdays - day else weekdays + day
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = day.first().toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                }
 
-                // Start & End Date
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                ) {
-                    StitchTextInput(
-                        value = startDate,
-                        onValueChange = { startDate = it },
-                        label = "Start Date",
-                        placeholder = "YYYY-MM-DD",
-                        containerColor = c.canvas,
-                        textStyle = StitchMonoText.sm,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StitchTextInput(
-                        value = stopDate,
-                        onValueChange = { stopDate = it },
-                        label = "End Date",
-                        placeholder = "YYYY-MM-DD",
-                        containerColor = c.canvas,
-                        textStyle = StitchMonoText.sm,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ScheduleMiniField(
+                            label = "Start Date",
+                            value = startDate,
+                            onValueChange = { startDate = it },
+                            placeholder = "YYYY-MM-DD",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ScheduleMiniField(
+                            label = "End Date",
+                            value = stopDate,
+                            onValueChange = { stopDate = it },
+                            placeholder = "YYYY-MM-DD",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
-                // Start & End Time
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                ) {
-                    StitchTextInput(
-                        value = startTime,
-                        onValueChange = { startTime = it },
-                        label = "Start Time",
-                        placeholder = "HH:MM",
-                        containerColor = c.canvas,
-                        textStyle = StitchMonoText.sm,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StitchTextInput(
-                        value = stopTime,
-                        onValueChange = { stopTime = it },
-                        label = "End Time",
-                        placeholder = "HH:MM",
-                        containerColor = c.canvas,
-                        textStyle = StitchMonoText.sm,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ScheduleMiniField(
+                            label = "Start Time",
+                            value = startTime,
+                            onValueChange = { startTime = it },
+                            placeholder = "HH:MM",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ScheduleMiniField(
+                            label = "End Time",
+                            value = stopTime,
+                            onValueChange = { stopTime = it },
+                            placeholder = "HH:MM",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
-                if (!scheduleValidation.valid && scheduleValidation.error != null) {
-                    Text(
-                        text = scheduleValidation.error,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.danger,
-                    )
+                    if (!scheduleValidation.valid && scheduleValidation.error != null) {
+                        Text(
+                            text = scheduleValidation.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.error,
+                        )
+                    }
                 }
             }
 
@@ -211,25 +209,24 @@ fun GroupEditorDialog(
                 ErrorBanner(error!!)
             }
 
-            // Footer Actions
+            // Footer Pill Actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = s.sm),
-                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onDismiss,
                     enabled = !saving,
-                    shape = RoundedCornerShape(r.md),
-                    border = BorderStroke(1.dp, c.outlineStrong),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = c.surfaceElevated,
-                        contentColor = c.onSurface,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.labelLarge)
                 }
@@ -255,22 +252,121 @@ fun GroupEditorDialog(
                         }
                     },
                     enabled = !saving && name.isNotBlank() && scheduleValidation.valid,
-                    shape = RoundedCornerShape(r.md),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = c.primary,
-                        contentColor = c.onPrimary,
-                        disabledContainerColor = c.surfaceElevated,
-                        disabledContentColor = c.onSurfaceMuted,
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer,
+                        disabledContainerColor = cs.surfaceContainerHigh,
+                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text(
                         text = if (saving) "Saving…" else if (editing == null) "Create Group" else "Save",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogPillField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    textStyle: TextStyle,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = cs.onSurfaceVariant,
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = CircleShape,
+            color = cs.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 13.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = textStyle,
+                        color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = textStyle.copy(color = cs.onSurface),
+                    cursorBrush = SolidColor(cs.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleMiniField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.onSurfaceVariant,
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = cs.surfaceContainerHighest,
+            tonalElevation = 0.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = StitchMonoText.xs,
+                        color = cs.onSurfaceVariant.copy(alpha = 0.65f),
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = StitchMonoText.xs.copy(color = cs.onSurface),
+                    cursorBrush = SolidColor(cs.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

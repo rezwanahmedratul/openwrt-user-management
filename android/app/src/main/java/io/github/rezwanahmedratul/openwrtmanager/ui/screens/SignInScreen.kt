@@ -1,9 +1,8 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Router
@@ -17,14 +16,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.ErrorBanner
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.WarningBanner
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
 @Composable
@@ -36,108 +33,107 @@ fun SignInScreen(
     onStartGoogleSignIn: () -> Unit,
     onChangeServer: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     val googleIcon = remember { googleMarkVector() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.canvas)
+            .background(cs.background)
             .safeDrawingPadding()
-            .padding(horizontal = s.lg, vertical = s.xxl),
+            .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = s.xxl),
-            verticalArrangement = Arrangement.spacedBy(s.xxl),
+        // Brand Mark Header
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Brand Mark
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(s.md),
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(cs.primaryContainer),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(r.md))
-                        .background(c.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Router,
-                        contentDescription = null,
-                        tint = c.onPrimary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Text(
-                    text = "OpenWrt Access",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.onCanvas,
+                Icon(
+                    imageVector = Icons.Outlined.Router,
+                    contentDescription = null,
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(24.dp),
                 )
             }
+            Text(
+                text = "OpenWrt Access",
+                style = MaterialTheme.typography.titleLarge,
+                color = cs.onBackground,
+            )
+        }
 
-            // Headline & Subtitle
-            Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+        // Main Content Block
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Sign In",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = c.onCanvas,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onBackground,
                 )
                 Text(
                     text = "Authenticate with your authorized Google account to manage router access.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = c.onSurfaceSecondary,
+                    color = cs.onSurfaceVariant,
                 )
             }
 
-            // Connected Server Instance Card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(r.lg))
-                    .background(c.surface)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.lg))
-                    .padding(s.lg),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // Tonal Server Instance Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainer,
+                tonalElevation = 0.dp,
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = s.md),
-                    verticalArrangement = Arrangement.spacedBy(s.xs),
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Server Instance",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.onSurfaceMuted,
-                    )
-                    Text(
-                        text = serverUrl,
-                        style = StitchMonoText.sm,
-                        color = c.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(r.sm))
-                        .background(c.surfaceElevated)
-                        .border(1.dp, c.outline, RoundedCornerShape(r.sm))
-                        .clickable(enabled = !loading, onClick = onChangeServer)
-                        .padding(horizontal = s.sm, vertical = s.xs),
-                ) {
-                    Text(
-                        text = "Change",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.onSurfaceSecondary,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "SERVER INSTANCE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Text(
+                            text = serverUrl,
+                            style = StitchMonoText.sm,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onChangeServer,
+                        enabled = !loading,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = cs.surfaceContainerHighest,
+                            contentColor = cs.onSurface,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Text("Change", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
@@ -149,37 +145,37 @@ fun SignInScreen(
                 ErrorBanner(error)
             }
 
-            // Google Sign-In CTA
+            // Pill Primary CTA
             Button(
                 onClick = onStartGoogleSignIn,
                 enabled = !loading,
-                shape = RoundedCornerShape(r.md),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = c.primary,
-                    contentColor = c.onPrimary,
-                    disabledContainerColor = c.surfaceElevated,
-                    disabledContentColor = c.onSurfaceMuted,
+                    containerColor = cs.primaryContainer,
+                    contentColor = cs.onPrimaryContainer,
+                    disabledContainerColor = cs.surfaceContainerHigh,
+                    disabledContentColor = cs.onSurfaceVariant,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(54.dp),
             ) {
                 if (loading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = c.onPrimary,
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.5.dp,
+                        color = cs.onPrimaryContainer,
                     )
                 } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
                             imageVector = googleIcon,
                             contentDescription = null,
-                            tint = c.onPrimary,
-                            modifier = Modifier.size(16.dp),
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
                         )
                         Text("Continue with Google", style = MaterialTheme.typography.labelLarge)
                     }
@@ -187,17 +183,15 @@ fun SignInScreen(
             }
         }
 
-        // Minimal Monochrome Footer
+        // Footer
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = s.xxl),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "Designed by Rezwan Ahmed Ratul",
                 style = MaterialTheme.typography.labelSmall,
-                color = c.onSurfaceMuted,
+                color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
         }

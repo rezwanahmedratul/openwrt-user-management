@@ -1,26 +1,26 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.components
 
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -32,55 +32,38 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.github.rezwanahmedratul.openwrtmanager.domain.Account
-import io.github.rezwanahmedratul.openwrtmanager.domain.DraftActionListItem
-import io.github.rezwanahmedratul.openwrtmanager.domain.Formatters
-import io.github.rezwanahmedratul.openwrtmanager.domain.Validators
 import io.github.rezwanahmedratul.openwrtmanager.ui.AppRoute
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
-
 
 data class DraftControlsState(
     val show: Boolean,
@@ -99,7 +82,6 @@ data class DraftControlsState(
 private fun DraftActionControls(controls: DraftControlsState) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(s.sm),
@@ -108,10 +90,10 @@ private fun DraftActionControls(controls: DraftControlsState) {
         if (controls.hasDraftActions) {
             Box(
                 modifier = Modifier
-                    .size(width = 36.dp, height = 34.dp)
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.surface)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(c.surfaceContainerHigh)
+                    .border(1.dp, c.outlineSubtle, CircleShape)
                     .clickable(enabled = controls.busyAction == null, onClick = controls.onHistoryClick),
                 contentAlignment = Alignment.Center,
             ) {
@@ -125,15 +107,15 @@ private fun DraftActionControls(controls: DraftControlsState) {
 
             Row(
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.surface)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md)),
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(c.surfaceContainerHigh)
+                    .border(1.dp, c.outlineSubtle, CircleShape),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 36.dp, height = 34.dp)
+                        .size(36.dp)
                         .clickable(
                             enabled = controls.canUndo && controls.busyAction == null,
                             onClick = controls.onUndo,
@@ -143,19 +125,23 @@ private fun DraftActionControls(controls: DraftControlsState) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Undo,
                         contentDescription = "Undo",
-                        tint = if (controls.canUndo && controls.busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
+                        tint = if (controls.canUndo && controls.busyAction == null) {
+                            c.onSurface
+                        } else {
+                            c.onSurfaceMuted.copy(alpha = 0.4f)
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                 }
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .fillMaxHeight()
-                        .background(c.outline),
+                        .fillMaxHeight(0.55f)
+                        .background(c.outline.copy(alpha = 0.6f)),
                 )
                 Box(
                     modifier = Modifier
-                        .size(width = 36.dp, height = 34.dp)
+                        .size(36.dp)
                         .clickable(
                             enabled = controls.canRedo && controls.busyAction == null,
                             onClick = controls.onRedo,
@@ -165,7 +151,11 @@ private fun DraftActionControls(controls: DraftControlsState) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Redo,
                         contentDescription = "Redo",
-                        tint = if (controls.canRedo && controls.busyAction == null) c.onSurface else c.onSurfaceMuted.copy(alpha = 0.45f),
+                        tint = if (controls.canRedo && controls.busyAction == null) {
+                            c.onSurface
+                        } else {
+                            c.onSurfaceMuted.copy(alpha = 0.4f)
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -176,17 +166,19 @@ private fun DraftActionControls(controls: DraftControlsState) {
             Button(
                 onClick = controls.onPublish,
                 enabled = controls.busyAction == null,
-                shape = RoundedCornerShape(r.md),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = c.primary,
                     contentColor = c.onPrimary,
+                    disabledContainerColor = c.surfaceContainerHighest,
+                    disabledContentColor = c.onSurfaceMuted,
                 ),
-                contentPadding = PaddingValues(horizontal = s.md, vertical = 0.dp),
+                contentPadding = PaddingValues(horizontal = s.lg, vertical = 0.dp),
                 modifier = Modifier.height(36.dp),
             ) {
                 Text(
                     text = if (controls.busyAction == "publish") "…" else "Publish",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
             }
@@ -201,8 +193,10 @@ fun StitchTopBar(
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
+    val showDraftControls = draftControls.show &&
+        (draftControls.hasDraftActions || draftControls.hasUnpublishedChanges)
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(c.canvas)
@@ -211,24 +205,27 @@ fun StitchTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = s.lg, vertical = s.md),
+                .padding(horizontal = s.pageMargin, vertical = s.md),
             horizontalArrangement = Arrangement.spacedBy(s.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineMedium,
+                style = if (showDraftControls) {
+                    MaterialTheme.typography.headlineMedium
+                } else {
+                    MaterialTheme.typography.headlineLarge
+                },
                 color = c.onCanvas,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
 
-            if (draftControls.show && (draftControls.hasDraftActions || draftControls.hasUnpublishedChanges)) {
+            if (showDraftControls) {
                 DraftActionControls(draftControls)
             }
         }
-        HorizontalDivider(color = c.outline, thickness = 1.dp)
     }
 }
 
@@ -240,9 +237,11 @@ fun StitchBackTopBar(
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val showDraftControls = draftControls != null &&
+        draftControls.show &&
+        (draftControls.hasDraftActions || draftControls.hasUnpublishedChanges)
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(c.canvas)
@@ -251,16 +250,15 @@ fun StitchBackTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = s.lg, vertical = s.md),
+                .padding(horizontal = s.pageMargin, vertical = s.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(s.md),
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.surface)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(c.surfaceContainerHigh)
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) {
@@ -268,7 +266,7 @@ fun StitchBackTopBar(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "Back",
                     tint = c.onSurface,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Text(
@@ -279,11 +277,10 @@ fun StitchBackTopBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (draftControls != null && draftControls.show && (draftControls.hasDraftActions || draftControls.hasUnpublishedChanges)) {
+            if (showDraftControls && draftControls != null) {
                 DraftActionControls(draftControls)
             }
         }
-        HorizontalDivider(color = c.outline, thickness = 1.dp)
     }
 }
 
@@ -308,14 +305,15 @@ fun StitchBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(c.canvas)
+            .background(c.surfaceContainerLow)
             .navigationBarsPadding(),
     ) {
-        HorizontalDivider(color = c.outline, thickness = 1.dp)
+        HorizontalDivider(color = c.outlineSubtle, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = s.md, vertical = s.sm),
+                .height(80.dp)
+                .padding(horizontal = s.sm),
             horizontalArrangement = Arrangement.spacedBy(s.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -386,32 +384,55 @@ private fun StitchBottomNavItem(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    val tint = if (selected) c.onCanvas else c.onSurfaceMuted
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) c.primaryContainer else Color.Transparent,
+        animationSpec = tween(150),
+        label = "navPillBg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) c.onPrimaryContainer else c.onSurfaceSecondary,
+        animationSpec = tween(150),
+        label = "navIconTint",
+    )
+    val labelTint by animateColorAsState(
+        targetValue = if (selected) c.onSurface else c.onSurfaceSecondary,
+        animationSpec = tween(150),
+        label = "navLabelTint",
+    )
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = s.xs),
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(s.xs),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        Icon(
-            imageVector = if (selected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(width = 64.dp, height = 32.dp)
+                .clip(CircleShape)
+                .background(pillColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = labelTint,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -427,23 +448,23 @@ fun MoreMenuBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = c.surface,
+        containerColor = c.surfaceContainerLow,
         contentColor = c.onSurface,
         shape = RoundedCornerShape(topStart = r.xl, topEnd = r.xl),
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = s.md, bottom = s.xs)
-                    .size(width = 32.dp, height = 4.dp)
+                    .size(width = 36.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(c.outlineStrong),
+                    .background(c.outlineStrong.copy(alpha = 0.6f)),
             )
         },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = s.lg)
+                .padding(horizontal = s.pageMargin)
                 .padding(bottom = s.xl),
             verticalArrangement = Arrangement.spacedBy(s.lg),
         ) {
@@ -459,10 +480,9 @@ fun MoreMenuBottomSheet(
                 )
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(r.md))
-                        .background(c.surfaceElevated)
-                        .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(c.surfaceContainerHigh)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -470,18 +490,17 @@ fun MoreMenuBottomSheet(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "Close",
                         tint = c.onSurfaceSecondary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
 
-            // Account Profile Card matching Stitch More Menu
+            // Account Profile Card matching Stitch More sheet
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(r.lg))
-                    .background(c.surfaceElevated)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.lg))
+                    .background(c.surfaceContainerHigh)
                     .clickable {
                         onDismiss()
                         onOpenAccount()
@@ -510,36 +529,26 @@ fun MoreMenuBottomSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(r.md))
-                        .background(c.surface)
-                        .border(1.dp, c.outline, RoundedCornerShape(r.md)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                        contentDescription = "Account & Preferences",
-                        tint = c.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                    contentDescription = "Account & Preferences",
+                    tint = c.onSurfaceSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
 
-            // Divided Navigation Menu Card matching Stitch More Menu
+            // Divided Navigation Menu Card matching Stitch More sheet
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(r.lg))
-                    .background(c.canvas)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
+                    .background(c.surfaceContainerHigh),
             ) {
                 items.forEachIndexed { index, item ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 68.dp)
+                            .heightIn(min = 72.dp)
                             .clickable {
                                 onDismiss()
                                 item.onClick()
@@ -550,22 +559,21 @@ fun MoreMenuBottomSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(r.md))
-                                .background(c.surface)
-                                .border(1.dp, c.outline, RoundedCornerShape(r.md)),
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(c.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = null,
-                                tint = c.onSurface,
+                                tint = c.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(s.xs),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 text = item.title,
@@ -586,12 +594,14 @@ fun MoreMenuBottomSheet(
                         )
                     }
                     if (index < items.lastIndex) {
-                        HorizontalDivider(color = c.outline, thickness = 1.dp)
+                        HorizontalDivider(
+                            color = c.outlineSubtle,
+                            thickness = 1.dp,
+                            modifier = Modifier.padding(horizontal = s.lg),
+                        )
                     }
                 }
             }
         }
     }
 }
-
-

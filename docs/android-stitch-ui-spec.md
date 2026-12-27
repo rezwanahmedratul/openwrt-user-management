@@ -125,7 +125,7 @@ Every configuration change is **staged as a Draft Action** before being **Publis
 
 ### E. Router Telemetry & Sync Logs (`Router` — `ADMIN` only)
 - **Router Telemetry Card**:
-  - `Simulate Sync` button + OpenWrt firmware version, WAN status, `Applied vX / Published vY`, relative timestamp, visual resource gauges/metrics (`Uptime`, `CPU %`, `RAM %`, `Disk Free`, `DHCP Leases`), and conditional `Last error` alert.
+  - OpenWrt firmware version, WAN status, `Applied vX / Published vY`, relative timestamp, horizontal progress bars (`Uptime`, `CPU %`, `RAM %`, `Disk Free`, `DHCP Leases`), and conditional `Last error` alert. (Fake `Simulate Sync` button removed.)
 - **Router Setup Script Card**: Connected Server Instance URL, monospace cron/script snippet, and `Copy` button.
 - **Router Sync Logs**: Chronological list with version, status dot (`applied` green, `rolled_back` amber, `failed` red), relative time, and optional error text.
 
@@ -144,7 +144,8 @@ Every configuration change is **staged as a Draft Action** before being **Publis
   - Header with count + `Invite` CTA.
   - Account cards showing name (`(You)` badge on self), monospace email, `Role · Status · Group count`, and `Edit` / `Delete` actions (no self-delete; Delete shows confirmation).
   - **Invite / Edit Account Sheet**: Google email (locked on edit), Display Name, Role selector (`Admin`, `Manager`, `Member`), `Account Active` toggle (on edit), and a clean **Group Permissions Matrix** (`None` | `View` | `Manage` per group) when role is non-Admin.
-- **Base Firewall Template Card (`ADMIN` only)**: Multi-line monospace UCI config editor with `Reset` and `Save to Draft` actions.
+- **Base Firewall Template Card (`ADMIN` only)**: Multi-line monospace UCI config editor with `Reset`, copy, and `Save to Draft` actions.
+- **System → Reboot Router (`ADMIN` & `MANAGE`-capable `MANAGER`)**: Coral Rose destructive pill button with confirmation dialog, pending `"Reboot queued — waiting for router"` banner, and **Cancel Reboot** action (10-minute TTL).
 
 ---
 

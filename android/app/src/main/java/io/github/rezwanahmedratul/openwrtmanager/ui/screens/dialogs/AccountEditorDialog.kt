@@ -1,26 +1,27 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 import kotlinx.coroutines.launch
 
@@ -38,9 +39,7 @@ fun AccountEditorDialog(
     ) -> Result<Account>,
     onDismiss: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
 
     var email by remember(editing) { mutableStateOf(editing?.email.orEmpty()) }
@@ -60,159 +59,273 @@ fun AccountEditorDialog(
         title = if (editing == null) "Invite Account" else "Edit Account",
         onDismiss = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(s.lg)) {
-            StitchTextInput(
-                value = email,
-                onValueChange = {
-                    email = it
-                    emailError = null
-                },
-                label = "Email",
-                placeholder = "operator@example.com",
-                enabled = editing == null,
-                containerColor = c.canvas,
-                textStyle = StitchMonoText.sm,
-                errorText = emailError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            )
-
-            StitchTextInput(
-                value = name,
-                onValueChange = { name = it },
-                label = "Display Name",
-                placeholder = "e.g. Alex Chen",
-                containerColor = c.canvas,
-            )
-
-            // Role Segmented Control (Admin / Manager / Member)
-            Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Email pill field
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Role",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onSurface,
+                    text = "EMAIL",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
                 )
-                StitchSegmentedControl(
-                    options = listOf(
-                        AccountRole.ADMIN to "Admin",
-                        AccountRole.MANAGER to "Manager",
-                        AccountRole.MEMBER to "Member",
-                    ),
-                    selected = role,
-                    onSelect = { role = it },
-                    containerColor = c.canvas,
-                )
-            }
-
-            // Active Status Switch Card (Edit Account only per POST /admin/accounts contract)
-            if (editing != null) {
-                Row(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(r.md))
-                        .background(c.canvas)
-                        .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                        .padding(horizontal = s.md, vertical = s.md),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .heightIn(min = 48.dp),
+                    shape = CircleShape,
+                    color = if (editing == null) cs.surfaceContainerHigh else cs.surfaceContainer,
+                    tonalElevation = 0.dp,
                 ) {
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = s.md),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text(
-                            text = "Active Status",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = c.onSurface,
-                        )
-                        Text(
-                            text = "Allow operator sign-in",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.onSurfaceSecondary,
+                        if (email.isEmpty()) {
+                            Text(
+                                text = "operator@example.com",
+                                style = StitchMonoText.sm,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
+                        BasicTextField(
+                            value = email,
+                            onValueChange = {
+                                email = it
+                                emailError = null
+                            },
+                            enabled = editing == null,
+                            singleLine = true,
+                            textStyle = StitchMonoText.sm.copy(
+                                color = if (editing == null) cs.onSurface else cs.onSurfaceVariant,
+                            ),
+                            cursorBrush = SolidColor(cs.primary),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    StitchSwitch(
-                        checked = status == AccountStatus.ACTIVE,
-                        onCheckedChange = {
-                            status = if (it) AccountStatus.ACTIVE else AccountStatus.DISABLED
-                        },
-                    )
+                }
+                if (!emailError.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = cs.error,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = emailError!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.error,
+                        )
+                    }
                 }
             }
 
-            // Group Permissions Matrix (hidden for ADMIN)
-            if (role != AccountRole.ADMIN && groups.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
-                    Text(
-                        text = "Group Permissions",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.onSurface,
-                    )
-                    Column(
+            // Display Name pill field
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "DISPLAY NAME",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
+                )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = CircleShape,
+                    color = cs.surfaceContainerHigh,
+                    tonalElevation = 0.dp,
+                ) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(r.md))
-                            .background(c.canvas)
-                            .border(1.dp, c.outline, RoundedCornerShape(r.md)),
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        groups.forEachIndexed { idx, g ->
-                            val current = permMap[g.id]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = s.md, vertical = s.sm),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = g.name,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = c.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = s.sm),
-                                )
+                        if (name.isEmpty()) {
+                            Text(
+                                text = "e.g. Alex Chen",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
+                        BasicTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            // Canonical Role Pill Control (Admin / Manager / Member)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "ROLE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        AccountRole.ADMIN to "Admin",
+                        AccountRole.MANAGER to "Manager",
+                        AccountRole.MEMBER to "Member",
+                    ).forEach { (rOption, label) ->
+                        val selected = role == rOption
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) cs.primaryContainer else Color.Transparent)
+                                .clickable { role = rOption },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Active Status Switch Card (Edit Account only)
+            if (editing != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = cs.surfaceContainerHigh,
+                    tonalElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Active Status",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = "Allow operator sign-in",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                        StitchSwitch(
+                            checked = status == AccountStatus.ACTIVE,
+                            onCheckedChange = {
+                                status = if (it) AccountStatus.ACTIVE else AccountStatus.DISABLED
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Group Permissions Matrix (None / View / Manage, hidden for ADMIN)
+            if (role != AccountRole.ADMIN && groups.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "GROUP PERMISSIONS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = cs.surfaceContainerHigh,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Column {
+                            groups.forEachIndexed { idx, g ->
+                                val current = permMap[g.id]
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(r.sm))
-                                        .background(c.surface)
-                                        .border(1.dp, c.outline, RoundedCornerShape(r.sm))
-                                        .padding(2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    listOf(
-                                        null to "None",
-                                        PermissionLevel.VIEW to "View",
-                                        PermissionLevel.MANAGE to "Manage",
-                                    ).forEach { (level, label) ->
-                                        val selected = current == level
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(r.xs))
-                                                .background(if (selected) c.surfaceElevated else Color.Transparent)
-                                                .clickable {
-                                                    permMap = if (level == null) {
-                                                        permMap - g.id
-                                                    } else {
-                                                        permMap + (g.id to level)
+                                    Text(
+                                        text = g.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(cs.surfaceContainerHighest)
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        listOf(
+                                            null to "None",
+                                            PermissionLevel.VIEW to "View",
+                                            PermissionLevel.MANAGE to "Manage",
+                                        ).forEach { (level, label) ->
+                                            val selected = current == level
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (selected) cs.primaryContainer else Color.Transparent)
+                                                    .clickable {
+                                                        permMap = if (level == null) {
+                                                            permMap - g.id
+                                                        } else {
+                                                            permMap + (g.id to level)
+                                                        }
                                                     }
-                                                }
-                                                .padding(horizontal = s.sm, vertical = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (selected) c.onSurface else c.onSurfaceMuted,
-                                            )
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            if (idx < groups.lastIndex) {
-                                HorizontalDivider(color = c.outline, thickness = 1.dp)
+                                if (idx < groups.lastIndex) {
+                                    HorizontalDivider(
+                                        color = cs.outlineVariant.copy(alpha = 0.45f),
+                                        thickness = 1.dp,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -223,25 +336,24 @@ fun AccountEditorDialog(
                 ErrorBanner(error!!)
             }
 
-            // Footer 2-col Actions
+            // Footer Pill Actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = s.sm),
-                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onDismiss,
                     enabled = !saving,
-                    shape = RoundedCornerShape(r.md),
-                    border = BorderStroke(1.dp, c.outlineStrong),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = c.surfaceElevated,
-                        contentColor = c.onSurface,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.labelLarge)
                 }
@@ -267,16 +379,16 @@ fun AccountEditorDialog(
                         }
                     },
                     enabled = !saving,
-                    shape = RoundedCornerShape(r.md),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = c.primary,
-                        contentColor = c.onPrimary,
-                        disabledContainerColor = c.surfaceElevated,
-                        disabledContentColor = c.onSurfaceMuted,
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer,
+                        disabledContainerColor = cs.surfaceContainerHigh,
+                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text(
                         text = if (saving) "Saving…" else if (editing == null) "Send Invite" else "Save",

@@ -160,4 +160,33 @@ class RbacAndDiffAndPkceTest {
         assertEquals(AllowAllDurationSpec(AllowAllDurationUnit.HOURS, 4), merged.pendingAllowAllDuration)
         assertTrue(merged.draftState.allowAllMode)
     }
+
+    @Test
+    fun canRebootRouter_allowsAdminAndManagerWithManageOnly() {
+        val admin = account(AccountRole.ADMIN)
+        val managerManage = account(
+            AccountRole.MANAGER,
+            listOf(GroupPermission(groupId = "g-manage", permission = PermissionLevel.MANAGE)),
+        )
+        val managerView = account(
+            AccountRole.MANAGER,
+            listOf(GroupPermission(groupId = "g-view", permission = PermissionLevel.VIEW)),
+        )
+        val managerEmpty = account(AccountRole.MANAGER)
+        val memberManage = account(
+            AccountRole.MEMBER,
+            listOf(GroupPermission(groupId = "g-manage", permission = PermissionLevel.MANAGE)),
+        )
+        val memberView = account(
+            AccountRole.MEMBER,
+            listOf(GroupPermission(groupId = "g-view", permission = PermissionLevel.VIEW)),
+        )
+
+        assertTrue(Rbac.canRebootRouter(admin))
+        assertTrue(Rbac.canRebootRouter(managerManage))
+        assertFalse(Rbac.canRebootRouter(managerView))
+        assertFalse(Rbac.canRebootRouter(managerEmpty))
+        assertFalse(Rbac.canRebootRouter(memberManage))
+        assertFalse(Rbac.canRebootRouter(memberView))
+    }
 }

@@ -15,7 +15,7 @@ Previously, the system had two roles (`ADMIN` and `MEMBER`). Two domain tensions
 1. **Rename the previous `MEMBER` role to `MANAGER`** (migrated via `supabase/migrations/0002_manager_and_member_roles.sql`), preserving its ability to edit assigned `Group`s (`PATCH /api/groups/:id` when `MANAGE`), manage `DEVICE`s in assigned `Group`s, undo/redo its own `Draft Action`s, and publish.
 2. **Introduce a stricter `MEMBER` role** with per-`Group` `VIEW`/`MANAGE` permissions that can manage `DEVICE`s and publish when granted `MANAGE`, but **cannot** edit `Group` metadata or schedules (`PATCH /api/groups/:id` is restricted to `ADMIN` and `MANAGER`).
 3. **Restrict `/preview`, `GET /api/config/preview`, and `GET /api/config/versions*` strictly to `ADMIN`**, preserving the group-scoped privacy boundary.
-4. **Keep `Router Heartbeat` visible on the Overview dashboard for all roles** (`ADMIN`, `MANAGER`, `MEMBER`), while keeping `/router` sync logs and `Simulate Sync` `ADMIN`-only.
+4. **Keep `Router Heartbeat` visible on the Overview dashboard for all roles** (`ADMIN`, `MANAGER`, `MEMBER`), keep `/router` sync logs `ADMIN`-only, and allow `ADMIN` plus `MANAGER` (with at least one `MANAGE` group) to queue or cancel a **Reboot Request** (see [ADR-0011](./0011-piggybacked-router-reboot-request.md)). `Simulate Sync` has been removed from both Android and Web.
 
 ## Consequences
 

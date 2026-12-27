@@ -34,6 +34,12 @@ object Rbac {
 
     fun canAccessSettings(account: Account): Boolean = canPublish(account)
 
+    fun canRebootRouter(account: Account): Boolean {
+        if (account.role == AccountRole.ADMIN) return true
+        if (account.role != AccountRole.MANAGER) return false
+        return account.groupPermissions.any { it.permission == PermissionLevel.MANAGE }
+    }
+
     fun getRoleRank(role: AccountRole?): Int = when (role) {
         AccountRole.ADMIN -> 3
         AccountRole.MANAGER -> 2

@@ -1,8 +1,6 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,14 +8,24 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
@@ -26,8 +34,6 @@ import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs.BulkImportDialog
 import io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs.DeviceEditorDialog
 import io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs.GroupEditorDialog
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
@@ -58,9 +64,8 @@ fun DevicesScreen(
     ) -> Result<Group>,
     onDeleteGroup: (Group) -> Unit,
 ) {
-    val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     val admin = Rbac.isAdmin(account)
     val canAddAnyDevice = admin || state.groups.any { Rbac.canManageGroup(account, it.id) }
 
@@ -92,19 +97,19 @@ fun DevicesScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = s.lg, vertical = s.xl),
-            verticalArrangement = Arrangement.spacedBy(s.xl),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = s.xl),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (!state.error.isNullOrBlank()) {
                 item(key = "error") { ErrorBanner(state.error) }
             }
 
-            // Top Role-Gated Action Row (3-col Stitch grid)
+            // M3 Expressive Pill Action Row (+ Device, Import, Group)
             if (canAddAnyDevice || admin) {
                 item(key = "actions_bar") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (canAddAnyDevice) {
                             Button(
@@ -112,87 +117,111 @@ fun DevicesScreen(
                                     editingDevice = null
                                     showDeviceDialog = true
                                 },
-                                shape = RoundedCornerShape(r.md),
+                                shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = c.primary,
-                                    contentColor = c.onPrimary,
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
                                 ),
-                                contentPadding = PaddingValues(horizontal = s.sm, vertical = s.xs),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp),
+                                    .height(42.dp),
                             ) {
                                 Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(s.xs))
-                                Text("Device", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Device", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
-                            OutlinedButton(
+                            Button(
                                 onClick = { showBulkImportDialog = true },
-                                shape = RoundedCornerShape(r.md),
-                                border = BorderStroke(1.dp, c.outlineStrong),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = c.surface,
-                                    contentColor = c.onSurface,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
                                 ),
-                                contentPadding = PaddingValues(horizontal = s.sm, vertical = s.xs),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp),
+                                    .height(42.dp),
                             ) {
                                 Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(s.xs))
-                                Text("Import", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Import", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                         }
                         if (admin) {
-                            OutlinedButton(
+                            Button(
                                 onClick = {
                                     editingGroup = null
                                     showGroupDialog = true
                                 },
-                                shape = RoundedCornerShape(r.md),
-                                border = BorderStroke(1.dp, c.outlineStrong),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = c.surface,
-                                    contentColor = c.onSurface,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = cs.surfaceContainerHigh,
+                                    contentColor = cs.onSurface,
                                 ),
-                                contentPadding = PaddingValues(horizontal = s.sm, vertical = s.xs),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp),
+                                    .height(42.dp),
                             ) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(s.xs))
-                                Text("Group", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Group", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                         }
                     }
                 }
             }
 
-            // Search & Filters
+            // Rounded Pill Search, Group Filter Chips & Pill Segmented Status Control
             item(key = "search_and_filters") {
-                Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
-                    StitchTextInput(
-                        value = state.searchQuery,
-                        onValueChange = onSearchChange,
-                        placeholder = "Search devices or MAC...",
-                        containerColor = c.surface,
-                        leadingIcon = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = CircleShape,
+                        color = cs.surfaceContainer,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = null,
-                                tint = c.onSurfaceMuted,
-                                modifier = Modifier.size(18.dp),
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
                             )
-                        },
-                    )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (state.searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search devices or MAC...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.searchQuery,
+                                    onValueChange = onSearchChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                    cursorBrush = SolidColor(cs.primary),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
 
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         item {
-                            GroupFilterChip(
+                            ExpressiveGroupChip(
                                 label = "All (${state.devices.size})",
                                 selected = state.selectedGroupFilter == "ALL",
                                 onClick = { onGroupFilterChange("ALL") },
@@ -201,7 +230,7 @@ fun DevicesScreen(
                         if (admin) {
                             val ungroupedCount = state.devices.count { it.groupId == null }
                             item {
-                                GroupFilterChip(
+                                ExpressiveGroupChip(
                                     label = "Ungrouped ($ungroupedCount)",
                                     selected = state.selectedGroupFilter == "UNGROUPED",
                                     onClick = { onGroupFilterChange("UNGROUPED") },
@@ -209,7 +238,7 @@ fun DevicesScreen(
                             }
                         }
                         items(state.groups, key = { it.id }) { g ->
-                            GroupFilterChip(
+                            ExpressiveGroupChip(
                                 label = "${g.name} (${g.deviceCount})",
                                 selected = state.selectedGroupFilter == g.id,
                                 onClick = { onGroupFilterChange(g.id) },
@@ -217,58 +246,61 @@ fun DevicesScreen(
                         }
                     }
 
-                    StitchSegmentedControl(
+                    PillSegmentedStatusControl(
                         options = listOf("ALL" to "Any", "ALLOWED" to "Allowed", "BLOCKED" to "Blocked"),
                         selected = state.statusFilter,
                         onSelect = onStatusFilterChange,
-                        itemHeight = 32.dp,
                     )
                 }
             }
 
-            // Selected Group Banner
+            // Selected Group Summary Card (PRESERVED)
             if (selectedGroupObj != null) {
                 item(key = "selected_group_card") {
                     val canEditSelected = Rbac.canEditGroup(account, selectedGroupObj.id)
                     val sched = Formatters.scheduleSummary(selectedGroupObj)
-                    StitchCard {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = cs.surfaceContainer,
+                        tonalElevation = 0.dp,
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(end = s.md),
-                                verticalArrangement = Arrangement.spacedBy(s.xs),
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
                                     text = selectedGroupObj.name,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = c.onSurface,
+                                    color = cs.onSurface,
                                 )
                                 if (selectedGroupObj.description.isNotBlank()) {
                                     Text(
                                         text = selectedGroupObj.description,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurfaceSecondary,
+                                        color = cs.onSurfaceVariant,
                                     )
                                 }
                                 Text(
                                     text = sched ?: "No schedule restrictions",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = c.onSurfaceSecondary,
+                                    color = cs.onSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(s.xs)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (canEditSelected) {
                                     Box(
                                         modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(r.sm))
-                                            .background(c.surfaceElevated)
-                                            .border(1.dp, c.outline, RoundedCornerShape(r.sm))
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(cs.primaryContainer)
                                             .clickable {
                                                 editingGroup = selectedGroupObj
                                                 showGroupDialog = true
@@ -278,26 +310,25 @@ fun DevicesScreen(
                                         Icon(
                                             imageVector = Icons.Outlined.Edit,
                                             contentDescription = "Edit group",
-                                            tint = c.onSurface,
-                                            modifier = Modifier.size(16.dp),
+                                            tint = cs.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
                                 if (admin) {
                                     Box(
                                         modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(r.sm))
-                                            .background(c.surfaceElevated)
-                                            .border(1.dp, c.outline, RoundedCornerShape(r.sm))
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(cs.errorContainer)
                                             .clickable { deletingGroup = selectedGroupObj },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Delete,
                                             contentDescription = "Delete group",
-                                            tint = c.onSurfaceSecondary,
-                                            modifier = Modifier.size(16.dp),
+                                            tint = cs.error,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
@@ -307,7 +338,7 @@ fun DevicesScreen(
                 }
             }
 
-            // Device List
+            // Device Cards
             if (state.loading && state.devices.isEmpty()) {
                 item(key = "loading") {
                     Box(
@@ -316,7 +347,7 @@ fun DevicesScreen(
                             .padding(s.xl),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, color = c.primary)
+                        CircularProgressIndicator(strokeWidth = 2.5.dp, color = cs.primary)
                     }
                 }
             } else if (filteredDevices.isEmpty()) {
@@ -329,8 +360,16 @@ fun DevicesScreen(
             } else {
                 items(filteredDevices, key = { it.id }) { device ->
                     val canManage = Rbac.canManageGroup(account, device.groupId)
-                    StitchCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = cs.surfaceContainer,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -339,28 +378,21 @@ fun DevicesScreen(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(end = s.md),
-                                    verticalArrangement = Arrangement.spacedBy(s.xs),
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
                                         text = device.name,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = c.onSurface,
+                                        color = cs.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = device.mac,
                                         style = StitchMonoText.sm,
-                                        color = c.onSurfaceMuted,
+                                        color = cs.onSurfaceVariant,
                                     )
-                                    if (state.selectedGroupFilter == "ALL") {
-                                        Text(
-                                            text = device.groupName ?: "Ungrouped",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = c.onSurfaceSecondary,
-                                        )
-                                    }
                                 }
                                 StitchSwitch(
                                     checked = device.enabled,
@@ -369,47 +401,91 @@ fun DevicesScreen(
                                 )
                             }
 
-                            HorizontalDivider(color = c.outline, thickness = 1.dp)
+                            HorizontalDivider(
+                                color = cs.outlineVariant.copy(alpha = 0.45f),
+                                thickness = 1.dp,
+                            )
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = if (device.enabled) "Allowed" else "Blocked",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (device.enabled) c.onSurface else c.onSurfaceMuted,
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    // Explicit Allowed / Blocked status badge PRESERVED
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (device.enabled) cs.tertiaryContainer else cs.errorContainer,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (device.enabled) {
+                                                    Icons.Outlined.CheckCircle
+                                                } else {
+                                                    Icons.Outlined.Block
+                                                },
+                                                contentDescription = null,
+                                                tint = if (device.enabled) cs.onTertiaryContainer else cs.error,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                            Text(
+                                                text = if (device.enabled) "Allowed" else "Blocked",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (device.enabled) cs.onTertiaryContainer else cs.error,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+
+                                    // Group pill
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.surfaceContainerHigh,
+                                    ) {
+                                        Text(
+                                            text = device.groupName ?: "Ungrouped",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+
                                 if (canManage) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(s.xs)) {
-                                        Box(
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "Edit",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = cs.primary,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(r.sm))
+                                                .clip(CircleShape)
                                                 .clickable {
                                                     editingDevice = device
                                                     showDeviceDialog = true
                                                 }
-                                                .padding(horizontal = s.sm, vertical = s.xs),
-                                        ) {
-                                            Text(
-                                                text = "Edit",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = c.onSurfaceSecondary,
-                                            )
-                                        }
-                                        Box(
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                        Text(
+                                            text = "Delete",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = cs.error,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(r.sm))
+                                                .clip(CircleShape)
                                                 .clickable { deletingDevice = device }
-                                                .padding(horizontal = s.sm, vertical = s.xs),
-                                        ) {
-                                            Text(
-                                                text = "Delete",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = c.onSurfaceMuted,
-                                            )
-                                        }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
                                     }
                                 }
                             }
@@ -483,28 +559,68 @@ fun DevicesScreen(
 }
 
 @Composable
-private fun GroupFilterChip(
+private fun ExpressiveGroupChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    Box(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
             .heightIn(min = 36.dp)
             .clip(CircleShape)
-            .background(if (selected) c.surfaceElevated else c.surface)
-            .border(1.dp, if (selected) c.outlineStrong else c.outline, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = s.md, vertical = s.xs),
-        contentAlignment = Alignment.Center,
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = if (selected) cs.primaryContainer else cs.surfaceContainer,
+        tonalElevation = 0.dp,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) c.onSurface else c.onSurfaceSecondary,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PillSegmentedStatusControl(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(cs.surfaceContainer)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) cs.primary else Color.Transparent)
+                    .clickable { onSelect(value) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isSelected) cs.onPrimary else cs.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }

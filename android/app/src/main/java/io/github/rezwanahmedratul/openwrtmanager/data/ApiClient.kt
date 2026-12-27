@@ -55,7 +55,8 @@ interface OpenWrtApi {
     suspend fun getConfigVersion(serverUrl: String, token: String, version: Int): ConfigVersionDetailResponse
     suspend fun applyConfigVersion(serverUrl: String, token: String, version: Int): ApplyConfigVersionResponse
     suspend fun getAdminRouter(serverUrl: String, token: String, limit: Int = 20, offset: Int = 0): AdminRouterResponse
-    suspend fun simulateRouterSync(serverUrl: String, token: String, limit: Int = 20): AdminRouterResponse
+    suspend fun requestRouterReboot(serverUrl: String, token: String): RouterRebootResponse
+    suspend fun cancelRouterReboot(serverUrl: String, token: String): CancelRebootResponse
     suspend fun getAdminLogs(serverUrl: String, token: String, limit: Int = 20, offset: Int = 0, targetType: String? = null, search: String? = null): AdminLogsResponse
     suspend fun getAdminAccounts(serverUrl: String, token: String): AdminAccountsResponse
     suspend fun inviteAccount(serverUrl: String, token: String, email: String, name: String?, role: AccountRole, permissions: List<GroupPermissionInput>): AccountMutationResponse
@@ -245,15 +246,23 @@ class ApiClient(cacheDir: File? = null) : OpenWrtApi {
             deserializer = AdminRouterResponse.serializer(),
         )
 
-    override suspend fun simulateRouterSync(serverUrl: String, token: String, limit: Int): AdminRouterResponse =
+    override suspend fun requestRouterReboot(serverUrl: String, token: String): RouterRebootResponse =
         request(
-            serverUrl,
-            token,
-            "POST",
-            "/api/admin/router/simulate-sync?limit=$limit",
+            serverUrl = serverUrl,
+            token = token,
+            method = "POST",
+            path = "/api/router/reboot",
             body = buildJsonObject {},
-            deserializer = AdminRouterResponse.serializer(),
-            client = longMutationHttpClient,
+            deserializer = RouterRebootResponse.serializer(),
+        )
+
+    override suspend fun cancelRouterReboot(serverUrl: String, token: String): CancelRebootResponse =
+        request(
+            serverUrl = serverUrl,
+            token = token,
+            method = "DELETE",
+            path = "/api/router/reboot",
+            deserializer = CancelRebootResponse.serializer(),
         )
 
     override suspend fun getAdminLogs(

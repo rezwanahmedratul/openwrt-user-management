@@ -429,11 +429,21 @@ class OpenWrtRepository(
         fetch = { url, tok -> api.getAdminRouter(url, tok, limit = limit, offset = offset) },
     )
 
-    suspend fun simulateRouterSync(limit: Int = 25): Result<AdminRouterResponse> = runCatching {
-        val res = withAuthedApi { url, tok -> api.simulateRouterSync(url, tok, limit = limit) }
-        cacheStore.write(SwrCacheStore.Keys.ROUTER, AdminRouterResponse.serializer(), res)
-        res.draftState?.let { updateDraftState(it) }
-        cacheStore.invalidate(SwrCacheStore.Keys.DASHBOARD)
+    suspend fun requestRouterReboot(): Result<RouterRebootResponse> = runCatching {
+        val res = withAuthedApi { url, tok -> api.requestRouterReboot(url, tok) }
+        cacheStore.invalidate(
+            SwrCacheStore.Keys.SETTINGS,
+            SwrCacheStore.Keys.ACCESS_CONTROL,
+        )
+        res
+    }
+
+    suspend fun cancelRouterReboot(): Result<CancelRebootResponse> = runCatching {
+        val res = withAuthedApi { url, tok -> api.cancelRouterReboot(url, tok) }
+        cacheStore.invalidate(
+            SwrCacheStore.Keys.SETTINGS,
+            SwrCacheStore.Keys.ACCESS_CONTROL,
+        )
         res
     }
 

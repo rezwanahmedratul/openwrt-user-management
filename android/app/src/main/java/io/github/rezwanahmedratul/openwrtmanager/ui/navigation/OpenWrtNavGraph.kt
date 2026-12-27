@@ -285,6 +285,8 @@ fun OpenWrtNavRoot(
                         viewModel.setDeviceGroupFilter(groupId)
                         navigateTopTab(AppRoute.DEVICES)
                     },
+                    onAddDevice = { navigateTopTab(AppRoute.DEVICES) },
+                    onOpenRouter = { navigateSecondary(AppRoute.ROUTER) },
                 )
             }
 
@@ -328,7 +330,6 @@ fun OpenWrtNavRoot(
                     serverUrl = session.serverUrl.orEmpty(),
                     state = routerState,
                     onRefresh = { viewModel.loadRouter(forceRefresh = true) },
-                    onSimulateSync = { viewModel.simulateRouterSync() },
                     onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 )
             }
@@ -359,6 +360,8 @@ fun OpenWrtNavRoot(
                         viewModel.saveAccount(id, email, name, role, st, perms)
                     },
                     onDeleteAccount = { viewModel.deleteAccount(it) },
+                    onRequestReboot = { viewModel.requestRouterReboot() },
+                    onCancelReboot = { viewModel.cancelRouterReboot() },
                     onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 )
             }

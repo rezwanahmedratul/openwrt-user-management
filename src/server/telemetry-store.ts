@@ -1,6 +1,5 @@
 import type {
   AuditLog,
-  PublishedConfigMeta,
   RouterHeartbeat,
   RouterSyncLog,
   SyncStatus,
@@ -144,43 +143,6 @@ export async function recordRouterHeartbeat(
   );
   invalidateTelemetryCache(db, ['heartbeat']);
   return id;
-}
-
-export async function simulateRouterSync(
-  db: DbClient,
-  actor: { id: string | null; name?: string | null; email?: string | null },
-  latest: PublishedConfigMeta,
-  allowedDevices: number,
-  prevHb: RouterHeartbeat | null
-): Promise<void> {
-  const now = new Date().toISOString();
-  await db.transaction(async (tx) => {
-    await tx.execute(
-      `INSERT INTO router_sync_logs (id, version, status, error, created_at)
-       VALUES (?, ?, 'applied', NULL, ?)`,
-      [newId('sync'), latest.version, now]
-    );
-    await tx.execute(
-      `INSERT INTO router_heartbeats (id, uptime, openwrt_version, config_version, cpu_usage, memory_usage, disk_free, wan_status, client_count, last_error, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'online', ?, NULL, ?)`,
-      [
-        newId('hb'),
-        (prevHb?.uptime ?? 1578000) + 300,
-        prevHb?.openwrtVersion ?? 'OpenWrt 23.05.5 r24106-10cc5fcd00',
-        latest.version,
-        0.16,
-        35.1,
-        19440,
-        allowedDevices,
-        now,
-      ]
-    );
-    await writeAuditLog(tx, actor, 'router.sync_applied', 'RouterSyncLog', null, {
-      version: latest.version,
-      status: 'applied',
-    });
-    invalidateTelemetryCache(tx, ['heartbeat', 'syncLogs']);
-  });
 }
 
 export async function writeAuditLog(

@@ -1,8 +1,5 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,9 +7,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -20,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,9 +27,6 @@ import io.github.rezwanahmedratul.openwrtmanager.domain.Formatters
 import io.github.rezwanahmedratul.openwrtmanager.ui.LogsUiState
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.EmptyStateCard
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.ErrorBanner
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchTextInput
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
@@ -42,9 +39,8 @@ fun AuditLogScreen(
     onSearch: (String) -> Unit,
     onLoadMore: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     var searchDraft by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
 
     PullToRefreshBox(
@@ -54,66 +50,98 @@ fun AuditLogScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = s.lg, vertical = s.xl),
-            verticalArrangement = Arrangement.spacedBy(s.xl),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = s.xl),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "search_and_filters") {
-                Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StitchTextInput(
-                            value = searchDraft,
-                            onValueChange = { searchDraft = it },
-                            placeholder = "Search actions or actors...",
-                            containerColor = c.surface,
-                            leadingIcon = {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = CircleShape,
+                            color = cs.surfaceContainer,
+                            tonalElevation = 0.dp,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Search,
                                     contentDescription = null,
-                                    tint = c.onSurfaceMuted,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
                                 )
-                            },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSearch(searchDraft) }),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedButton(
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (searchDraft.isEmpty()) {
+                                        Text(
+                                            text = "Search actions or actors...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchDraft,
+                                        onValueChange = { searchDraft = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                        cursorBrush = SolidColor(cs.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { onSearch(searchDraft) }),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
                             onClick = { onSearch(searchDraft) },
-                            shape = RoundedCornerShape(r.md),
-                            border = BorderStroke(1.dp, c.outline),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = c.surface,
-                                contentColor = c.onSurface,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cs.primaryContainer,
+                                contentColor = cs.onPrimaryContainer,
                             ),
-                            contentPadding = PaddingValues(horizontal = s.md, vertical = 0.dp),
-                            modifier = Modifier.height(44.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp),
                         ) {
-                            Text("Go", style = MaterialTheme.typography.labelMedium)
+                            Text("Go", style = MaterialTheme.typography.labelLarge)
                         }
                     }
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(s.sm)) {
+                    // Filter chips — KEEPING ROUTER
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(listOf("ALL", "DEVICE", "GROUP", "CONFIG", "ACCOUNT", "SETTINGS", "ROUTER")) { type ->
                             val selected = state.targetType == type
-                            Box(
+                            Surface(
                                 modifier = Modifier
                                     .heightIn(min = 36.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) c.surfaceElevated else c.surface)
-                                    .border(1.dp, if (selected) c.outlineStrong else c.outline, CircleShape)
-                                    .clickable { onFilterTarget(type) }
-                                    .padding(horizontal = s.md, vertical = s.xs),
-                                contentAlignment = Alignment.Center,
+                                    .clickable { onFilterTarget(type) },
+                                shape = CircleShape,
+                                color = if (selected) cs.primaryContainer else cs.surfaceContainer,
+                                tonalElevation = 0.dp,
                             ) {
-                                Text(
-                                    text = type,
-                                    style = StitchMonoText.xs,
-                                    color = if (selected) c.onSurface else c.onSurfaceSecondary,
-                                )
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = type,
+                                        style = StitchMonoText.xs,
+                                        color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -132,7 +160,7 @@ fun AuditLogScreen(
                             .padding(s.xl),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, color = c.primary)
+                        CircularProgressIndicator(strokeWidth = 2.5.dp, color = cs.primary)
                     }
                 }
             } else if (state.items.isEmpty()) {
@@ -144,93 +172,113 @@ fun AuditLogScreen(
                 }
             } else {
                 item(key = "log_list") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(r.lg))
-                            .background(c.surface)
-                            .border(1.dp, c.outline, RoundedCornerShape(r.lg)),
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = cs.surfaceContainer,
+                        tonalElevation = 0.dp,
                     ) {
-                        state.items.forEachIndexed { idx, log ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(s.lg),
-                                verticalArrangement = Arrangement.spacedBy(s.xs),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                        Column {
+                            state.items.forEachIndexed { idx, log ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(
-                                        text = log.action,
-                                        style = StitchMonoText.sm,
-                                        color = c.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = s.md),
-                                    )
-                                    Text(
-                                        text = Formatters.relativeTime(log.createdAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.onSurfaceMuted,
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = log.action,
+                                            style = StitchMonoText.sm,
+                                            color = cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                        )
+                                        Text(
+                                            text = Formatters.relativeTime(log.createdAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = log.actorName ?: log.actorLabel ?: "System",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = cs.surfaceContainerHigh,
+                                        ) {
+                                            Text(
+                                                text = log.targetType,
+                                                style = StitchMonoText.xs,
+                                                color = cs.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (idx < state.items.lastIndex) {
+                                    HorizontalDivider(
+                                        color = cs.outlineVariant.copy(alpha = 0.5f),
+                                        thickness = 1.dp,
+                                        modifier = Modifier.padding(horizontal = 16.dp),
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = log.actorName ?: log.actorLabel ?: "System",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurfaceSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = log.targetType,
-                                        style = StitchMonoText.xs,
-                                        color = c.onSurfaceMuted,
-                                    )
-                                }
-                            }
-                            if (idx < state.items.lastIndex) {
-                                HorizontalDivider(color = c.outline, thickness = 1.dp)
                             }
                         }
                     }
                 }
 
+                // Footer pagination — KEEPING "Showing X of Y events"
                 item(key = "footer_pagination") {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(s.md),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
                             text = "Showing ${state.items.size} of ${state.total} events",
                             style = MaterialTheme.typography.labelSmall,
-                            color = c.onSurfaceMuted,
+                            color = cs.onSurfaceVariant,
                         )
                         if (state.items.size < state.total) {
-                            OutlinedButton(
+                            Button(
                                 onClick = onLoadMore,
-                                shape = RoundedCornerShape(r.md),
-                                border = BorderStroke(1.dp, c.outlineStrong),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = c.surface,
-                                    contentColor = c.onSurface,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
                                 ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
+                                modifier = Modifier.height(44.dp),
                             ) {
-                                Text("Load More", style = MaterialTheme.typography.labelMedium)
+                                Icon(
+                                    imageVector = Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Load More", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }

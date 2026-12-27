@@ -34,7 +34,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.MacOctetBuffer
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 
@@ -47,14 +46,14 @@ fun MacSegmentInput(
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val squircleShape = RoundedCornerShape(16.dp)
     val focusRequesters = remember { List(6) { FocusRequester() } }
     val selections = remember { mutableStateOf(List(6) { TextRange.Zero }) }
 
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(s.xs),
+        horizontalArrangement = Arrangement.spacedBy(s.sm),
     ) {
         for (index in 0 until 6) {
             val value = octets.getOrElse(index) { "" }
@@ -89,7 +88,7 @@ fun MacSegmentInput(
                 cursorBrush = SolidColor(c.primary),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .height(50.dp)
                     .focusRequester(focusRequesters[index])
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Backspace) {
@@ -106,9 +105,15 @@ fun MacSegmentInput(
                             false
                         }
                     }
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.canvas)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md)),
+                    .clip(squircleShape)
+                    .background(c.surfaceContainerHigh)
+                    .then(
+                        if (c.isDark) {
+                            Modifier
+                        } else {
+                            Modifier.border(1.dp, c.outlineSubtle, squircleShape)
+                        }
+                    ),
                 decorationBox = { inner ->
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -118,7 +123,7 @@ fun MacSegmentInput(
                             Text(
                                 text = "00",
                                 style = StitchMonoText.md,
-                                color = c.onSurfaceMuted.copy(alpha = 0.45f),
+                                color = c.onSurfaceMuted.copy(alpha = 0.55f),
                             )
                         }
                         inner()

@@ -416,9 +416,33 @@ data class AccountMutationResponse(
 
 @Immutable
 @Serializable
+data class RebootRequest(
+    val id: String,
+    val requestedAt: String = "",
+    val expiresAt: String = "",
+    val requestedById: String? = null,
+    val requestedByName: String? = null,
+)
+
+@Immutable
+@Serializable
+data class RouterRebootResponse(
+    val rebootRequest: RebootRequest,
+)
+
+@Immutable
+@Serializable
+data class CancelRebootResponse(
+    val ok: Boolean = true,
+    val cancelledId: String? = null,
+)
+
+@Immutable
+@Serializable
 data class AdminSettingsResponse(
     val settings: RouterSettings,
     val draftState: DraftStateSummary,
+    val pendingReboot: RebootRequest? = null,
 )
 
 @Immutable
@@ -426,6 +450,7 @@ data class AdminSettingsResponse(
 data class AccessControlSettingsResponse(
     val accessControl: AccessControlSettings,
     val draftState: DraftStateSummary,
+    val pendingReboot: RebootRequest? = null,
 )
 
 @Immutable

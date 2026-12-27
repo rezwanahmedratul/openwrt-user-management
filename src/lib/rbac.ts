@@ -67,6 +67,16 @@ export function canAccessSettings(account: Pick<Account, 'role' | 'groupPermissi
   return canPublish(account);
 }
 
+/**
+ * Only ADMIN and MANAGER accounts with at least one MANAGE group permission
+ * may queue or cancel a router Reboot Request. MEMBER accounts are denied.
+ */
+export function canRebootRouter(account: Pick<Account, 'role' | 'groupPermissions'>): boolean {
+  if (account.role === 'ADMIN') return true;
+  if (account.role !== 'MANAGER') return false;
+  return account.groupPermissions.some((p) => p.permission === 'MANAGE');
+}
+
 export function getRoleRank(role: Account['role'] | null | undefined): number {
   if (role === 'ADMIN') return 3;
   if (role === 'MANAGER') return 2;

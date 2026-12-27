@@ -1,86 +1,51 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.components
 
-import android.graphics.BitmapFactory
-import android.util.LruCache
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import io.github.rezwanahmedratul.openwrtmanager.domain.Account
 import io.github.rezwanahmedratul.openwrtmanager.domain.DraftActionListItem
 import io.github.rezwanahmedratul.openwrtmanager.domain.Formatters
-import io.github.rezwanahmedratul.openwrtmanager.domain.Validators
-import io.github.rezwanahmedratul.openwrtmanager.ui.AppRoute
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,23 +61,23 @@ fun DraftHistoryBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = c.surface,
+        containerColor = c.surfaceContainerLow,
         contentColor = c.onSurface,
         shape = RoundedCornerShape(topStart = r.xl, topEnd = r.xl),
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = s.md, bottom = s.xs)
-                    .size(width = 32.dp, height = 4.dp)
+                    .size(width = 36.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(c.outlineStrong),
+                    .background(c.outlineStrong.copy(alpha = 0.6f)),
             )
         },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = s.lg)
+                .padding(horizontal = s.pageMargin)
                 .padding(bottom = s.xl),
             verticalArrangement = Arrangement.spacedBy(s.md),
         ) {
@@ -121,10 +86,24 @@ fun DraftHistoryBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Local Changes", style = MaterialTheme.typography.headlineMedium, color = c.onSurface)
+                Text(
+                    text = "Local Changes",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = c.onSurface,
+                )
                 if (actions.isNotEmpty()) {
-                    TextButton(onClick = { confirmDiscard = true }) {
-                        Text("Discard", style = MaterialTheme.typography.labelMedium, color = c.danger)
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(c.dangerContainer.copy(alpha = if (c.isDark) 0.55f else 1f))
+                            .clickable { confirmDiscard = true }
+                            .padding(horizontal = s.md, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "Discard",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.onDangerContainer,
+                        )
                     }
                 }
             }
@@ -146,14 +125,13 @@ fun DraftHistoryBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(r.md))
-                                .background(c.canvas)
-                                .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                                .background(c.surfaceContainerHigh)
                                 .padding(s.md),
                             verticalArrangement = Arrangement.spacedBy(s.xs),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(s.sm),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -162,11 +140,20 @@ fun DraftHistoryBottomSheet(
                                     color = if (item.undone) c.onSurfaceMuted else c.onSurface,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(
-                                    text = if (item.undone) "Undone" else "Local",
-                                    style = StitchMonoText.xs,
-                                    color = if (item.undone) c.warning else c.onSurfaceSecondary,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (item.undone) c.warningContainer else c.primaryContainer,
+                                        )
+                                        .padding(horizontal = s.sm, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = if (item.undone) "Undone" else "Local",
+                                        style = StitchMonoText.xs,
+                                        color = if (item.undone) c.onWarningContainer else c.onPrimaryContainer,
+                                    )
+                                }
                             }
                             Text(
                                 text = "${item.actorName ?: item.actorLabel ?: "Operator"} · ${Formatters.relativeTime(item.createdAt)}",
@@ -202,8 +189,6 @@ data class MoreMenuItem(
     val onClick: () -> Unit,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
-
 @Composable
 fun ConfirmActionDialog(
     title: String,
@@ -215,7 +200,6 @@ fun ConfirmActionDialog(
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
 
     StitchDialogCard(
         title = title,
@@ -235,16 +219,16 @@ fun ConfirmActionDialog(
         ) {
             OutlinedButton(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(r.md),
-                border = BorderStroke(1.dp, c.outlineStrong),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, c.outlineSubtle),
                 contentPadding = PaddingValues(horizontal = s.md, vertical = s.sm),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = c.surfaceElevated,
+                    containerColor = c.surfaceContainerHigh,
                     contentColor = c.onSurface,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 44.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .fillMaxHeight(),
             ) {
                 Text(
@@ -255,15 +239,15 @@ fun ConfirmActionDialog(
             }
             Button(
                 onClick = onConfirm,
-                shape = RoundedCornerShape(r.md),
+                shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = s.md, vertical = s.sm),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isDestructive) c.dangerContainer else c.primary,
-                    contentColor = if (isDestructive) c.onDangerContainer else c.onPrimary,
+                    containerColor = if (isDestructive) c.danger else c.primary,
+                    contentColor = if (isDestructive) c.onDanger else c.onPrimary,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 44.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .fillMaxHeight(),
             ) {
                 Text(
@@ -295,7 +279,6 @@ fun UpdatePromptDialog(
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
     val cleanCurrent = currentVersionName.removeSuffix("-debug")
 
     val title = when {
@@ -340,28 +323,36 @@ fun UpdatePromptDialog(
                 if (hasProgress) {
                     LinearProgressIndicator(
                         progress = { progress },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
                         color = c.primary,
-                        trackColor = c.surfaceElevated,
+                        trackColor = c.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
                     )
                 } else {
                     LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
                         color = c.primary,
-                        trackColor = c.surfaceElevated,
+                        trackColor = c.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
                     )
                 }
                 OutlinedButton(
                     onClick = onCancelDownload,
-                    shape = RoundedCornerShape(r.md),
-                    border = BorderStroke(1.dp, c.outlineStrong),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, c.outlineSubtle),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = c.surfaceElevated,
+                        containerColor = c.surfaceContainerHigh,
                         contentColor = c.onSurface,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.labelLarge)
                 }
@@ -374,11 +365,7 @@ fun UpdatePromptDialog(
                     color = c.onSurfaceSecondary,
                 )
                 if (!errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.danger,
-                    )
+                    ErrorBanner(message = errorMessage)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -386,28 +373,28 @@ fun UpdatePromptDialog(
                 ) {
                     OutlinedButton(
                         onClick = onLater,
-                        shape = RoundedCornerShape(r.md),
-                        border = BorderStroke(1.dp, c.outlineStrong),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, c.outlineSubtle),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = c.surfaceElevated,
+                            containerColor = c.surfaceContainerHigh,
                             contentColor = c.onSurface,
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(48.dp),
                     ) {
                         Text("Later", style = MaterialTheme.typography.labelLarge)
                     }
                     Button(
                         onClick = onOpenSettings,
-                        shape = RoundedCornerShape(r.md),
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = c.primary,
                             contentColor = c.onPrimary,
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(48.dp),
                     ) {
                         Text("Open Settings", style = MaterialTheme.typography.labelLarge)
                     }
@@ -422,31 +409,25 @@ fun UpdatePromptDialog(
                         color = c.onSurfaceSecondary,
                     )
                     if (hasAnyLocalEdits) {
-                        Text(
-                            text = "Warning: Applying this update restarts the app and discards your unpublished local changes.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.danger,
+                        WarningBanner(
+                            message = "Applying this update restarts the app and discards your unpublished local changes.",
                         )
                     }
                     if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.danger,
-                        )
+                        ErrorBanner(message = errorMessage)
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
                     Button(
                         onClick = onConfirmDownload,
-                        shape = RoundedCornerShape(r.md),
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = c.primary,
                             contentColor = c.onPrimary,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp),
+                            .height(48.dp),
                     ) {
                         Text("Yes, download and apply", style = MaterialTheme.typography.labelLarge)
                     }
@@ -456,29 +437,29 @@ fun UpdatePromptDialog(
                     ) {
                         OutlinedButton(
                             onClick = onLater,
-                            shape = RoundedCornerShape(r.md),
-                            border = BorderStroke(1.dp, c.outlineStrong),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, c.outlineSubtle),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = c.surfaceElevated,
+                                containerColor = c.surfaceContainerHigh,
                                 contentColor = c.onSurface,
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp),
+                                .height(48.dp),
                         ) {
                             Text("Later", style = MaterialTheme.typography.labelLarge)
                         }
                         OutlinedButton(
                             onClick = onSkipVersion,
-                            shape = RoundedCornerShape(r.md),
-                            border = BorderStroke(1.dp, c.outline),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, c.outlineSubtle),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = c.surface,
+                                containerColor = c.surfaceContainer,
                                 contentColor = c.onSurfaceSecondary,
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp),
+                                .height(48.dp),
                         ) {
                             Text("Skip this version", style = MaterialTheme.typography.labelMedium)
                         }
@@ -488,4 +469,3 @@ fun UpdatePromptDialog(
         }
     }
 }
-

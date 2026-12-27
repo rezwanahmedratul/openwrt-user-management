@@ -18,11 +18,11 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 - **`ADMIN`**:
   - Full access to all `Group`s and `Ungrouped` `DEVICE`s.
   - Manage `Account` invites, roles (`ADMIN`, `MANAGER`, `MEMBER`), status (`ACTIVE`/`DISABLED`), and per-`Group` `Group Permission`s (`VIEW` / `MANAGE`).
-  - Edit `Base Firewall Template`, toggle `Allow All Mode`, view `/preview` (`Published Config` diffs & version history), view `Audit Log`, view `Router Heartbeat` / `Router Sync Log` status (and run `POST /api/admin/router/simulate-sync`), undo/redo any unpublished `Draft Action`, and `Publish`.
+  - Edit `Base Firewall Template`, toggle `Allow All Mode`, view `/preview` (`Published Config` diffs & version history), view `Audit Log`, view `Router Heartbeat` / `Router Sync Log` status, issue/cancel **Reboot Request**s, undo/redo any unpublished `Draft Action`, and `Publish`.
 - **`MANAGER`**:
   - Sees **only** `Group`s explicitly assigned to them via `Group Permission`, plus `Router Heartbeat` status on Overview.
   - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s (no `Settings` access).
-  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, edit assigned `Group` metadata/schedules, access `Settings` to stage timed `Allow All Mode` (up to **7 days**, `1, 2, 3, 6, 8, 12` hours presets or date+time), undo/redo their own client-local `Draft Action`s, and `Publish`.
+  - **`MANAGE`**: Can toggle allow/block, add/edit/remove/bulk-import `DEVICE`s in assigned `Group`s, edit assigned `Group` metadata/schedules, access `Settings` to stage timed `Allow All Mode` (up to **7 days**, `1, 2, 3, 6, 8, 12` hours presets or date+time), issue/cancel **Reboot Request**s, undo/redo their own client-local `Draft Action`s, and `Publish`.
 - **`MEMBER`**:
   - Sees **only** `Group`s explicitly assigned to them via `Group Permission`, plus `Router Heartbeat` status on Overview.
   - **`VIEW`**: Read-only view of assigned `Group`s and their `DEVICE`s (no `Settings` access).
@@ -62,12 +62,13 @@ Managing per-MAC internet access on OpenWrt via LuCI or SSH (`/etc/config/firewa
 
 ## 6. Router Sync API (`scripts/sync-config.sh` contract)
 Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-config.sh](../scripts/sync-config.sh):
-- `GET /api/config/version` — Returns `{ version, hash }`.
+- `GET /api/config/version` — Returns `{ version, hash, rebootRequest }`.
 - `GET /api/config/firewall?download=true` — Returns generated `/etc/config/firewall` (`text/plain`).
 - `GET /api/config/ethers?download=true` — Returns generated `/etc/ethers` (`text/plain`).
 - `POST /api/config/status` — Records `Router Sync Log` status (`applied`, `failed`, `rolled_back`).
 - `POST /api/config/heartbeat` — Records `Router Heartbeat` telemetry.
-- `POST /api/admin/router/simulate-sync` (`ADMIN` session auth) — Simulates an `applied` sync log + `Router Heartbeat` for UI verification without a physical router.
+- `POST /api/config/reboot-ack` — Atomically clears a matching non-expired **Reboot Request** before calling `reboot`.
+- `POST /api/router/reboot` / `DELETE /api/router/reboot` (`ADMIN` or `MANAGE`-capable `MANAGER`) — Queue or cancel a 10-minute TTL **Reboot Request**.
 
 ## 7. User Interface & Design System
 - **Theme**: Minimal monochrome dark-mode-first palette (`#0a0a0b` / `#ffffff`) with Dark / Light mode toggle (`src/index.css`).
@@ -78,7 +79,7 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
   1. **Overview (`DashboardPage`)** — Stats, `Router Heartbeat` status, quick `Group` toggles, recent activity.
   2. **Devices (`DevicesPage`)** — `Group` management (schedule editing for `ADMIN`/`MANAGER`), searchable `DEVICE` table with allow/block toggles, Add/Edit Device modal (live duplicate MAC/name check), and Bulk Import modal.
   3. **Config (`PreviewPage`, `ADMIN`)** — `firewall` and `ethers` tabs comparing Draft vs latest `Published Config`, historical version diff/rollback, and raw download.
-  4. **Router (`RouterPage`, `ADMIN`)** — `Router Heartbeat` telemetry, applied config version, `Router Sync Log` history, `Simulate Sync` button, and `sync-config.sh` setup snippet.
+  4. **Router (`RouterPage`, `ADMIN`)** — `Router Heartbeat` telemetry, applied config version, `Router Sync Log` history, and `sync-config.sh` setup snippet (2-minute cron).
   5. **Audit Log (`LogsPage`, `ADMIN`)** — Filterable and searchable `Audit Log`.
   6. **Settings (`SettingsPage`, `ADMIN` + `MANAGE` `MANAGER`/`MEMBER`)** — Minimal monochrome **Allow All Mode** card (plain copy, `12-hour AM/PM` times): `ADMIN` gets an Indefinite switch plus `1, 2, 3, 6, 8, 12` hours presets and **Pick a date and time** (`Save to Draft` / `Turn Off`); `MANAGE`-capable `MANAGER` (max 7 days) and `MEMBER` (max 3 days) see *only* the timed controls and receive an inline cap prompt with one-click max selection if exceeding their limit. `Account` invite list & per-`Group` `VIEW`/`MANAGE` permission matrix and `Base Firewall Template` editor remain `ADMIN`-only.
   7. **Account (`ProfilePage`)** — Signed-in Google account info, role & assigned groups, theme preference, local `Sign Out`, and global `Sign Out All Devices`.
