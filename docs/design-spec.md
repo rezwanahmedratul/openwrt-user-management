@@ -78,7 +78,7 @@ Preserves the endpoints and SHA-256 checksum contract used by [scripts/sync-conf
 - **Pages (`ADMIN` full set; `MANAGER`/`MEMBER` scoped to assigned `Group`s)**:
   1. **Overview (`DashboardPage`)** — Stats, `Router Heartbeat` status, quick `Group` toggles, recent activity.
   2. **Devices (`DevicesPage`)** — `Group` management (schedule editing for `ADMIN`/`MANAGER`), searchable `DEVICE` table with allow/block toggles, Add/Edit Device modal (live duplicate MAC/name check), and Bulk Import modal.
-  3. **Config (`PreviewPage`, `ADMIN`)** — `firewall` and `ethers` tabs comparing Draft vs latest `Published Config`, historical version diff/rollback, and raw download.
+  3. **Config (`PreviewPage`, `ADMIN`)** — `firewall` and `ethers` tabs comparing Draft vs latest `Published Config`, historical version diff/rollback, a per-version **Diff** modal (`v<prev> → v<curr>`) in the **Versions** tab, and raw download.
   4. **Router (`RouterPage`, `ADMIN`)** — `Router Heartbeat` telemetry, applied config version, `Router Sync Log` history, and `sync-config.sh` setup snippet (2-minute cron).
   5. **Audit Log (`LogsPage`, `ADMIN`)** — Filterable and searchable `Audit Log`.
   6. **Settings (`SettingsPage`, `ADMIN` + `MANAGE` `MANAGER`/`MEMBER`)** — Minimal monochrome **Allow All Mode** card (plain copy, `12-hour AM/PM` times): `ADMIN` gets an Indefinite switch plus `1, 2, 3, 6, 8, 12` hours presets and **Pick a date and time** (`Save to Draft` / `Turn Off`); `MANAGE`-capable `MANAGER` (max 7 days) and `MEMBER` (max 3 days) see *only* the timed controls and receive an inline cap prompt with one-click max selection if exceeding their limit. `Account` invite list & per-`Group` `VIEW`/`MANAGE` permission matrix and `Base Firewall Template` editor remain `ADMIN`-only.

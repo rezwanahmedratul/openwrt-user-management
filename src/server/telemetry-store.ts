@@ -12,7 +12,6 @@ import {
 } from './cache.js';
 import {
   buildMultiRowValues,
-  type DbClient,
   type DbQueryClient,
   formatActorLabel,
   newId,

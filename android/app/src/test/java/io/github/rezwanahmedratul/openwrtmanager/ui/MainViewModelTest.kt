@@ -1058,4 +1058,77 @@ class MainViewModelTest {
         assertEquals(0, rebootApiCalls)
         assertNull(memVm.settings.value.pendingReboot)
     }
+
+    @Test
+    fun diffVersionWithPrevious_loadsBothVersionsAndComputesCounts() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val adminAccount = Account(
+            id = "acc_admin",
+            email = "admin@example.com",
+            name = "Admin",
+            role = AccountRole.ADMIN,
+            status = AccountStatus.ACTIVE,
+        )
+        val v4 = PublishedConfig(
+            version = 4,
+            hash = "h4",
+            restorable = true,
+            firewallText = "line1\nline2\nline3\n",
+            ethersText = "AA:BB:CC:DD:EE:01 Phone\n",
+        )
+        val v5 = PublishedConfig(
+            version = 5,
+            hash = "h5",
+            restorable = true,
+            firewallText = "line1\nline2-updated\nline3\nline4\n",
+            ethersText = "AA:BB:CC:DD:EE:01 Phone\n",
+        )
+        var fetchCalls = 0
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getSessionStatus(serverUrl: String, token: String): SessionStatusResponse =
+                SessionStatusResponse(
+                    authenticated = true,
+                    account = adminAccount,
+                    draftState = DraftStateSummary(latestPublishedVersion = 5),
+                )
+
+            override suspend fun getConfigVersion(serverUrl: String, token: String, version: Int): ConfigVersionDetailResponse {
+                fetchCalls++
+                return ConfigVersionDetailResponse(version = if (version == 4) v4 else v5)
+            }
+        }
+        val vm = MainViewModel(
+            OpenWrtRepository(store, FakeCacheStorage(), api),
+            autoCheckUpdatesOnLaunch = false,
+            defaultDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        vm.diffVersionWithPrevious(version = 5, previousVersion = 4)
+        advanceUntilIdle()
+
+        val diff = vm.config.value.versionDiff
+        assertEquals(4, diff?.previousVersion)
+        assertEquals(5, diff?.currentVersion)
+        assertEquals(2, diff?.firewallAdded)
+        assertEquals(1, diff?.firewallRemoved)
+        assertEquals(0, diff?.ethersAdded)
+        assertEquals(0, diff?.ethersRemoved)
+        assertTrue(diff?.ethersRows?.isEmpty() == true)
+        assertNull(vm.config.value.versionDiffLoadingVersion)
+        assertEquals(2, fetchCalls)
+
+        // Second call reuses cache
+        vm.clearVersionDiff()
+        assertNull(vm.config.value.versionDiff)
+        vm.diffVersionWithPrevious(version = 5, previousVersion = 4)
+        advanceUntilIdle()
+        assertEquals(2, fetchCalls)
+    }
 }

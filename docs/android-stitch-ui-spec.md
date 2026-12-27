@@ -117,8 +117,9 @@ Every configuration change is **staged as a Draft Action** before being **Publis
   - Quick export actions: `Copy`, `Share`, `Download`.
   - Scrollable monospace code viewer with line numbers; in `Diff` mode show dual line numbers, `+`/`-` color-coded rows, and collapsed unchanged hunk dividers (`⋯ N unchanged lines`), or a clean *"No changes"* empty state.
 - **`Versions` View**:
-  - List of `Published Config` versions (`v14`, optional `restored from vX`, publisher, relative time, short hash) with `View` and `Apply` actions.
+  - List of `Published Config` versions (`v14`, optional `restored from vX`, publisher, relative time, short hash) with a clean bottom action row containing `View`, `Diff` (hidden on the oldest version; compares against the immediately preceding entry in `versions`), and `Apply` actions.
   - **Inspect Version Modal**: Displays hash, timestamp, `Firewall` / `Ethers` toggle, copy button, scrollable code block, and `Apply vX` CTA.
+  - **Version Diff Modal (`v<prev> → v<curr>`)**: Displays `Firewall` / `Ethers` pill toggle, `+N` / `-N` delta counts, copy button, vertically/horizontally scrollable unified diff with dual line numbers and collapsed unchanged hunks, `Close`, and `Apply v<curr>` CTA when applicable.
   - **Apply Version Confirmation**: Warns that restoring discards unpublished drafts and immediately publishes a new version.
 
 ---
