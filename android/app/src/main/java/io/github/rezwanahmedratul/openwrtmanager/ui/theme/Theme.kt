@@ -1,12 +1,16 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,6 +18,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -339,9 +344,58 @@ private val StitchShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+private fun stitchColorsFromScheme(scheme: ColorScheme, isDark: Boolean): StitchColors {
+    val warningBase = if (isDark) StitchDarkPalette else StitchLightPalette
+    return StitchColors(
+        isDark = isDark,
+        canvas = scheme.background,
+        onCanvas = scheme.onBackground,
+        surface = scheme.surfaceContainer,
+        onSurface = scheme.onSurface,
+        surfaceElevated = scheme.surfaceContainerHigh,
+        onSurfaceElevated = scheme.onSurface,
+        onSurfaceSecondary = scheme.onSurfaceVariant,
+        onSurfaceMuted = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+        outline = scheme.outlineVariant,
+        outlineStrong = scheme.outline,
+        primary = scheme.primary,
+        onPrimary = scheme.onPrimary,
+        success = if (isDark) scheme.tertiary else scheme.onTertiaryContainer,
+        onSuccess = if (isDark) scheme.onTertiary else scheme.tertiaryContainer,
+        successContainer = scheme.tertiaryContainer,
+        onSuccessContainer = scheme.onTertiaryContainer,
+        warning = warningBase.warning,
+        onWarning = warningBase.onWarning,
+        warningContainer = warningBase.warningContainer,
+        onWarningContainer = warningBase.onWarningContainer,
+        danger = scheme.error,
+        onDanger = scheme.onError,
+        dangerContainer = scheme.errorContainer,
+        onDangerContainer = scheme.onErrorContainer,
+        primaryContainer = scheme.primaryContainer,
+        onPrimaryContainer = scheme.onPrimaryContainer,
+        secondary = scheme.secondary,
+        onSecondary = scheme.onSecondary,
+        secondaryContainer = scheme.secondaryContainer,
+        onSecondaryContainer = scheme.onSecondaryContainer,
+        tertiary = scheme.tertiary,
+        onTertiary = scheme.onTertiary,
+        tertiaryContainer = scheme.tertiaryContainer,
+        onTertiaryContainer = scheme.onTertiaryContainer,
+        surfaceContainerLowest = scheme.surfaceContainerLowest,
+        surfaceContainerLow = scheme.surfaceContainerLow,
+        surfaceContainer = scheme.surfaceContainer,
+        surfaceContainerHigh = scheme.surfaceContainerHigh,
+        surfaceContainerHighest = scheme.surfaceContainerHighest,
+        surfaceBright = scheme.surfaceBright,
+        outlineSubtle = scheme.outlineVariant.copy(alpha = 0.65f),
+    )
+}
+
 @Composable
 fun OpenWrtTheme(
     themeMode: ThemeMode,
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val useDark = when (themeMode) {
@@ -349,7 +403,8 @@ fun OpenWrtTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val colors = if (useDark) StitchDarkPalette else StitchLightPalette
+    val context = LocalContext.current
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val spacing = StitchSpacing()
     val radii = StitchRadii()
 
@@ -366,82 +421,96 @@ fun OpenWrtTheme(
         }
     }
 
-    val m3Scheme = if (useDark) {
-        darkColorScheme(
-            primary = colors.primary,
-            onPrimary = colors.onPrimary,
-            primaryContainer = colors.primaryContainer,
-            onPrimaryContainer = colors.onPrimaryContainer,
-            secondary = colors.secondary,
-            onSecondary = colors.onSecondary,
-            secondaryContainer = colors.secondaryContainer,
-            onSecondaryContainer = colors.onSecondaryContainer,
-            tertiary = colors.tertiary,
-            onTertiary = colors.onTertiary,
-            tertiaryContainer = colors.tertiaryContainer,
-            onTertiaryContainer = colors.onTertiaryContainer,
-            background = colors.canvas,
-            onBackground = colors.onCanvas,
-            surface = colors.canvas,
-            onSurface = colors.onSurface,
-            surfaceVariant = colors.surfaceContainerHighest,
-            onSurfaceVariant = colors.onSurfaceSecondary,
-            surfaceDim = colors.canvas,
-            surfaceBright = colors.surfaceBright,
-            surfaceContainerLowest = colors.surfaceContainerLowest,
-            surfaceContainerLow = colors.surfaceContainerLow,
-            surfaceContainer = colors.surfaceContainer,
-            surfaceContainerHigh = colors.surfaceContainerHigh,
-            surfaceContainerHighest = colors.surfaceContainerHighest,
-            outline = colors.outlineStrong,
-            outlineVariant = colors.outline,
-            error = colors.danger,
-            onError = colors.onDanger,
-            errorContainer = colors.dangerContainer,
-            onErrorContainer = colors.onDangerContainer,
-            inverseSurface = Color(0xFFFCF8FF),
-            inverseOnSurface = Color(0xFF555365),
-            inversePrimary = Color(0xFF525B93),
-            scrim = Color(0xFF000000),
-        )
+    val m3Scheme = when {
+        useDynamic && useDark -> dynamicDarkColorScheme(context)
+        useDynamic -> dynamicLightColorScheme(context)
+        useDark -> {
+            val fallback = StitchDarkPalette
+            darkColorScheme(
+                primary = fallback.primary,
+                onPrimary = fallback.onPrimary,
+                primaryContainer = fallback.primaryContainer,
+                onPrimaryContainer = fallback.onPrimaryContainer,
+                secondary = fallback.secondary,
+                onSecondary = fallback.onSecondary,
+                secondaryContainer = fallback.secondaryContainer,
+                onSecondaryContainer = fallback.onSecondaryContainer,
+                tertiary = fallback.tertiary,
+                onTertiary = fallback.onTertiary,
+                tertiaryContainer = fallback.tertiaryContainer,
+                onTertiaryContainer = fallback.onTertiaryContainer,
+                background = fallback.canvas,
+                onBackground = fallback.onCanvas,
+                surface = fallback.canvas,
+                onSurface = fallback.onSurface,
+                surfaceVariant = fallback.surfaceContainerHighest,
+                onSurfaceVariant = fallback.onSurfaceSecondary,
+                surfaceDim = fallback.canvas,
+                surfaceBright = fallback.surfaceBright,
+                surfaceContainerLowest = fallback.surfaceContainerLowest,
+                surfaceContainerLow = fallback.surfaceContainerLow,
+                surfaceContainer = fallback.surfaceContainer,
+                surfaceContainerHigh = fallback.surfaceContainerHigh,
+                surfaceContainerHighest = fallback.surfaceContainerHighest,
+                outline = fallback.outlineStrong,
+                outlineVariant = fallback.outline,
+                error = fallback.danger,
+                onError = fallback.onDanger,
+                errorContainer = fallback.dangerContainer,
+                onErrorContainer = fallback.onDangerContainer,
+                inverseSurface = Color(0xFFFCF8FF),
+                inverseOnSurface = Color(0xFF555365),
+                inversePrimary = Color(0xFF525B93),
+                scrim = Color(0xFF000000),
+            )
+        }
+        else -> {
+            val fallback = StitchLightPalette
+            lightColorScheme(
+                primary = fallback.primary,
+                onPrimary = fallback.onPrimary,
+                primaryContainer = fallback.primaryContainer,
+                onPrimaryContainer = fallback.onPrimaryContainer,
+                secondary = fallback.secondary,
+                onSecondary = fallback.onSecondary,
+                secondaryContainer = fallback.secondaryContainer,
+                onSecondaryContainer = fallback.onSecondaryContainer,
+                tertiary = fallback.tertiary,
+                onTertiary = fallback.onTertiary,
+                tertiaryContainer = fallback.tertiaryContainer,
+                onTertiaryContainer = fallback.onTertiaryContainer,
+                background = fallback.canvas,
+                onBackground = fallback.onCanvas,
+                surface = fallback.canvas,
+                onSurface = fallback.onSurface,
+                surfaceVariant = fallback.surfaceContainerHighest,
+                onSurfaceVariant = fallback.onSurfaceSecondary,
+                surfaceDim = fallback.surfaceContainerHigh,
+                surfaceBright = fallback.surfaceBright,
+                surfaceContainerLowest = fallback.surfaceContainerLowest,
+                surfaceContainerLow = fallback.surfaceContainerLow,
+                surfaceContainer = fallback.surfaceContainer,
+                surfaceContainerHigh = fallback.surfaceContainerHigh,
+                surfaceContainerHighest = fallback.surfaceContainerHighest,
+                outline = fallback.outlineStrong,
+                outlineVariant = fallback.outline,
+                error = fallback.danger,
+                onError = fallback.onDanger,
+                errorContainer = fallback.dangerContainer,
+                onErrorContainer = fallback.onDangerContainer,
+                inverseSurface = Color(0xFF282640),
+                inverseOnSurface = Color(0xFFEBE8FF),
+                inversePrimary = Color(0xFFB7C0FF),
+                scrim = Color(0xFF000000),
+            )
+        }
+    }
+    val colors = if (useDynamic) {
+        stitchColorsFromScheme(m3Scheme, isDark = useDark)
+    } else if (useDark) {
+        StitchDarkPalette
     } else {
-        lightColorScheme(
-            primary = colors.primary,
-            onPrimary = colors.onPrimary,
-            primaryContainer = colors.primaryContainer,
-            onPrimaryContainer = colors.onPrimaryContainer,
-            secondary = colors.secondary,
-            onSecondary = colors.onSecondary,
-            secondaryContainer = colors.secondaryContainer,
-            onSecondaryContainer = colors.onSecondaryContainer,
-            tertiary = colors.tertiary,
-            onTertiary = colors.onTertiary,
-            tertiaryContainer = colors.tertiaryContainer,
-            onTertiaryContainer = colors.onTertiaryContainer,
-            background = colors.canvas,
-            onBackground = colors.onCanvas,
-            surface = colors.canvas,
-            onSurface = colors.onSurface,
-            surfaceVariant = colors.surfaceContainerHighest,
-            onSurfaceVariant = colors.onSurfaceSecondary,
-            surfaceDim = colors.surfaceContainerHigh,
-            surfaceBright = colors.surfaceBright,
-            surfaceContainerLowest = colors.surfaceContainerLowest,
-            surfaceContainerLow = colors.surfaceContainerLow,
-            surfaceContainer = colors.surfaceContainer,
-            surfaceContainerHigh = colors.surfaceContainerHigh,
-            surfaceContainerHighest = colors.surfaceContainerHighest,
-            outline = colors.outlineStrong,
-            outlineVariant = colors.outline,
-            error = colors.danger,
-            onError = colors.onDanger,
-            errorContainer = colors.dangerContainer,
-            onErrorContainer = colors.onDangerContainer,
-            inverseSurface = Color(0xFF282640),
-            inverseOnSurface = Color(0xFFEBE8FF),
-            inversePrimary = Color(0xFFB7C0FF),
-            scrim = Color(0xFF000000),
-        )
+        StitchLightPalette
     }
 
     CompositionLocalProvider(
