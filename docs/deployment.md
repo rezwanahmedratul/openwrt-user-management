@@ -290,7 +290,7 @@ What `sync-config.sh` performs automatically:
 
 1. Run `crontab -e` (or **LuCI → System → Scheduled Tasks**) and add:
    ```cron
-   */2 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
+   */2 * * * * /root/openwrt-sync-env.sh >> /tmp/sync-config.log 2>&1
    ```
 2. Enable cron:
    ```sh
