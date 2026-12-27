@@ -295,6 +295,7 @@ fun AccountScreen(
                     if (BuildConfig.DEBUG) "Auto-prompts disabled in debug" else "Checks automatically"
             }
             val badgeBg = when (appUpdateState.status) {
+                AppUpdateStatus.CHECKING,
                 AppUpdateStatus.AVAILABLE,
                 AppUpdateStatus.AWAITING_INSTALL_PERMISSION,
                 AppUpdateStatus.DOWNLOADING,
@@ -304,6 +305,7 @@ fun AccountScreen(
                 AppUpdateStatus.IDLE -> cs.surfaceContainerHighest
             }
             val badgeFg = when (appUpdateState.status) {
+                AppUpdateStatus.CHECKING,
                 AppUpdateStatus.AVAILABLE,
                 AppUpdateStatus.AWAITING_INSTALL_PERMISSION,
                 AppUpdateStatus.DOWNLOADING,
