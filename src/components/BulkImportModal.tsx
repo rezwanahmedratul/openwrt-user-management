@@ -248,7 +248,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
       }}
       titleId="bulk-import-title"
       maxWidthClass="sm:max-w-xl"
-      autoFocus={!loading}
+      disableClose={loading}
     >
         <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
 

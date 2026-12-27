@@ -172,7 +172,7 @@ export const GroupModal: React.FC<GroupModalProps> = ({
         if (!submitting) onClose();
       }}
       titleId="group-modal-title"
-      autoFocus={!submitting}
+      disableClose={submitting}
     >
         <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
 

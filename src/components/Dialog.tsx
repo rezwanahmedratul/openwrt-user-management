@@ -8,7 +8,7 @@ interface DialogProps {
   maxWidthClass?: string;
   zIndexClass?: string;
   variant?: 'center' | 'sheet';
-  autoFocus?: boolean;
+  disableClose?: boolean;
   panelClassName?: string;
   children: React.ReactNode;
 }
@@ -20,12 +20,12 @@ export const Dialog: React.FC<DialogProps> = ({
   maxWidthClass = 'sm:max-w-md',
   zIndexClass = 'z-50',
   variant = 'sheet',
-  autoFocus = true,
+  disableClose = false,
   panelClassName = '',
   children,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
-  useDialogA11y(open, onClose, panelRef, autoFocus);
+  useDialogA11y(open, onClose, panelRef, disableClose);
 
   if (!open) return null;
 
