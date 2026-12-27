@@ -15,6 +15,7 @@ import {
   canAccessSettings,
   canManageGroup,
   canPublish,
+  canRebootRouter,
   canTurnOffAllowAll,
   canViewGroup,
   formatDuplicateResult,
@@ -284,4 +285,27 @@ test('RBAC helpers enforce ADMIN vs MEMBER VIEW/MANAGE scoping and duplicate pri
   expect(canTurnOffAllowAll('MANAGER', true, 'ADMIN', null)).toBe(false);
   expect(canTurnOffAllowAll('ADMIN', true, 'MANAGER', futureIso)).toBe(true);
   expect(canTurnOffAllowAll('ADMIN', true, 'ADMIN', null)).toBe(true);
+
+  const managerWithManage: Account = {
+    ...memberManager,
+    id: 'acc-mgr-manage',
+    role: 'MANAGER',
+  };
+  const managerViewOnly: Account = {
+    ...viewOnlyMember,
+    id: 'acc-mgr-view',
+    role: 'MANAGER',
+  };
+  const managerEmpty: Account = {
+    ...memberManager,
+    id: 'acc-mgr-empty',
+    role: 'MANAGER',
+    groupPermissions: [],
+  };
+
+  expect(canRebootRouter(admin)).toBe(true);
+  expect(canRebootRouter(managerWithManage)).toBe(true);
+  expect(canRebootRouter(managerViewOnly)).toBe(false);
+  expect(canRebootRouter(managerEmpty)).toBe(false);
+  expect(canRebootRouter(memberManager)).toBe(false);
 });

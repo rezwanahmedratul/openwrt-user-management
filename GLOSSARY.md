@@ -67,3 +67,7 @@ _Avoid_: Activity feed, system log, event stream
 **Server Instance**:
 A self-hosted deployment of OpenWrt User Management identified by its HTTPS URL that an **Account** connects to for managing **DEVICE**s, **Group**s, and **Published Config**s.
 _Avoid_: Backend URL, host server, endpoint, tenant
+
+**Reboot Request**:
+A short-lived, single-pending command issued by an **ADMIN** or a **MANAGER** with `MANAGE` permission asking the OpenWrt router to reboot on its next sync check, acknowledged before shutdown or auto-expired after its time-to-live window.
+_Avoid_: Restart job, power cycle event, remote shell command

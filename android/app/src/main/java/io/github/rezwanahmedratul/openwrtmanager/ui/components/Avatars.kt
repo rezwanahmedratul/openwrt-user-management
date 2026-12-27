@@ -4,7 +4,6 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -72,8 +71,7 @@ fun InitialsAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(c.surfaceElevated)
-            .border(1.dp, c.outlineStrong, CircleShape),
+            .background(c.primaryContainer),
         contentAlignment = Alignment.Center,
     ) {
         val bmp = loadedBitmap
@@ -88,7 +86,7 @@ fun InitialsAvatar(
             Text(
                 text = initials,
                 style = textStyle,
-                color = c.onSurface,
+                color = c.onPrimaryContainer,
             )
         }
     }

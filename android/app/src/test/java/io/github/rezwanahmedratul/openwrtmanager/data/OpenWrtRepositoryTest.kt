@@ -111,6 +111,20 @@ internal open class FakeOpenWrtApi : OpenWrtApi {
     var publishHandler: suspend (List<ClientPublishOp>) -> PublishResponse = { _ ->
         PublishResponse(PublishedConfig(version = 2, hash = "abc"), DraftStateSummary())
     }
+    var requestRebootHandler: suspend () -> RouterRebootResponse = {
+        RouterRebootResponse(
+            RebootRequest(
+                id = "reb_1",
+                requestedAt = "2026-12-27T11:00:00Z",
+                expiresAt = "2026-12-27T11:10:00Z",
+                requestedById = "acc_1",
+                requestedByName = "Admin",
+            )
+        )
+    }
+    var cancelRebootHandler: suspend () -> CancelRebootResponse = {
+        CancelRebootResponse(ok = true, cancelledId = "reb_1")
+    }
 
     override suspend fun getAuthConfig(serverUrl: String): AuthConfigResponse = authConfigResult
     override suspend fun exchangeMobileCode(serverUrl: String, code: String, codeVerifier: String): AuthSessionResponse =
@@ -171,8 +185,11 @@ internal open class FakeOpenWrtApi : OpenWrtApi {
     override suspend fun getAdminRouter(serverUrl: String, token: String, limit: Int, offset: Int): AdminRouterResponse =
         AdminRouterResponse()
 
-    override suspend fun simulateRouterSync(serverUrl: String, token: String, limit: Int): AdminRouterResponse =
-        AdminRouterResponse()
+    override suspend fun requestRouterReboot(serverUrl: String, token: String): RouterRebootResponse =
+        requestRebootHandler()
+
+    override suspend fun cancelRouterReboot(serverUrl: String, token: String): CancelRebootResponse =
+        cancelRebootHandler()
 
     override suspend fun getAdminLogs(serverUrl: String, token: String, limit: Int, offset: Int, targetType: String?, search: String?): AdminLogsResponse =
         AdminLogsResponse()

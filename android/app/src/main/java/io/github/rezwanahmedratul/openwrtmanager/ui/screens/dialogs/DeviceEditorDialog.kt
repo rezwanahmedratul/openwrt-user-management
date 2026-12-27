@@ -1,25 +1,25 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -35,8 +35,7 @@ fun DeviceEditorDialog(
     onDismiss: () -> Unit,
 ) {
     val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val admin = Rbac.isAdmin(account)
     val manageableGroups = remember(groups, account) {
@@ -80,13 +79,14 @@ fun DeviceEditorDialog(
         title = if (editing == null) "Add Device" else "Edit Device",
         onDismiss = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(s.lg)) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
             // 6-Segment MAC Input
-            Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "MAC Address",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onSurface,
+                    text = "MAC ADDRESS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
                 )
                 MacSegmentInput(
                     octets = octets,
@@ -97,39 +97,93 @@ fun DeviceEditorDialog(
                     Text(
                         text = macStatus.message,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (macStatus.exists) c.danger else c.success,
+                        color = if (macStatus.exists) cs.error else c.success,
                     )
                 }
             }
 
-            // Device Name Input
+            // Pill Device Name Input
             val nameHelper = when {
                 nameStatus != null -> nameStatus.message
                 sanitizedName.isNotEmpty() && sanitizedName != name.trim() -> "Saved as: $sanitizedName"
                 else -> null
             }
-            StitchTextInput(
-                value = name,
-                onValueChange = { name = it },
-                label = "Device Name",
-                placeholder = "e.g. Studio_iMac_27",
-                containerColor = c.canvas,
-                textStyle = StitchMonoText.md,
-                errorText = if (nameStatus?.exists == true) nameStatus.message else null,
-                helperText = if (nameStatus?.exists != true) nameHelper else null,
-            )
-
-            // Group Chip Selector
-            Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Group",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onSurface,
+                    text = "DEVICE NAME",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(s.sm)) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = CircleShape,
+                    color = cs.surfaceContainerHigh,
+                    tonalElevation = 0.dp,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (name.isEmpty()) {
+                            Text(
+                                text = "e.g. Studio_iMac_27",
+                                style = StitchMonoText.md,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
+                        BasicTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            textStyle = StitchMonoText.md.copy(color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (nameStatus?.exists == true) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = cs.error,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = nameStatus.message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.error,
+                        )
+                    }
+                } else if (!nameHelper.isNullOrBlank()) {
+                    Text(
+                        text = nameHelper,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Pill Group Chip Selector
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "GROUP",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (admin) {
                         item {
-                            DialogChoiceChip(
+                            DialogPillChip(
                                 label = "Ungrouped",
                                 selected = selectedGroupId == null,
                                 onClick = { selectedGroupId = null },
@@ -137,7 +191,7 @@ fun DeviceEditorDialog(
                         }
                     }
                     items(manageableGroups, key = { it.id }) { g ->
-                        DialogChoiceChip(
+                        DialogPillChip(
                             label = g.name,
                             selected = selectedGroupId == g.id,
                             onClick = { selectedGroupId = g.id },
@@ -146,63 +200,64 @@ fun DeviceEditorDialog(
                 }
             }
 
-            // Allow Internet Access Switch Card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.canvas)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                    .padding(horizontal = s.md, vertical = s.md),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // Tonal Allow Internet Access Switch Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainerHigh,
+                tonalElevation = 0.dp,
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = s.md),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Allow Internet Access",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = c.onSurface,
-                    )
-                    Text(
-                        text = "Grant WAN access for this device",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.onSurfaceSecondary,
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Allow Internet Access",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = "Grant WAN access for this device",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    StitchSwitch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
                     )
                 }
-                StitchSwitch(
-                    checked = enabled,
-                    onCheckedChange = { enabled = it },
-                )
             }
 
             if (!error.isNullOrBlank()) {
                 ErrorBanner(error!!)
             }
 
-            // Footer 2-col actions
+            // Footer Pill Actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = s.sm),
-                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onDismiss,
                     enabled = !saving,
-                    shape = RoundedCornerShape(r.md),
-                    border = BorderStroke(1.dp, c.outlineStrong),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = c.surfaceElevated,
-                        contentColor = c.onSurface,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.labelLarge)
                 }
@@ -219,16 +274,16 @@ fun DeviceEditorDialog(
                         }
                     },
                     enabled = canSubmit,
-                    shape = RoundedCornerShape(r.md),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = c.primary,
-                        contentColor = c.onPrimary,
-                        disabledContainerColor = c.surfaceElevated,
-                        disabledContentColor = c.onSurfaceMuted,
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer,
+                        disabledContainerColor = cs.surfaceContainerHigh,
+                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text(
                         text = if (saving) "Saving…" else if (editing == null) "Add Device" else "Save",
@@ -241,28 +296,31 @@ fun DeviceEditorDialog(
 }
 
 @Composable
-private fun DialogChoiceChip(
+private fun DialogPillChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    Box(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
             .heightIn(min = 36.dp)
             .clip(CircleShape)
-            .background(if (selected) c.surfaceElevated else c.canvas)
-            .border(1.dp, if (selected) c.outlineStrong else c.outline, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = s.md, vertical = s.xs),
-        contentAlignment = Alignment.Center,
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
+        tonalElevation = 0.dp,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) c.onSurface else c.onSurfaceSecondary,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }

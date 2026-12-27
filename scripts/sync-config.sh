@@ -7,9 +7,10 @@
 # Usage:
 #   /root/sync-config.sh              # Full config check, download, apply & heartbeat
 #   /root/sync-config.sh heartbeat    # Telemetry heartbeat only
+#   /root/sync-config.sh reboot-check # Check for pending reboot request, ack & reboot
 #
-# Crontab example (every 5 minutes, sourcing /root/openwrt-sync-env.sh):
-#   */5 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
+# Crontab example (every 2 minutes, sourcing /root/openwrt-sync-env.sh):
+#   */2 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
 # ==============================================================================
 
 umask 077
@@ -273,12 +274,62 @@ send_heartbeat() {
     http_post "$SERVER_URL/api/config/heartbeat" "$_payload"
 }
 
+extract_reboot_id() {
+    _file="$1"
+    [ -s "$_file" ] || return 0
+    _raw_id=$(tr -d '\r\n' < "$_file" | sed -n 's/.*"rebootRequest"[[:space:]]*:[[:space:]]*{[^}]*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    if [ -z "$_raw_id" ]; then
+        return 0
+    fi
+    if printf '%s' "$_raw_id" | grep -qE '^[A-Za-z0-9_-]+$'; then
+        printf '%s' "$_raw_id"
+    else
+        log_error "Ignoring rebootRequest with unsafe id"
+    fi
+}
+
+ack_and_maybe_reboot() {
+    _reboot_id="$1"
+    if [ -z "$_reboot_id" ]; then
+        return 0
+    fi
+    if ! printf '%s' "$_reboot_id" | grep -qE '^[A-Za-z0-9_-]+$'; then
+        log_error "Ignoring reboot request with invalid id"
+        return 1
+    fi
+    log "Acknowledging reboot request $_reboot_id"
+    if ! http_post "$SERVER_URL/api/config/reboot-ack" "{\"id\":\"${_reboot_id}\"}"; then
+        log_error "Failed to acknowledge reboot request $_reboot_id; aborting reboot"
+        return 1
+    fi
+    if [ "${SKIP_REBOOT:-0}" = "1" ]; then
+        log "SKIP_REBOOT=1 set; skipping reboot for $_reboot_id"
+        return 0
+    fi
+    log "Reboot request $_reboot_id acknowledged; rebooting in 2s"
+    sleep 2 && reboot
+}
+
 main() {
     validate_config_env
     ensure_state_dir
 
     if [ "$1" = "heartbeat" ] || [ "$1" = "--heartbeat" ]; then
         send_heartbeat "$(cat "$VERSION_FILE" 2>/dev/null || echo 0)" "$(cat "$LAST_ERROR_FILE" 2>/dev/null || echo "")"
+        exit 0
+    fi
+
+    if [ "$1" = "reboot-check" ] || [ "$1" = "--reboot-check" ]; then
+        mkdir -p "$TMP_DIR"
+        chmod 700 "$TMP_DIR" 2>/dev/null || true
+        acquire_lock
+        _version_file="$TMP_DIR/version.json"
+        if ! http_get "$SERVER_URL/api/config/version" "$_version_file" || [ ! -s "$_version_file" ]; then
+            log_error "Cannot reach server version endpoint"
+            exit 1
+        fi
+        _reboot_id=$(extract_reboot_id "$_version_file")
+        ack_and_maybe_reboot "$_reboot_id" || exit 1
         exit 0
     fi
 
@@ -297,6 +348,7 @@ main() {
 
     _remote_hash=$(sed 's/.*"hash"[[:space:]]*:[[:space:]]*"//;s/".*//' "$_version_file")
     _remote_version=$(sed 's/.*"version"[[:space:]]*:[[:space:]]*//;s/[,}].*//' "$_version_file" | tr -d ' "')
+    _reboot_id=$(extract_reboot_id "$_version_file")
 
     if ! printf '%s' "$_remote_hash" | grep -qE '^[0-9a-f]{64}$' || \
        ! printf '%s' "$_remote_version" | grep -qE '^[0-9]+$'; then
@@ -308,6 +360,7 @@ main() {
     if [ "$_remote_hash" = "$_local_hash" ]; then
         rm -f "$LAST_ERROR_FILE" 2>/dev/null
         send_heartbeat "$_local_version" ""
+        ack_and_maybe_reboot "$_reboot_id" || exit 1
         exit 0
     fi
 
@@ -360,6 +413,7 @@ main() {
     rm -f "$LAST_ERROR_FILE" 2>/dev/null
     report_status "$_remote_version" "applied"
     send_heartbeat "$_remote_version" ""
+    ack_and_maybe_reboot "$_reboot_id" || exit 1
 }
 
 main "$@"

@@ -178,13 +178,12 @@ All router endpoints require `Authorization: Bearer <ROUTER_SECRET>` and bypass 
 
 | Method & Path | Description |
 | --- | --- |
-| `GET /api/config/version` | Returns `{ "version": <number>, "hash": "<sha256>" }` with strong `ETag` |
+| `GET /api/config/version` | Returns `{ "version": <number>, "hash": "<sha256>", "rebootRequest": { "id", "requestedAt", "expiresAt" } | null }` with strong `ETag` |
 | `GET /api/config/firewall?download=true` | Returns generated `/etc/config/firewall` (`text/plain`) |
 | `GET /api/config/ethers?download=true` | Returns generated `/etc/ethers` (`text/plain`) |
 | `POST /api/config/status` | Records **Router Sync Log** status (`applied`, `failed`, or `rolled_back`) |
 | `POST /api/config/heartbeat` | Records **Router Heartbeat** telemetry (`uptime`, `openwrt_version`, `config_version`, `cpu_usage`, `memory_usage`, `disk_free`, `wan_status`, `client_count`, `last_error`) |
-
-> **Testing without a router**: `ADMIN` accounts can trigger `POST /api/admin/router/simulate-sync` from the **Router** page (`Test Sync`) to verify sync logs and heartbeats.
+| `POST /api/config/reboot-ack` | Atomically clears a matching non-expired **Reboot Request** before the router runs `reboot` |
 
 ---
 
@@ -193,5 +192,5 @@ All router endpoints require `Authorization: Bearer <ROUTER_SECRET>` and bypass 
 - **[Deployment Guide](docs/deployment.md)** — Production setup for Supabase PostgreSQL, Firebase Auth, Vercel (TanStack Start + Nitro), and OpenWrt `sync-config.sh`.
 - **[Design Specification](docs/design-spec.md)** — Product goals, RBAC rules, config generation safety invariants, UI flows, and caching architecture.
 - **[Domain Glossary](GLOSSARY.md)** — Canonical project vocabulary.
-- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md), [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md), [Bun Runtime & Toolchain](docs/adr/0004-bun-runtime-and-toolchain.md), [Optimistic Session Boot & Prod DB Checks](docs/adr/0005-optimistic-session-boot-and-prod-db-checks.md), [Three-Role RBAC Model](docs/adr/0006-three-role-rbac-model.md), and [Kotlin Android BYO-Server & PKCE Auth](docs/adr/0007-kotlin-android-byo-server-and-pkce-auth.md).
+- **[Architecture Decision Records](docs/adr/)** — [Draft-and-Publish Config Model](docs/adr/0002-draft-publish-config-model.md), [TanStack Start, `pg`, and X.509 Auth](docs/adr/0003-tanstack-start-pg-and-cert-auth.md), [Bun Runtime & Toolchain](docs/adr/0004-bun-runtime-and-toolchain.md), [Optimistic Session Boot & Prod DB Checks](docs/adr/0005-optimistic-session-boot-and-prod-db-checks.md), [Three-Role RBAC Model](docs/adr/0006-three-role-rbac-model.md), [Kotlin Android BYO-Server & PKCE Auth](docs/adr/0007-kotlin-android-byo-server-and-pkce-auth.md), and [Piggybacked Router Reboot Request](docs/adr/0011-piggybacked-router-reboot-request.md).
 - **[Android App Guide](android/README.md)** — Local `./gradlew` builds, emulator/device testing against `bun run dev`, and GitHub Actions APK/AAB release signing.

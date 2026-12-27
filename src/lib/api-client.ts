@@ -7,8 +7,6 @@ import {
   clearClientCache,
   CLIENT_CACHE_TTL,
   getClientCacheEntry,
-  invalidateClientCacheKeys,
-  setClientCacheEntry,
   syncGroupsCache,
 } from './client-cache.js';
 import type {
@@ -433,31 +431,5 @@ export const api = {
         latestPublished: PublishedConfigMeta | null;
       }>(`/api/admin/router${suffix}`)
     );
-  },
-
-  simulateRouterSync: async (limit?: number) => {
-    const qs = new URLSearchParams();
-    if (limit !== undefined) qs.set('limit', String(limit));
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await apiFetch<{
-      heartbeat: RouterHeartbeat | null;
-      syncLogs: RouterSyncLog[];
-      syncTotal: number;
-      latestPublished: PublishedConfigMeta | null;
-      draftState: DraftStateSummary;
-    }>(`/api/admin/router/simulate-sync${suffix}`, { method: 'POST' });
-    markMutation();
-    setClientCacheEntry(
-      `${CACHE_KEYS.adminRouterPrefix}${limit ?? 10}|0`,
-      {
-        heartbeat: res.heartbeat,
-        syncLogs: res.syncLogs,
-        syncTotal: res.syncTotal,
-        latestPublished: res.latestPublished,
-      },
-      CLIENT_CACHE_TTL.telemetryMs
-    );
-    invalidateClientCacheKeys([CACHE_KEYS.dashboard, `${CACHE_KEYS.adminLogsPrefix}*`]);
-    return res;
   },
 };

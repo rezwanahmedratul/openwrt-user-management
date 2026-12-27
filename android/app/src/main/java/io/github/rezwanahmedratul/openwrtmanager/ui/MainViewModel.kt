@@ -63,7 +63,6 @@ data class ConfigUiState(
 data class RouterUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
-    val simulating: Boolean = false,
     val data: AdminRouterResponse? = null,
     val error: String? = null,
 )
@@ -85,6 +84,8 @@ data class SettingsUiState(
     val settings: RouterSettings? = null,
     val accessControl: AccessControlSettings = AccessControlSettings(),
     val pendingAllowAllDuration: AllowAllDurationSpec? = null,
+    val pendingReboot: RebootRequest? = null,
+    val rebootBusy: Boolean = false,
     val accounts: List<Account> = emptyList(),
     val groups: List<Group> = emptyList(),
     val savingSettings: Boolean = false,
@@ -1164,18 +1165,6 @@ class MainViewModel(
         }
     }
 
-    fun simulateRouterSync() {
-        viewModelScope.launch {
-            _router.update { it.copy(simulating = true) }
-            repo.simulateRouterSync(limit = 25).onSuccess { res ->
-                _router.value = RouterUiState(data = res)
-                _snackbar.tryEmit("Simulated router sync recorded")
-            }.onFailure { err ->
-                _router.update { it.copy(simulating = false) }
-                _snackbar.tryEmit(err.message ?: "Failed to simulate sync.")
-            }
-        }
-    }
 
     // ---- Audit Logs (ADMIN) ----
 
@@ -1302,6 +1291,7 @@ class MainViewModel(
             st.copy(
                 loading = false,
                 refreshing = false,
+                pendingReboot = res.pendingReboot,
                 error = null,
             )
         }
@@ -1320,6 +1310,7 @@ class MainViewModel(
             st.copy(
                 loading = false,
                 refreshing = false,
+                pendingReboot = s.pendingReboot,
                 accounts = a.accounts,
                 groups = a.groups,
                 error = null,
@@ -1415,6 +1406,67 @@ class MainViewModel(
             }.onFailure { err ->
                 val msg = if (err is ApiException) err.message else "Unable to delete account."
                 _snackbar.tryEmit(msg)
+            }
+        }
+    }
+
+    fun requestRouterReboot() {
+        val acc = session.value.account ?: return
+        if (!Rbac.canRebootRouter(acc)) {
+            _snackbar.tryEmit("You do not have permission to reboot the router.")
+            return
+        }
+        if (_settings.value.rebootBusy) return
+        viewModelScope.launch {
+            _settings.update { it.copy(rebootBusy = true) }
+            repo.requestRouterReboot().onSuccess { res ->
+                _settings.update { it.copy(pendingReboot = res.rebootRequest, rebootBusy = false) }
+                _snackbar.tryEmit("Router reboot scheduled — router will reboot on next check-in")
+            }.onFailure { err ->
+                _settings.update { it.copy(rebootBusy = false) }
+                val apiErr = err as? ApiException
+                when (apiErr?.status) {
+                    409 -> {
+                        _snackbar.tryEmit(apiErr.message.ifBlank { "A router reboot is already pending." })
+                        loadSettings(forceRefresh = true)
+                    }
+                    else -> {
+                        _snackbar.tryEmit(err.message ?: "Failed to schedule router reboot.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelRouterReboot() {
+        val acc = session.value.account ?: return
+        if (!Rbac.canRebootRouter(acc)) {
+            _snackbar.tryEmit("You do not have permission to cancel router reboot.")
+            return
+        }
+        if (_settings.value.rebootBusy) return
+        viewModelScope.launch {
+            _settings.update { it.copy(rebootBusy = true) }
+            repo.cancelRouterReboot().onSuccess {
+                _settings.update { it.copy(pendingReboot = null, rebootBusy = false) }
+                _snackbar.tryEmit("Pending router reboot cancelled")
+            }.onFailure { err ->
+                _settings.update { it.copy(rebootBusy = false) }
+                val apiErr = err as? ApiException
+                when (apiErr?.status) {
+                    404 -> {
+                        _settings.update { it.copy(pendingReboot = null) }
+                        _snackbar.tryEmit(apiErr.message.ifBlank { "No pending router reboot found." })
+                        loadSettings(forceRefresh = true)
+                    }
+                    409 -> {
+                        _snackbar.tryEmit(apiErr.message.ifBlank { "Reboot request can no longer be cancelled." })
+                        loadSettings(forceRefresh = true)
+                    }
+                    else -> {
+                        _snackbar.tryEmit(err.message ?: "Failed to cancel router reboot.")
+                    }
+                }
             }
         }
     }

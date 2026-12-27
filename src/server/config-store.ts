@@ -5,6 +5,7 @@ import type {
   Group,
   PublishedConfig,
   PublishedConfigMeta,
+  RebootRequest,
   RouterSettings,
   Weekday,
 } from '../lib/types.js';
@@ -12,15 +13,21 @@ import {
   cachedRead,
   getCachedValue,
   getPublishedBodyFromCache,
+  invalidateSettingsCache,
   SERVER_CACHE_TTL,
   setPublishedBodyCache,
 } from './cache.js';
 import {
   type DbClient,
   type DbQueryClient,
+  formatActorLabel,
+  newId,
   parseSnapshotJson,
   toIsoString,
 } from './db.js';
+import { writeAuditLog } from './telemetry-store.js';
+
+export const REBOOT_REQUEST_TTL_MS = 10 * 60 * 1000;
 
 export function normalizeFirewallForHash(
   firewallText: string,
@@ -156,6 +163,199 @@ export async function getRouterSettings(
     return fetchRow();
   }
   return cachedRead(db, 'settings', 'settings:1', SERVER_CACHE_TTL.entityMs, fetchRow);
+}
+
+/**
+ * Returns the active Reboot Request if one is pending and unexpired.
+ * Lazily clears expired requests from router_settings so stale commands never fire.
+ */
+export async function getPendingRebootRequest(
+  db: DbClient,
+  options?: { bypassCache?: boolean }
+): Promise<RebootRequest | null> {
+  const row = await db.queryOne<Record<string, unknown>>(
+    `SELECT pending_reboot_id, pending_reboot_requested_at, pending_reboot_expires_at,
+            pending_reboot_by_id, pending_reboot_by_label
+     FROM router_settings
+     WHERE id = 1`
+  );
+  if (!row || !row.pending_reboot_id || !row.pending_reboot_expires_at) {
+    return null;
+  }
+
+  const expiresAtIso = toIsoString(row.pending_reboot_expires_at);
+  const expiresMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+    await db.execute(
+      `UPDATE router_settings
+       SET pending_reboot_id = NULL,
+           pending_reboot_requested_at = NULL,
+           pending_reboot_expires_at = NULL,
+           pending_reboot_by_id = NULL,
+           pending_reboot_by_label = NULL
+       WHERE id = 1 AND pending_reboot_id = ?`,
+      [String(row.pending_reboot_id)]
+    );
+    invalidateSettingsCache(db);
+    return null;
+  }
+
+  if (options?.bypassCache) {
+    return {
+      id: String(row.pending_reboot_id),
+      requestedAt: toIsoString(row.pending_reboot_requested_at),
+      expiresAt: expiresAtIso,
+      requestedById: row.pending_reboot_by_id ? String(row.pending_reboot_by_id) : null,
+      requestedByName: row.pending_reboot_by_label ? String(row.pending_reboot_by_label) : null,
+    };
+  }
+
+  return {
+    id: String(row.pending_reboot_id),
+    requestedAt: toIsoString(row.pending_reboot_requested_at),
+    expiresAt: expiresAtIso,
+    requestedById: row.pending_reboot_by_id ? String(row.pending_reboot_by_id) : null,
+    requestedByName: row.pending_reboot_by_label ? String(row.pending_reboot_by_label) : null,
+  };
+}
+
+export async function requestRouterReboot(
+  db: DbClient,
+  actor: { id: string; name?: string | null; email?: string | null }
+): Promise<{ ok: true; rebootRequest: RebootRequest } | { ok: false; status: 409; error: string }> {
+  const existing = await getPendingRebootRequest(db, { bypassCache: true });
+  if (existing) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'A reboot request is already queued for the router.',
+    };
+  }
+
+  const now = new Date();
+  const requestedAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + REBOOT_REQUEST_TTL_MS).toISOString();
+  const id = newId('reb');
+  const label = formatActorLabel(actor);
+
+  const created = await db.transaction(async (tx) => {
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `UPDATE router_settings
+       SET pending_reboot_id = ?,
+           pending_reboot_requested_at = ?,
+           pending_reboot_expires_at = ?,
+           pending_reboot_by_id = ?,
+           pending_reboot_by_label = ?,
+           updated_at = ?
+       WHERE id = 1
+         AND (pending_reboot_id IS NULL OR pending_reboot_expires_at <= ?)
+       RETURNING pending_reboot_id`,
+      [id, requestedAt, expiresAt, actor.id, label, requestedAt, requestedAt]
+    );
+    if (!row) return false;
+    await writeAuditLog(tx, actor, 'router.reboot_requested', 'ROUTER', id, {
+      expiresAt,
+    });
+    invalidateSettingsCache(tx);
+    return true;
+  });
+
+  if (!created) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'A reboot request is already queued for the router.',
+    };
+  }
+
+  return {
+    ok: true,
+    rebootRequest: {
+      id,
+      requestedAt,
+      expiresAt,
+      requestedById: actor.id,
+      requestedByName: label,
+    },
+  };
+}
+
+export async function cancelRouterReboot(
+  db: DbClient,
+  actor: { id: string; name?: string | null; email?: string | null }
+): Promise<{ ok: true; cancelledId: string } | { ok: false; status: 404; error: string }> {
+  const existing = await getPendingRebootRequest(db, { bypassCache: true });
+  if (!existing) {
+    return { ok: false, status: 404, error: 'No pending reboot request to cancel.' };
+  }
+
+  const cancelled = await db.transaction(async (tx) => {
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `UPDATE router_settings
+       SET pending_reboot_id = NULL,
+           pending_reboot_requested_at = NULL,
+           pending_reboot_expires_at = NULL,
+           pending_reboot_by_id = NULL,
+           pending_reboot_by_label = NULL,
+           updated_at = ?
+       WHERE id = 1 AND pending_reboot_id = ?
+       RETURNING id`,
+      [new Date().toISOString(), existing.id]
+    );
+    if (!row) return false;
+    await writeAuditLog(tx, actor, 'router.reboot_cancelled', 'ROUTER', existing.id, {});
+    invalidateSettingsCache(tx);
+    return true;
+  });
+
+  if (!cancelled) {
+    return { ok: false, status: 404, error: 'No pending reboot request to cancel.' };
+  }
+  return { ok: true, cancelledId: existing.id };
+}
+
+export async function acknowledgeRouterReboot(
+  db: DbClient,
+  requestId: string
+): Promise<{ ok: true } | { ok: false; status: 404 | 409; error: string }> {
+  const nowIso = new Date().toISOString();
+  const acked = await db.transaction(async (tx) => {
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `UPDATE router_settings
+       SET pending_reboot_id = NULL,
+           pending_reboot_requested_at = NULL,
+           pending_reboot_expires_at = NULL,
+           pending_reboot_by_id = NULL,
+           pending_reboot_by_label = NULL,
+           updated_at = ?
+       WHERE id = 1
+         AND pending_reboot_id = ?
+         AND pending_reboot_expires_at > ?
+       RETURNING id`,
+      [nowIso, requestId, nowIso]
+    );
+    if (!row) return false;
+    await writeAuditLog(
+      tx,
+      { id: null, name: 'OpenWrt Router' },
+      'router.reboot_acknowledged',
+      'ROUTER',
+      requestId,
+      {}
+    );
+    invalidateSettingsCache(tx);
+    return true;
+  });
+
+  if (acked) {
+    return { ok: true };
+  }
+
+  const current = await getPendingRebootRequest(db, { bypassCache: true });
+  if (!current) {
+    return { ok: false, status: 404, error: 'Reboot request expired, cancelled, or already acknowledged.' };
+  }
+  return { ok: false, status: 409, error: 'Reboot request id does not match the active request.' };
 }
 
 function mapPublishedMetaRow(row: Record<string, unknown>): PublishedConfigMeta {

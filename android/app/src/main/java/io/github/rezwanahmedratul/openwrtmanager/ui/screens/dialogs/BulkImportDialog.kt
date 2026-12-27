@@ -2,15 +2,14 @@ package io.github.rezwanahmedratul.openwrtmanager.ui.screens.dialogs
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.*
@@ -21,17 +20,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.ErrorBanner
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchDialogCard
 import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchSwitch
-import io.github.rezwanahmedratul.openwrtmanager.ui.components.StitchTextInput
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
 import kotlinx.coroutines.launch
 
@@ -44,8 +43,7 @@ fun BulkImportDialog(
     onDismiss: () -> Unit,
 ) {
     val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val admin = Rbac.isAdmin(account)
@@ -88,25 +86,26 @@ fun BulkImportDialog(
         title = "Bulk Import",
         onDismiss = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(s.lg)) {
-            // Dashed File Picker matching Stitch Bulk Import
-            Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Dashed tonal file picker
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Source File",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onSurface,
+                    text = "SOURCE FILE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
                 )
-                val dashColor = c.outlineStrong
+                val dashColor = cs.outlineVariant
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(r.md))
-                        .background(c.canvas)
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cs.surfaceContainerHigh)
                         .drawBehind {
                             drawRoundRect(
                                 color = dashColor,
-                                cornerRadius = CornerRadius(r.md.toPx(), r.md.toPx()),
+                                cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
                                 style = Stroke(
                                     width = 1.dp.toPx(),
                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
@@ -114,62 +113,103 @@ fun BulkImportDialog(
                             )
                         }
                         .clickable { filePicker.launch(arrayOf("text/*", "*/*")) }
-                        .padding(horizontal = s.md, vertical = s.sm),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(s.sm),
-                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.UploadFile,
-                            contentDescription = null,
-                            tint = c.onSurfaceSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.UploadFile,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Text(
                             text = fileLabel ?: "Choose CSV or TXT file",
                             style = MaterialTheme.typography.bodySmall,
-                            color = c.onSurfaceSecondary,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = "Browse",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.onSurfaceMuted,
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHighest,
+                    ) {
+                        Text(
+                            text = "Browse",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
 
             // Paste MAC & Name List
-            StitchTextInput(
-                value = text,
-                onValueChange = {
-                    text = it
-                    report = null
-                },
-                label = "Paste MAC & Name List",
-                placeholder = "AA:BB:CC:DD:EE:FF Living_Room_TV",
-                singleLine = false,
-                minHeight = 112.dp,
-                containerColor = c.canvas,
-                textStyle = StitchMonoText.sm,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "PASTE MAC & NAME LIST",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 112.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cs.surfaceContainerHigh)
+                        .padding(14.dp),
+                ) {
+                    if (text.isEmpty()) {
+                        Text(
+                            text = "AA:BB:CC:DD:EE:FF Living_Room_TV",
+                            style = StitchMonoText.sm,
+                            color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
+                    }
+                    BasicTextField(
+                        value = text,
+                        onValueChange = {
+                            text = it
+                            report = null
+                        },
+                        textStyle = StitchMonoText.sm.copy(color = cs.onSurface),
+                        cursorBrush = SolidColor(cs.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 84.dp),
+                    )
+                }
+            }
 
             // Target Group Selector
-            Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Target Group",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onSurface,
+                    text = "TARGET GROUP",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant,
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(s.sm)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (admin) {
                         item {
-                            ImportGroupChip(
+                            ImportPillChip(
                                 label = "Ungrouped",
                                 selected = selectedGroupId == null,
                                 onClick = { selectedGroupId = null },
@@ -177,7 +217,7 @@ fun BulkImportDialog(
                         }
                     }
                     items(manageableGroups, key = { it.id }) { g ->
-                        ImportGroupChip(
+                        ImportPillChip(
                             label = g.name,
                             selected = selectedGroupId == g.id,
                             onClick = { selectedGroupId = g.id },
@@ -187,63 +227,67 @@ fun BulkImportDialog(
             }
 
             // Allow Imported Devices Switch Card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(r.md))
-                    .background(c.canvas)
-                    .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                    .padding(horizontal = s.md, vertical = s.md),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainerHigh,
+                tonalElevation = 0.dp,
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = s.md),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Allow imported devices",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = c.onSurface,
-                    )
-                    Text(
-                        text = "Grant WAN access immediately on import",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.onSurfaceSecondary,
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Allow imported devices",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = "Grant WAN access immediately on import",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    StitchSwitch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
                     )
                 }
-                StitchSwitch(
-                    checked = enabled,
-                    onCheckedChange = { enabled = it },
-                )
             }
 
             // Dry-Run Validation Report
             report?.let { res ->
                 val valid = res.report.count { it.status == "valid" }
                 val skipped = res.report.size - valid
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(r.md))
-                        .background(c.canvas)
-                        .border(1.dp, c.outline, RoundedCornerShape(r.md))
-                        .padding(s.md),
-                    verticalArrangement = Arrangement.spacedBy(s.xs),
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.surfaceContainerLowest,
+                    tonalElevation = 0.dp,
                 ) {
-                    Text(
-                        text = "Dry run: $valid valid · $skipped skipped",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.onSurface,
-                    )
-                    res.report.take(8).forEach { line ->
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = "L${line.lineNumber}: ${line.mac.orEmpty().ifBlank { "?" }} ${line.name} — ${line.status}",
-                            style = StitchMonoText.xs,
-                            color = if (line.status == "valid") c.success else c.warning,
+                            text = "Dry run: $valid valid · $skipped skipped",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurface,
                         )
+                        res.report.take(8).forEach { line ->
+                            Text(
+                                text = "L${line.lineNumber}: ${line.mac.orEmpty().ifBlank { "?" }} ${line.name} — ${line.status}",
+                                style = StitchMonoText.xs,
+                                color = if (line.status == "valid") c.success else c.warning,
+                            )
+                        }
                     }
                 }
             }
@@ -252,7 +296,7 @@ fun BulkImportDialog(
                 Text(
                     text = "Checking for duplicates…",
                     style = MaterialTheme.typography.bodySmall,
-                    color = c.onSurfaceSecondary,
+                    color = cs.onSurfaceVariant,
                 )
             }
 
@@ -260,8 +304,8 @@ fun BulkImportDialog(
                 ErrorBanner(error!!)
             }
 
-            // Validate + Cancel / Import Actions
-            OutlinedButton(
+            // Validate pill button + Cancel / Import row
+            Button(
                 onClick = {
                     running = true
                     error = null
@@ -273,35 +317,35 @@ fun BulkImportDialog(
                     }
                 },
                 enabled = !running && text.isNotBlank(),
-                shape = RoundedCornerShape(r.md),
-                border = BorderStroke(1.dp, c.outlineStrong),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = c.canvas,
-                    contentColor = c.onSurface,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = cs.surfaceContainerHigh,
+                    contentColor = cs.onSurface,
+                    disabledContainerColor = cs.surfaceContainerHigh.copy(alpha = 0.6f),
+                    disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp),
+                    .height(44.dp),
             ) {
-                Text("Validate", style = MaterialTheme.typography.labelMedium)
+                Text("Validate List", style = MaterialTheme.typography.labelLarge)
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(s.sm),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onDismiss,
                     enabled = !running,
-                    shape = RoundedCornerShape(r.md),
-                    border = BorderStroke(1.dp, c.outlineStrong),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = c.surfaceElevated,
-                        contentColor = c.onSurface,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.labelLarge)
                 }
@@ -317,16 +361,16 @@ fun BulkImportDialog(
                         }
                     },
                     enabled = !running && text.isNotBlank(),
-                    shape = RoundedCornerShape(r.md),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = c.primary,
-                        contentColor = c.onPrimary,
-                        disabledContainerColor = c.surfaceElevated,
-                        disabledContentColor = c.onSurfaceMuted,
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer,
+                        disabledContainerColor = cs.surfaceContainerHigh,
+                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                 ) {
                     val label = when {
                         running -> "Importing…"
@@ -341,28 +385,31 @@ fun BulkImportDialog(
 }
 
 @Composable
-private fun ImportGroupChip(
+private fun ImportPillChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val c = LocalStitchColors.current
-    val s = LocalStitchSpacing.current
-    Box(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
             .heightIn(min = 36.dp)
             .clip(CircleShape)
-            .background(if (selected) c.surfaceElevated else c.canvas)
-            .border(1.dp, if (selected) c.outlineStrong else c.outline, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = s.md, vertical = s.xs),
-        contentAlignment = Alignment.Center,
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
+        tonalElevation = 0.dp,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) c.onSurface else c.onSurfaceSecondary,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }

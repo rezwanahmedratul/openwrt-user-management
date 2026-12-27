@@ -1,19 +1,26 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui.components
 
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,71 +29,46 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.rezwanahmedratul.openwrtmanager.domain.Account
-import io.github.rezwanahmedratul.openwrtmanager.domain.DraftActionListItem
-import io.github.rezwanahmedratul.openwrtmanager.domain.Formatters
-import io.github.rezwanahmedratul.openwrtmanager.domain.Validators
-import io.github.rezwanahmedratul.openwrtmanager.ui.AppRoute
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchColors
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchRadii
 import io.github.rezwanahmedratul.openwrtmanager.ui.theme.LocalStitchSpacing
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.MonoFontFamily
-import io.github.rezwanahmedratul.openwrtmanager.ui.theme.StitchMonoText
-
 
 @Composable
 fun StitchCard(
     modifier: Modifier = Modifier,
     backgroundColor: Color = LocalStitchColors.current.surface,
-    borderColor: Color = LocalStitchColors.current.outline,
+    borderColor: Color = if (LocalStitchColors.current.isDark) {
+        Color.Transparent
+    } else {
+        LocalStitchColors.current.outlineSubtle
+    },
     contentPadding: PaddingValues = PaddingValues(16.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -105,7 +87,7 @@ fun StitchCard(
             ),
         shape = shape,
         color = backgroundColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = if (borderColor.alpha > 0f) BorderStroke(1.dp, borderColor) else null,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
@@ -122,29 +104,38 @@ fun StitchSwitch(
 ) {
     val c = LocalStitchColors.current
     val trackColor by animateColorAsState(
-        targetValue = if (checked) c.primary else c.surfaceElevated,
-        animationSpec = tween(120),
+        targetValue = if (checked) c.primary else c.surfaceContainerHighest,
+        animationSpec = tween(150),
         label = "switchTrack",
     )
     val thumbColor by animateColorAsState(
         targetValue = if (checked) c.onPrimary else c.onSurfaceSecondary,
-        animationSpec = tween(120),
+        animationSpec = tween(150),
         label = "switchThumb",
     )
+    val thumbSize by animateDpAsState(
+        targetValue = if (checked) 24.dp else 16.dp,
+        animationSpec = tween(150),
+        label = "switchThumbSize",
+    )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 20.dp else 0.dp,
-        animationSpec = tween(120),
+        targetValue = if (checked) 24.dp else 8.dp,
+        animationSpec = tween(150),
         label = "switchOffset",
     )
 
     Box(
         modifier = modifier
-            .size(width = 48.dp, height = 28.dp)
+            .size(width = 52.dp, height = 32.dp)
             .clip(CircleShape)
             .background(if (enabled) trackColor else trackColor.copy(alpha = 0.45f))
             .then(
                 if (!checked) {
-                    Modifier.border(1.dp, c.outlineStrong, CircleShape)
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = if (enabled) c.outline else c.outline.copy(alpha = 0.45f),
+                        shape = CircleShape,
+                    )
                 } else {
                     Modifier
                 }
@@ -155,14 +146,13 @@ fun StitchSwitch(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = { onCheckedChange(!checked) },
-            )
-            .padding(4.dp),
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(20.dp)
+                .size(thumbSize)
                 .clip(CircleShape)
                 .background(if (enabled) thumbColor else thumbColor.copy(alpha = 0.6f)),
         )
@@ -175,45 +165,49 @@ fun <T> StitchSegmentedControl(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = LocalStitchColors.current.surface,
-    activeColor: Color = LocalStitchColors.current.surfaceElevated,
-    itemHeight: Dp = 34.dp,
+    containerColor: Color = LocalStitchColors.current.surfaceContainerLow,
+    activeColor: Color = LocalStitchColors.current.primary,
+    itemHeight: Dp = 36.dp,
 ) {
     val c = LocalStitchColors.current
     val s = LocalStitchSpacing.current
-    val r = LocalStitchRadii.current
+    val activeTextColor = if (activeColor == c.primary) c.onPrimary else c.onSurface
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(r.md))
+            .clip(CircleShape)
             .background(containerColor)
-            .border(1.dp, c.outline, RoundedCornerShape(r.md))
             .padding(s.xs),
         horizontalArrangement = Arrangement.spacedBy(s.xs),
     ) {
         options.forEach { (value, label) ->
             val isSelected = value == selected
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) activeColor else Color.Transparent,
+                animationSpec = tween(150),
+                label = "segmentBg",
+            )
+            val txtColor by animateColorAsState(
+                targetValue = if (isSelected) activeTextColor else c.onSurfaceSecondary,
+                animationSpec = tween(150),
+                label = "segmentText",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(itemHeight)
-                    .clip(RoundedCornerShape(r.xs))
-                    .background(if (isSelected) activeColor else Color.Transparent)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(1.dp, c.outline, RoundedCornerShape(r.xs))
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .clip(CircleShape)
+                    .background(bgColor)
                     .clickable { onSelect(value) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isSelected) c.onSurface else c.onSurfaceMuted,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    color = txtColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -234,8 +228,8 @@ fun StitchTextInput(
     enabled: Boolean = true,
     readOnly: Boolean = false,
     singleLine: Boolean = true,
-    minHeight: Dp = 44.dp,
-    containerColor: Color = LocalStitchColors.current.surface,
+    minHeight: Dp = 48.dp,
+    containerColor: Color = LocalStitchColors.current.surfaceContainerHigh,
     textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
     leadingIcon: (@Composable () -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
@@ -245,11 +239,14 @@ fun StitchTextInput(
     val s = LocalStitchSpacing.current
     val r = LocalStitchRadii.current
     val hasError = !errorText.isNullOrBlank()
-    val borderColor = if (hasError) c.danger else c.outline
+    val inputShape = if (singleLine) CircleShape else RoundedCornerShape(r.md)
+    val horizontalPad = if (singleLine) s.lg else s.md
+    val verticalPad = if (singleLine) s.sm else s.md
+    val borderColor = if (hasError) c.danger else if (c.isDark) Color.Transparent else c.outlineSubtle
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val tapInteractionSource = remember { MutableInteractionSource() }
-    val innerMinHeight = (minHeight - s.sm * 2).coerceAtLeast(20.dp)
+    val innerMinHeight = (minHeight - verticalPad * 2).coerceAtLeast(20.dp)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -259,16 +256,22 @@ fun StitchTextInput(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = c.onSurface,
+                color = c.onSurfaceSecondary,
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = minHeight)
-                .clip(RoundedCornerShape(r.md))
-                .background(if (enabled) containerColor else c.surfaceElevated)
-                .border(1.dp, borderColor, RoundedCornerShape(r.md))
+                .clip(inputShape)
+                .background(if (enabled) containerColor else c.surfaceContainer)
+                .then(
+                    if (borderColor.alpha > 0f) {
+                        Modifier.border(if (hasError) 1.5.dp else 1.dp, borderColor, inputShape)
+                    } else {
+                        Modifier
+                    }
+                )
                 .then(
                     if (enabled && !readOnly) {
                         Modifier.clickable(
@@ -282,7 +285,7 @@ fun StitchTextInput(
                         Modifier
                     }
                 )
-                .padding(horizontal = s.md, vertical = s.sm),
+                .padding(horizontal = horizontalPad, vertical = verticalPad),
             verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(s.sm),
         ) {
@@ -347,7 +350,6 @@ fun StitchTextInput(
     }
 }
 
-
 @Composable
 fun ErrorBanner(
     message: String,
@@ -360,9 +362,8 @@ fun ErrorBanner(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(r.md))
-            .background(c.dangerContainer)
-            .border(1.dp, c.danger.copy(alpha = 0.4f), RoundedCornerShape(r.md))
-            .padding(horizontal = s.md, vertical = s.md),
+            .background(c.dangerContainer.copy(alpha = if (c.isDark) 0.55f else 1f))
+            .padding(horizontal = s.lg, vertical = s.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(s.sm),
     ) {
@@ -393,8 +394,7 @@ fun WarningBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(r.md))
             .background(c.warningContainer)
-            .border(1.dp, c.warning.copy(alpha = 0.45f), RoundedCornerShape(r.md))
-            .padding(horizontal = s.md, vertical = s.md),
+            .padding(horizontal = s.lg, vertical = s.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(s.sm),
     ) {
@@ -460,8 +460,8 @@ fun StitchDialogCard(
                 .padding(horizontal = s.md, vertical = s.lg)
                 .widthIn(max = 420.dp),
             shape = RoundedCornerShape(r.xl),
-            color = c.surface,
-            border = BorderStroke(1.dp, c.outlineStrong),
+            color = c.surfaceContainer,
+            border = if (c.isDark) BorderStroke(1.dp, c.outlineSubtle) else null,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
         ) {
@@ -485,10 +485,9 @@ fun StitchDialogCard(
                     )
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(r.md))
-                            .background(c.surfaceElevated)
-                            .border(1.dp, c.outline, RoundedCornerShape(r.md))
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(c.surfaceContainerHigh)
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -496,7 +495,7 @@ fun StitchDialogCard(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Close",
                             tint = c.onSurfaceSecondary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -506,8 +505,6 @@ fun StitchDialogCard(
     }
 }
 
-
-
 @Composable
 fun StitchChoiceChip(
     label: String,
@@ -516,21 +513,29 @@ fun StitchChoiceChip(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalStitchColors.current
-    val r = LocalStitchRadii.current
     val s = LocalStitchSpacing.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) c.primaryContainer else c.surfaceContainerHigh,
+        animationSpec = tween(150),
+        label = "chipBg",
+    )
+    val txtColor by animateColorAsState(
+        targetValue = if (selected) c.onPrimaryContainer else c.onSurfaceSecondary,
+        animationSpec = tween(150),
+        label = "chipText",
+    )
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(r.md))
-            .background(if (selected) c.primary else c.surface)
-            .border(1.dp, if (selected) c.primary else c.outline, RoundedCornerShape(r.md))
+            .clip(CircleShape)
+            .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = s.md, vertical = s.sm),
+            .padding(horizontal = s.lg, vertical = s.sm),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) c.onPrimary else c.onSurfaceSecondary,
+            color = txtColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

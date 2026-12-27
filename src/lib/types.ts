@@ -77,6 +77,14 @@ export interface AccessControlSettings {
   allowAllSetByRole: AccountRole | null;
 }
 
+export interface RebootRequest {
+  id: string;
+  requestedAt: string;
+  expiresAt: string;
+  requestedById?: string | null;
+  requestedByName?: string | null;
+}
+
 export interface DraftAction {
   id: string;
   seq: number;

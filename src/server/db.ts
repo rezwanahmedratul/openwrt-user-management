@@ -346,6 +346,7 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
         has_actor_label: boolean;
         has_snapshot_json: boolean;
         has_allow_all_until: boolean;
+        has_pending_reboot_id: boolean;
       }>(
         `SELECT
            to_regclass('public.accounts')::text AS accounts_table,
@@ -360,7 +361,11 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
            EXISTS (
              SELECT 1 FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = 'router_settings' AND column_name = 'allow_all_until'
-           ) AS has_allow_all_until`
+           ) AS has_allow_all_until,
+           EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'router_settings' AND column_name = 'pending_reboot_id'
+           ) AS has_pending_reboot_id`
       );
 
       if (!bootStatus?.accounts_table) {
@@ -377,6 +382,9 @@ export async function createDatabase(connectionUrl?: string): Promise<DbClient> 
       }
       if (!bootStatus.has_allow_all_until) {
         await ensureTimedAllowAllSchema(client);
+      }
+      if (!bootStatus.has_pending_reboot_id) {
+        await ensureRouterRebootSchema(client);
       }
 
       await Promise.all([
@@ -552,6 +560,31 @@ async function ensureTimedAllowAllSchema(db: DbQueryClient): Promise<void> {
   } catch (err) {
     console.warn(
       'Schema migration notice (run supabase/migrations/0003_timed_allow_all_mode.sql in Supabase SQL Editor):',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
+
+async function ensureRouterRebootSchema(db: DbQueryClient): Promise<void> {
+  try {
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS pending_reboot_id TEXT NULL'
+    );
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS pending_reboot_requested_at TIMESTAMPTZ NULL'
+    );
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS pending_reboot_expires_at TIMESTAMPTZ NULL'
+    );
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS pending_reboot_by_id TEXT NULL REFERENCES public.accounts(id) ON DELETE SET NULL'
+    );
+    await db.execute(
+      'ALTER TABLE public.router_settings ADD COLUMN IF NOT EXISTS pending_reboot_by_label TEXT NULL'
+    );
+  } catch (err) {
+    console.warn(
+      'Schema migration notice (run supabase/migrations/0004_router_reboot_requests.sql in Supabase SQL Editor):',
       err instanceof Error ? err.message : String(err)
     );
   }

@@ -284,13 +284,13 @@ What `sync-config.sh` performs automatically:
 > [!NOTE]
 > For lab routers without WAN access, you can temporarily set `SKIP_CONNECTIVITY_TEST=1` in `/root/openwrt-sync-env.sh`. Never leave it enabled in production. Also configure **Vercel Firewall / WAF** rate-limiting rules on `/api/auth/session` and `/api/config/*` for edge-level flood protection in addition to the built-in Postgres rate limiter.
 >
-> **Database migrations**: Run `supabase/migrations/0001_initial_schema.sql` for fresh installs, followed by `supabase/migrations/0002_manager_and_member_roles.sql` to enable the `ADMIN` / `MANAGER` / `MEMBER` roles, `token_version` revocation, and `rate_limits` table. `ADMIN_EMAIL` acts as a break-glass bootstrap owner list — remove an email from `ADMIN_EMAIL` and redeploy before permanently disabling that account.
+> **Database migrations**: Run `supabase/migrations/0001_initial_schema.sql` for fresh installs, followed by `0002_manager_and_member_roles.sql`, `0003_timed_allow_all_mode.sql`, and `0004_router_reboot_requests.sql` for existing deployments. `ADMIN_EMAIL` acts as a break-glass bootstrap owner list — remove an email from `ADMIN_EMAIL` and redeploy before permanently disabling that account.
 
 ### 6.5 Schedule via Cron
 
 1. Run `crontab -e` (or **LuCI → System → Scheduled Tasks**) and add:
    ```cron
-   */5 * * * * /root/openwrt-sync-env.sh >> /tmp/sync-config.log 2>&1
+   */2 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
    ```
 2. Enable cron:
    ```sh

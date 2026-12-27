@@ -1,6 +1,7 @@
 import {
   canAccessSettings,
   canPublish,
+  canRebootRouter,
   canViewConfigPreview,
   formatDuplicateResult,
   getAccessibleGroupIds,
@@ -53,13 +54,17 @@ import {
   updateAccountWithPermissions,
 } from './account-store.js';
 import {
+  acknowledgeRouterReboot,
+  cancelRouterReboot,
   getLatestPublishedMeta,
+  getPendingRebootRequest,
   getPublishedConfigByVersion,
   getPublishedFileForRouter,
   getRouterSettings,
   listAllDevices,
   listAllGroups,
   listPublishedConfigVersions,
+  requestRouterReboot,
 } from './config-store.js';
 import {
   type DbClient,
@@ -74,7 +79,6 @@ import {
   listSyncLogsPage,
   recordRouterHeartbeat,
   recordRouterSyncStatus,
-  simulateRouterSync,
 } from './telemetry-store.js';
 import {
   applyPublishedConfigVersion,
@@ -696,15 +700,43 @@ async function handleRouterSyncRoutes(
     const denied = requireRouterAuth(req);
     if (denied) return denied;
     await expireAllowAllIfDue(db, { bypassCache: true });
-    const latest = await getLatestPublishedMeta(db, { bypassCache: true });
+    const [latest, pending] = await Promise.all([
+      getLatestPublishedMeta(db, { bypassCache: true }),
+      getPendingRebootRequest(db, { bypassCache: true }),
+    ]);
     if (!latest) {
       return jsonResponse({ error: 'No published config available' }, { status: 404 });
     }
     return jsonWithEtag(
       req,
-      { version: latest.version, hash: latest.hash },
+      {
+        version: latest.version,
+        hash: latest.hash,
+        rebootRequest: pending
+          ? {
+              id: pending.id,
+              requestedAt: pending.requestedAt,
+              expiresAt: pending.expiresAt,
+            }
+          : null,
+      },
       { vary: 'Authorization' }
     );
+  }
+
+  if (method === 'POST' && path === '/config/reboot-ack') {
+    const denied = requireRouterAuth(req);
+    if (denied) return denied;
+    const body = await readJsonBody(req);
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    if (!id) {
+      return jsonResponse({ error: 'id is required' }, { status: 400 });
+    }
+    const res = await acknowledgeRouterReboot(db, id);
+    if (!res.ok) {
+      return jsonResponse({ error: res.error }, { status: res.status });
+    }
+    return jsonResponse({ ok: true });
   }
 
   if (method === 'GET' && (path === '/config/firewall' || path === '/config/ethers')) {
@@ -1073,6 +1105,35 @@ async function handleOperatorRoutes(
     return retiredDraftResponse();
   }
 
+  // --- ROUTER REBOOT REQUEST ---
+  if (method === 'POST' && path === '/router/reboot') {
+    if (!canRebootRouter(account)) {
+      return jsonResponse(
+        { error: 'ADMIN or MANAGER with MANAGE permission required' },
+        { status: 403 }
+      );
+    }
+    const res = await requestRouterReboot(db, account);
+    if (!res.ok) {
+      return jsonResponse({ error: res.error }, { status: res.status });
+    }
+    return jsonResponse({ rebootRequest: res.rebootRequest }, { status: 201 });
+  }
+
+  if (method === 'DELETE' && path === '/router/reboot') {
+    if (!canRebootRouter(account)) {
+      return jsonResponse(
+        { error: 'ADMIN or MANAGER with MANAGE permission required' },
+        { status: 403 }
+      );
+    }
+    const res = await cancelRouterReboot(db, account);
+    if (!res.ok) {
+      return jsonResponse({ error: res.error }, { status: res.status });
+    }
+    return jsonResponse({ ok: true, cancelledId: res.cancelledId });
+  }
+
   // --- DRAFT, UNDO/REDO, PREVIEW, VERSIONS & PUBLISH ---
   if (method === 'GET' && path === '/settings/access-control') {
     if (!canAccessSettings(account)) {
@@ -1082,9 +1143,10 @@ async function handleOperatorRoutes(
       );
     }
     await expireAllowAllIfDue(db);
-    const [settings, draftState] = await Promise.all([
+    const [settings, draftState, pendingReboot] = await Promise.all([
       getRouterSettings(db),
       getPublishStatus(db),
+      getPendingRebootRequest(db, { bypassCache: true }),
     ]);
     return jsonWithEtag(req, {
       accessControl: {
@@ -1092,6 +1154,7 @@ async function handleOperatorRoutes(
         allowAllUntil: settings.allowAllUntil,
         allowAllSetByRole: settings.allowAllSetByRole,
       },
+      pendingReboot,
       draftState,
     });
   }
@@ -1326,11 +1389,12 @@ async function handleAdminRoutes(
 
   if (method === 'GET' && path === '/admin/settings') {
     await expireAllowAllIfDue(db);
-    const [settings, draftState] = await Promise.all([
+    const [settings, draftState, pendingReboot] = await Promise.all([
       getRouterSettings(db),
       getPublishStatus(db),
+      getPendingRebootRequest(db, { bypassCache: true }),
     ]);
-    return jsonWithEtag(req, { settings, draftState });
+    return jsonWithEtag(req, { settings, pendingReboot, draftState });
   }
 
   if (method === 'PATCH' && path === '/admin/settings') {
@@ -1362,35 +1426,6 @@ async function handleAdminRoutes(
       syncLogs: syncPage.items,
       syncTotal: syncPage.total,
       latestPublished,
-    });
-  }
-
-  if (method === 'POST' && path === '/admin/router/simulate-sync') {
-    const rawLimit = Number(url.searchParams.get('limit') ?? 10);
-    const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
-    const latest = await getLatestPublishedMeta(db);
-    if (!latest) {
-      return jsonResponse({ error: 'No Published Config available yet' }, { status: 400 });
-    }
-    const [prevHb, allDevices] = await Promise.all([
-      getLatestHeartbeat(db),
-      listAllDevices(db),
-    ]);
-    const allowedDevices = allDevices.filter((d) => d.enabled).length;
-    await simulateRouterSync(db, account, latest, allowedDevices, prevHb);
-
-    const [heartbeat, syncPage, draftState] = await Promise.all([
-      getLatestHeartbeat(db),
-      listSyncLogsPage(db, { limit, offset: 0 }),
-      getPublishStatus(db),
-    ]);
-
-    return jsonResponse({
-      heartbeat,
-      syncLogs: syncPage.items,
-      syncTotal: syncPage.total,
-      latestPublished: latest,
-      draftState,
     });
   }
 

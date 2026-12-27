@@ -1,5 +1,6 @@
 package io.github.rezwanahmedratul.openwrtmanager.ui
 
+import io.github.rezwanahmedratul.openwrtmanager.data.ApiException
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateException
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateService
 import io.github.rezwanahmedratul.openwrtmanager.data.AppUpdateStatus
@@ -816,5 +817,245 @@ class MainViewModelTest {
         vm.discardDraft()
         advanceUntilIdle()
         assertEquals("v1 → v2", vm.config.value.diffSummary)
+    }
+
+    @Test
+    fun routerReboot_requestAndCancel_updatePendingRebootState() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val expectedReboot = RebootRequest(
+            id = "reb_42",
+            requestedAt = "2026-12-27T11:00:00Z",
+            expiresAt = "2026-12-27T11:10:00Z",
+            requestedById = "acc_1",
+            requestedByName = "Admin",
+        )
+        var requestCalls = 0
+        var cancelCalls = 0
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun requestRouterReboot(serverUrl: String, token: String): RouterRebootResponse {
+                requestCalls++
+                return RouterRebootResponse(rebootRequest = expectedReboot)
+            }
+
+            override suspend fun cancelRouterReboot(serverUrl: String, token: String): CancelRebootResponse {
+                cancelCalls++
+                return CancelRebootResponse(ok = true, cancelledId = expectedReboot.id)
+            }
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        val messages = mutableListOf<String>()
+        val collectJob = launch { vm.snackbar.collect { messages.add(it) } }
+        advanceUntilIdle()
+
+        vm.loadSettings(forceRefresh = true)
+        advanceUntilIdle()
+        assertNull(vm.settings.value.pendingReboot)
+
+        vm.requestRouterReboot()
+        advanceUntilIdle()
+        assertEquals(1, requestCalls)
+        assertEquals(expectedReboot, vm.settings.value.pendingReboot)
+        assertFalse(vm.settings.value.rebootBusy)
+        assertFalse(vm.hasAnyLocalEdits.value)
+        assertTrue(messages.any { it.contains("reboot scheduled", ignoreCase = true) })
+
+        vm.cancelRouterReboot()
+        advanceUntilIdle()
+        assertEquals(1, cancelCalls)
+        assertNull(vm.settings.value.pendingReboot)
+        assertFalse(vm.settings.value.rebootBusy)
+        assertTrue(messages.any { it.contains("cancelled", ignoreCase = true) })
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun routerReboot_requestOn409_refreshesSettingsToShowPendingReboot() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val existingReboot = RebootRequest(
+            id = "reb_existing",
+            requestedAt = "2026-12-27T11:00:00Z",
+            expiresAt = "2026-12-27T11:10:00Z",
+            requestedById = "acc_other",
+            requestedByName = "Other Admin",
+        )
+        var serverPending: RebootRequest? = null
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
+                AdminSettingsResponse(
+                    settings = RouterSettings(),
+                    draftState = DraftStateSummary(),
+                    pendingReboot = serverPending,
+                )
+
+            override suspend fun requestRouterReboot(serverUrl: String, token: String): RouterRebootResponse {
+                serverPending = existingReboot
+                throw ApiException(409, "A router reboot is already pending.")
+            }
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        val messages = mutableListOf<String>()
+        val collectJob = launch { vm.snackbar.collect { messages.add(it) } }
+        advanceUntilIdle()
+
+        vm.requestRouterReboot()
+        advanceUntilIdle()
+
+        assertEquals(existingReboot, vm.settings.value.pendingReboot)
+        assertFalse(vm.settings.value.rebootBusy)
+        assertTrue(messages.any { it.contains("already pending", ignoreCase = true) })
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun routerReboot_cancelOn404_clearsPendingReboot() = runTest(testDispatcher) {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_admin",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        val staleReboot = RebootRequest(id = "reb_stale", requestedAt = "2026-12-27T10:50:00Z")
+        var serverPending: RebootRequest? = staleReboot
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getAdminSettings(serverUrl: String, token: String): AdminSettingsResponse =
+                AdminSettingsResponse(
+                    settings = RouterSettings(),
+                    draftState = DraftStateSummary(),
+                    pendingReboot = serverPending,
+                )
+
+            override suspend fun cancelRouterReboot(serverUrl: String, token: String): CancelRebootResponse {
+                serverPending = null
+                throw ApiException(404, "No pending router reboot found.")
+            }
+        }
+
+        val repo = OpenWrtRepository(store, cache, api)
+        val vm = MainViewModel(repo, autoCheckUpdatesOnLaunch = false, defaultDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        vm.loadSettings(forceRefresh = true)
+        advanceUntilIdle()
+        assertEquals(staleReboot, vm.settings.value.pendingReboot)
+
+        vm.cancelRouterReboot()
+        advanceUntilIdle()
+        assertNull(vm.settings.value.pendingReboot)
+        assertFalse(vm.settings.value.rebootBusy)
+    }
+
+    @Test
+    fun routerReboot_managerWithManageLoadsPendingReboot_andMemberWithManageIsBlocked() = runTest(testDispatcher) {
+        val managerAccount = Account(
+            id = "acc_mgr",
+            email = "manager@example.com",
+            name = "Manager",
+            role = AccountRole.MANAGER,
+            status = AccountStatus.ACTIVE,
+            groupPermissions = listOf(GroupPermission(groupId = "grp_1", permission = PermissionLevel.MANAGE)),
+        )
+        val memberAccount = Account(
+            id = "acc_mem",
+            email = "member@example.com",
+            name = "Member",
+            role = AccountRole.MEMBER,
+            status = AccountStatus.ACTIVE,
+            groupPermissions = listOf(GroupPermission(groupId = "grp_1", permission = PermissionLevel.MANAGE)),
+        )
+        val pending = RebootRequest(id = "reb_mgr", requestedByName = "Admin")
+
+        // Manager with MANAGE receives pendingReboot from access-control settings endpoint
+        val mgrStore = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_mgr",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val mgrApi = object : FakeOpenWrtApi() {
+            override suspend fun getSessionStatus(serverUrl: String, token: String): SessionStatusResponse =
+                SessionStatusResponse(
+                    authenticated = true,
+                    account = managerAccount,
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                )
+
+            override suspend fun getAccessControlSettings(serverUrl: String, token: String): AccessControlSettingsResponse =
+                AccessControlSettingsResponse(
+                    accessControl = AccessControlSettings(allowAllMode = false),
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                    pendingReboot = pending,
+                )
+        }
+        val mgrVm = MainViewModel(
+            OpenWrtRepository(mgrStore, FakeCacheStorage(), mgrApi),
+            autoCheckUpdatesOnLaunch = false,
+            defaultDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+        mgrVm.loadSettings(forceRefresh = true)
+        advanceUntilIdle()
+        assertEquals(pending, mgrVm.settings.value.pendingReboot)
+
+        // Member with MANAGE cannot trigger or cancel router reboot
+        val memStore = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_mem",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        var rebootApiCalls = 0
+        val memApi = object : FakeOpenWrtApi() {
+            override suspend fun getSessionStatus(serverUrl: String, token: String): SessionStatusResponse =
+                SessionStatusResponse(
+                    authenticated = true,
+                    account = memberAccount,
+                    draftState = DraftStateSummary(latestPublishedVersion = 1),
+                )
+
+            override suspend fun requestRouterReboot(serverUrl: String, token: String): RouterRebootResponse {
+                rebootApiCalls++
+                return RouterRebootResponse(pending)
+            }
+
+            override suspend fun cancelRouterReboot(serverUrl: String, token: String): CancelRebootResponse {
+                rebootApiCalls++
+                return CancelRebootResponse()
+            }
+        }
+        val memVm = MainViewModel(
+            OpenWrtRepository(memStore, FakeCacheStorage(), memApi),
+            autoCheckUpdatesOnLaunch = false,
+            defaultDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+        memVm.requestRouterReboot()
+        memVm.cancelRouterReboot()
+        advanceUntilIdle()
+        assertEquals(0, rebootApiCalls)
+        assertNull(memVm.settings.value.pendingReboot)
     }
 }

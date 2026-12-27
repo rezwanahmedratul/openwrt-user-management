@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, RefreshCw } from 'lucide-react';
-import { api, ApiError } from '../lib/api-client';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
 import {
   formatDiskFreeKB,
   formatRelativeTime,
@@ -25,7 +24,7 @@ interface RouterPageProps {
   limit: number;
   page: number;
   onPaginationChange: (next: { limit?: number; page?: number }) => void;
-  onDraftStateChange: (next: DraftStateSummary) => void;
+  onDraftStateChange?: (next: DraftStateSummary) => void;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
 }
 
@@ -36,7 +35,6 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   limit,
   page,
   onPaginationChange,
-  onDraftStateChange,
   onNotify,
 }) => {
   const [heartbeat, setHeartbeat] = useState<RouterHeartbeat | null>(initialData.heartbeat);
@@ -45,7 +43,6 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   const [latestPublished, setLatestPublished] = useState<PublishedConfigMeta | null>(
     initialData.latestPublished
   );
-  const [simulating, setSimulating] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
 
@@ -56,31 +53,11 @@ export const RouterPage: React.FC<RouterPageProps> = ({
     setLatestPublished(initialData.latestPublished);
   }, [initialData]);
 
-  const handleSimulateSync = async () => {
-    setSimulating(true);
-    try {
-      const res = await api.simulateRouterSync(limit);
-      setHeartbeat(res.heartbeat);
-      setSyncLogs(res.syncLogs);
-      setSyncTotal(res.syncTotal);
-      setLatestPublished(res.latestPublished);
-      if (page !== 1) {
-        onPaginationChange({ limit, page: 1 });
-      }
-      onDraftStateChange(res.draftState);
-      onNotify(`Synced v${res.latestPublished?.version ?? 0}`);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : 'Sync failed', 'error');
-    } finally {
-      setSimulating(false);
-    }
-  };
-
   const setupSnippet = `chmod +x /root/sync-config.sh
 chmod 600 /root/openwrt-sync-env.sh
 
 # /etc/crontabs/root
-*/5 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
+*/2 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
 
 # Test heartbeat
 . /root/openwrt-sync-env.sh && /root/sync-config.sh heartbeat`;
@@ -113,23 +90,10 @@ chmod 600 /root/openwrt-sync-env.sh
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-ink">
+      <div className="hidden md:flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">
           Router
         </h1>
-
-        <button
-          type="button"
-          disabled={simulating || !latestPublished}
-          onClick={() => void handleSimulateSync()}
-          className="w-full sm:w-auto h-12 sm:h-9 px-4 rounded-xl bg-accent text-on-accent text-sm sm:text-xs font-semibold hover:bg-accent-hover disabled:opacity-35 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <RefreshCw
-            className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${simulating ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          <span>{simulating ? 'Syncing…' : 'Test Sync'}</span>
-        </button>
       </div>
 
       {/* Telemetry Grid */}
