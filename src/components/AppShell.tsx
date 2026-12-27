@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Link, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   ChevronRight,
+  Download,
   FileDiff,
   History,
   LayoutGrid,
@@ -245,6 +246,15 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         <div className="p-2 lg:p-3 border-t border-hairline space-y-1 shrink-0">
+          <a
+            href="/api/android/latest"
+            title="Download latest Android app"
+            aria-label="Download latest Android app"
+            className="w-full flex items-center justify-center lg:justify-start gap-2.5 h-9 lg:px-2.5 rounded-xl text-xs font-medium text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
+          >
+            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="hidden lg:inline truncate">Android App</span>
+          </a>
           <button
             type="button"
             onClick={onToggleTheme}
@@ -380,6 +390,17 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </span>
                 <ChevronRight className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
               </Link>
+              <a
+                href="/api/android/latest"
+                onClick={() => setMoreSheetOpen(false)}
+                className="w-full min-h-[52px] px-4 flex items-center justify-between text-sm font-medium text-ink active:bg-surface-hover"
+              >
+                <span className="flex items-center gap-3">
+                  <Download className="h-4.5 w-4.5 text-ink-muted" aria-hidden="true" />
+                  <span>Android App</span>
+                </span>
+                <span className="text-xs text-ink-subtle">APK</span>
+              </a>
               <button
                 type="button"
                 onClick={() => onToggleTheme()}

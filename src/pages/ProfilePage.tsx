@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LogOut, Moon, ShieldOff, Sun } from 'lucide-react';
+import { Download, LogOut, Moon, ShieldOff, Sun } from 'lucide-react';
 import { isAdmin, isManager } from '../lib/rbac';
 import type { Account } from '../lib/types';
 
@@ -144,6 +144,23 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <span>Light</span>
             </button>
           </div>
+        </div>
+
+        {/* Android App */}
+        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-ink">Android App</h2>
+            <p className="text-xs text-ink-muted">
+              Download the latest signed OpenWrt Access APK.
+            </p>
+          </div>
+          <a
+            href="/api/android/latest"
+            className="h-11 sm:h-9 px-4 rounded-xl border border-hairline-strong bg-canvas text-sm sm:text-xs font-medium text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+            <span>Android App</span>
+          </a>
         </div>
 
         {/* Sign Out */}

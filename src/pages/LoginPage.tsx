@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Moon, Smartphone, Sun, Wifi } from 'lucide-react';
+import { Download, Moon, Smartphone, Sun, Wifi } from 'lucide-react';
 import { api, ApiError } from '../lib/api-client';
 import {
   consumeGoogleRedirectResult,
@@ -290,8 +290,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-xs text-ink-subtle text-center sm:text-left">
-        OpenWrt Access Manager
+      <footer className="max-w-5xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-subtle">
+        <span>OpenWrt Access Manager</span>
+        <a
+          href="/api/android/latest"
+          className="inline-flex items-center gap-1.5 text-ink-muted hover:text-ink transition-colors"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Android App</span>
+        </a>
       </footer>
     </div>
   );

@@ -94,6 +94,7 @@ import {
   getFirebaseProjectId,
   verifyFirebaseIdTokenDetailed,
 } from './firebase-verify.js';
+import { resolveLatestAndroidRelease } from './android-release.js';
 import {
   InvalidJsonError,
   jsonResponse,
@@ -245,6 +246,23 @@ export async function handleApiRequest(
   const url = new URL(req.url);
   const method = req.method.toUpperCase();
   const path = normalizeApiPath(url.pathname);
+
+  if (method === 'GET' && path === '/android/latest') {
+    const release = await resolveLatestAndroidRelease();
+    if (!release) {
+      return jsonResponse(
+        { error: 'Latest Android release is temporarily unavailable. Please try again later.' },
+        { status: 502 }
+      );
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: release.apkUrl,
+        'Cache-Control': 'public, max-age=300',
+      },
+    });
+  }
 
   let db: DbClient;
   if (dbOverride) {
