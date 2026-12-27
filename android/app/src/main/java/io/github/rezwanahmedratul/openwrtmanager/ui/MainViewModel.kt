@@ -14,6 +14,8 @@ import io.github.rezwanahmedratul.openwrtmanager.data.UpdatePreferencesStore
 import io.github.rezwanahmedratul.openwrtmanager.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,12 +50,26 @@ data class DevicesUiState(
     val error: String? = null,
 )
 
+data class VersionDiffState(
+    val previousVersion: Int,
+    val currentVersion: Int,
+    val currentRestorable: Boolean,
+    val firewallRows: List<UnifiedDiffRow>,
+    val ethersRows: List<UnifiedDiffRow>,
+    val firewallAdded: Int,
+    val firewallRemoved: Int,
+    val ethersAdded: Int,
+    val ethersRemoved: Int,
+)
+
 data class ConfigUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val preview: ConfigPreviewResponse? = null,
     val versions: List<PublishedConfigMeta> = emptyList(),
     val selectedVersionDetail: PublishedConfig? = null,
+    val versionDiff: VersionDiffState? = null,
+    val versionDiffLoadingVersion: Int? = null,
     val firewallDiffRows: List<UnifiedDiffRow> = emptyList(),
     val ethersDiffRows: List<UnifiedDiffRow> = emptyList(),
     val diffSummary: String? = null,
@@ -1099,6 +1115,44 @@ class MainViewModel(
         _config.update { it.copy(selectedVersionDetail = null) }
     }
 
+    fun diffVersionWithPrevious(version: Int, previousVersion: Int) {
+        if (_config.value.versionDiffLoadingVersion != null) return
+        viewModelScope.launch {
+            _config.update { it.copy(versionDiffLoadingVersion = version) }
+            runCatching {
+                val (prevConfig, currConfig) = coroutineScope {
+                    val prevDeferred = async { fetchOrReadConfigVersion(previousVersion) }
+                    val currDeferred = async { fetchOrReadConfigVersion(version) }
+                    prevDeferred.await() to currDeferred.await()
+                }
+                withContext(defaultDispatcher) {
+                    val rawFw = UnifiedDiff.buildUnifiedRows(prevConfig.firewallText, currConfig.firewallText)
+                    val rawEth = UnifiedDiff.buildUnifiedRows(prevConfig.ethersText, currConfig.ethersText)
+                    VersionDiffState(
+                        previousVersion = previousVersion,
+                        currentVersion = version,
+                        currentRestorable = currConfig.restorable,
+                        firewallRows = UnifiedDiff.foldUnchangedRows(rawFw, contextLines = 3),
+                        ethersRows = UnifiedDiff.foldUnchangedRows(rawEth, contextLines = 3),
+                        firewallAdded = rawFw.count { it.type == DiffRowType.ADDED },
+                        firewallRemoved = rawFw.count { it.type == DiffRowType.REMOVED },
+                        ethersAdded = rawEth.count { it.type == DiffRowType.ADDED },
+                        ethersRemoved = rawEth.count { it.type == DiffRowType.REMOVED },
+                    )
+                }
+            }.onSuccess { diff ->
+                _config.update { it.copy(versionDiff = diff, versionDiffLoadingVersion = null) }
+            }.onFailure { err ->
+                _config.update { it.copy(versionDiffLoadingVersion = null) }
+                _snackbar.tryEmit(err.message ?: "Unable to diff v$previousVersion → v$version")
+            }
+        }
+    }
+
+    fun clearVersionDiff() {
+        _config.update { it.copy(versionDiff = null) }
+    }
+
     fun applyConfigVersion(version: Int) {
         if (_busyAction.value != null) return
         viewModelScope.launch {
@@ -1128,7 +1182,7 @@ class MainViewModel(
                     latestPublishedVersion = res.published.version,
                     latestPublishedHash = res.published.hash,
                 )
-                _config.update { it.copy(selectedVersionDetail = null) }
+                _config.update { it.copy(selectedVersionDetail = null, versionDiff = null) }
                 recomputeMergedViews(recomputeDiff = true)
                 _snackbar.tryEmit("Applied v${res.restoredFromVersion} as v${res.published.version}")
                 loadConfig(forceRefresh = true)

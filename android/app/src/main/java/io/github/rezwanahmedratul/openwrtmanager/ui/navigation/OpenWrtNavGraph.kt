@@ -319,6 +319,10 @@ fun OpenWrtNavRoot(
                     onRefresh = { requestRefresh(AppRoute.CONFIG) },
                     onInspectVersion = { viewModel.inspectVersion(it) },
                     onClearInspectVersion = { viewModel.clearInspectedVersion() },
+                    onDiffVersion = { version, previousVersion ->
+                        viewModel.diffVersionWithPrevious(version, previousVersion)
+                    },
+                    onClearVersionDiff = { viewModel.clearVersionDiff() },
                     onApplyVersion = { viewModel.applyConfigVersion(it) },
                     onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 )

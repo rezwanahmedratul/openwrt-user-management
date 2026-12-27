@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,8 @@ fun ConfigScreen(
     onRefresh: () -> Unit,
     onInspectVersion: (Int) -> Unit,
     onClearInspectVersion: () -> Unit,
+    onDiffVersion: (version: Int, previousVersion: Int) -> Unit = { _, _ -> },
+    onClearVersionDiff: () -> Unit = {},
     onApplyVersion: (Int) -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -151,24 +154,23 @@ fun ConfigScreen(
                         }
                     } else {
                         val liveVersion = state.preview?.published?.version
-                        items(state.versions, key = { it.version }) { meta ->
+                        itemsIndexed(state.versions, key = { _, meta -> meta.version }) { index, meta ->
                             val isLive = liveVersion != null && meta.version == liveVersion
                             val canApply = meta.restorable && (!isLive || hasAnyLocalEdits)
+                            val previousVersion = state.versions.getOrNull(index + 1)?.version
+                            val loadingDiff = state.versionDiffLoadingVersion == meta.version
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(24.dp),
                                 color = cs.surfaceContainer,
                                 tonalElevation = 0.dp,
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Row(
@@ -207,10 +209,14 @@ fun ConfigScreen(
                                         Text(
                                             text = meta.hash.take(12),
                                             style = StitchMonoText.xs,
-                                            color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+                                            color = c.onSurfaceMuted,
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Button(
                                             onClick = { onInspectVersion(meta.version) },
                                             shape = CircleShape,
@@ -222,6 +228,24 @@ fun ConfigScreen(
                                             modifier = Modifier.height(36.dp),
                                         ) {
                                             Text("View", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        if (previousVersion != null) {
+                                            Button(
+                                                onClick = { onDiffVersion(meta.version, previousVersion) },
+                                                enabled = state.versionDiffLoadingVersion == null,
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = cs.surfaceContainerHighest,
+                                                    contentColor = cs.onSurface,
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(36.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (loadingDiff) "…" else "Diff",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
                                         }
                                         if (canApply) {
                                             Button(
@@ -580,6 +604,213 @@ fun ConfigScreen(
                             .height(46.dp),
                     ) {
                         Text("Apply v${detail.version}", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+
+    state.versionDiff?.let { diff ->
+        var diffTab by remember(diff.previousVersion, diff.currentVersion) { mutableStateOf("firewall") }
+        val activeRows = if (diffTab == "firewall") diff.firewallRows else diff.ethersRows
+        val addedCount = if (diffTab == "firewall") diff.firewallAdded else diff.ethersAdded
+        val removedCount = if (diffTab == "firewall") diff.firewallRemoved else diff.ethersRemoved
+        val diffCopyText = remember(activeRows) {
+            if (activeRows.isEmpty()) {
+                "(no changes)"
+            } else {
+                activeRows.joinToString("\n") { row ->
+                    val prefix = when (row.type) {
+                        DiffRowType.ADDED -> "+"
+                        DiffRowType.REMOVED -> "-"
+                        DiffRowType.HUNK -> "⋯"
+                        DiffRowType.CONTEXT -> " "
+                    }
+                    "$prefix ${row.text}"
+                }
+            }
+        }
+        StitchDialogCard(
+            title = "v${diff.previousVersion} → v${diff.currentVersion}",
+            onDismiss = onClearVersionDiff,
+            scrollable = false,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("firewall" to "Firewall", "ethers" to "Ethers").forEach { (key, label) ->
+                        val selected = diffTab == key
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) cs.primaryContainer else Color.Transparent)
+                                .clickable { diffTab = key },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                ExportCircleButton(
+                    icon = Icons.Outlined.ContentCopy,
+                    contentDescription = "Copy $diffTab diff",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(diffCopyText))
+                        onNotify("Copied v${diff.previousVersion} → v${diff.currentVersion} $diffTab diff")
+                    },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (activeRows.isEmpty()) "No changes in $diffTab" else "Changes in $diffTab",
+                    style = StitchMonoText.xs,
+                    color = cs.onSurfaceVariant,
+                )
+                if (addedCount > 0 || removedCount > 0) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (addedCount > 0) {
+                            Text(
+                                text = "+$addedCount",
+                                style = StitchMonoText.xs,
+                                color = c.onSuccessContainer,
+                            )
+                        }
+                        if (removedCount > 0) {
+                            Text(
+                                text = "-$removedCount",
+                                style = StitchMonoText.xs,
+                                color = cs.error,
+                            )
+                        }
+                    }
+                }
+            }
+            if (activeRows.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cs.surfaceContainerLowest)
+                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No differences between v${diff.previousVersion} and v${diff.currentVersion} for $diffTab.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cs.surfaceContainerLowest)
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                ) {
+                    Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                        activeRows.forEach { row ->
+                            val bg = when (row.type) {
+                                DiffRowType.ADDED -> c.successContainer
+                                DiffRowType.REMOVED -> cs.errorContainer.copy(alpha = 0.72f)
+                                DiffRowType.HUNK -> cs.surfaceContainerHigh
+                                DiffRowType.CONTEXT -> Color.Transparent
+                            }
+                            val txtColor = when (row.type) {
+                                DiffRowType.ADDED -> c.onSuccessContainer
+                                DiffRowType.REMOVED -> cs.onErrorContainer
+                                DiffRowType.HUNK -> cs.onSurfaceVariant
+                                DiffRowType.CONTEXT -> cs.onSurface.copy(alpha = 0.85f)
+                            }
+                            val prefix = when (row.type) {
+                                DiffRowType.ADDED -> "+"
+                                DiffRowType.REMOVED -> "-"
+                                DiffRowType.HUNK -> "⋯"
+                                DiffRowType.CONTEXT -> " "
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(bg)
+                                    .padding(horizontal = 12.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "${row.oldLine?.toString()?.padStart(3) ?: "   "} ${row.newLine?.toString()?.padStart(3) ?: "   "}",
+                                    style = StitchMonoText.xs,
+                                    color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                    softWrap = false,
+                                )
+                                Text(
+                                    text = "$prefix ${row.text}",
+                                    style = StitchMonoText.xs,
+                                    color = txtColor,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onClearVersionDiff,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                ) {
+                    Text("Close", style = MaterialTheme.typography.labelLarge)
+                }
+                val canApplyDiffTarget = diff.currentRestorable &&
+                    (state.preview?.published?.version != diff.currentVersion || hasAnyLocalEdits)
+                if (canApplyDiffTarget) {
+                    Button(
+                        onClick = {
+                            val ver = diff.currentVersion
+                            onClearVersionDiff()
+                            confirmApplyVersion = ver
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    ) {
+                        Text("Apply v${diff.currentVersion}", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
