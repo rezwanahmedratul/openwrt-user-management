@@ -94,8 +94,8 @@ private val StitchDarkPalette = StitchColors(
     onSurface = Color(0xFFE7E2FF),
     surfaceElevated = Color(0xFF1E1D35),
     onSurfaceElevated = Color(0xFFE7E2FF),
-    onSurfaceSecondary = Color(0xFFABA7CB),
-    onSurfaceMuted = Color(0xFF8E8AAF),
+    onSurfaceSecondary = Color(0xFFABA7CB).copy(alpha = 0.68f),
+    onSurfaceMuted = Color(0xFFABA7CB).copy(alpha = 0.50f),
     outline = Color(0xFF474563),
     outlineStrong = Color(0xFF757293),
     primary = Color(0xFFB7C0FF),
@@ -142,8 +142,8 @@ private val StitchLightPalette = StitchColors(
     onSurface = Color(0xFF17162A),
     surfaceElevated = Color(0xFFECECF7),
     onSurfaceElevated = Color(0xFF17162A),
-    onSurfaceSecondary = Color(0xFF4A4865),
-    onSurfaceMuted = Color(0xFF646180),
+    onSurfaceSecondary = Color(0xFF4A4865).copy(alpha = 0.68f),
+    onSurfaceMuted = Color(0xFF4A4865).copy(alpha = 0.52f),
     outline = Color(0xFFD5D4E8),
     outlineStrong = Color(0xFF7B7898),
     primary = Color(0xFF485399),
@@ -346,6 +346,8 @@ private val StitchShapes = Shapes(
 
 private fun stitchColorsFromScheme(scheme: ColorScheme, isDark: Boolean): StitchColors {
     val warningBase = if (isDark) StitchDarkPalette else StitchLightPalette
+    val secondaryAlpha = if (isDark) 0.62f else 0.65f
+    val mutedAlpha = if (isDark) 0.48f else 0.52f
     return StitchColors(
         isDark = isDark,
         canvas = scheme.background,
@@ -354,8 +356,8 @@ private fun stitchColorsFromScheme(scheme: ColorScheme, isDark: Boolean): Stitch
         onSurface = scheme.onSurface,
         surfaceElevated = scheme.surfaceContainerHigh,
         onSurfaceElevated = scheme.onSurface,
-        onSurfaceSecondary = scheme.onSurfaceVariant,
-        onSurfaceMuted = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+        onSurfaceSecondary = scheme.onSurfaceVariant.copy(alpha = secondaryAlpha),
+        onSurfaceMuted = scheme.onSurfaceVariant.copy(alpha = mutedAlpha),
         outline = scheme.outlineVariant,
         outlineStrong = scheme.outline,
         primary = scheme.primary,
@@ -421,7 +423,7 @@ fun OpenWrtTheme(
         }
     }
 
-    val m3Scheme = when {
+    val baseM3Scheme = when {
         useDynamic && useDark -> dynamicDarkColorScheme(context)
         useDynamic -> dynamicLightColorScheme(context)
         useDark -> {
@@ -505,8 +507,16 @@ fun OpenWrtTheme(
             )
         }
     }
+    val m3Scheme = if (useDynamic) {
+        val secondaryAlpha = if (useDark) 0.62f else 0.65f
+        baseM3Scheme.copy(
+            onSurfaceVariant = baseM3Scheme.onSurfaceVariant.copy(alpha = secondaryAlpha),
+        )
+    } else {
+        baseM3Scheme
+    }
     val colors = if (useDynamic) {
-        stitchColorsFromScheme(m3Scheme, isDark = useDark)
+        stitchColorsFromScheme(baseM3Scheme, isDark = useDark)
     } else if (useDark) {
         StitchDarkPalette
     } else {
