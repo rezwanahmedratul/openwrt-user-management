@@ -324,4 +324,55 @@ class OpenWrtRepositoryTest {
         assertNull(store.creds?.token)
     }
 
+    @Test
+    fun loadConfigBundle_invalidatesStaleEntityCachesWhenPublishedVersionChanges() = runTest {
+        val store = FakeSessionStorage().apply {
+            creds = StoredCredentials(
+                serverUrl = "https://panel.example.com",
+                token = "tok_1",
+                expiresAtEpochSec = Instant.now().plusSeconds(86400 * 20).epochSecond,
+            )
+        }
+        val cache = FakeCacheStorage()
+        cache.write(
+            SwrCacheStore.Keys.SESSION,
+            CachedSessionSlice.serializer(),
+            CachedSessionSlice(
+                account = Account("acc_1", "admin@example.com", name = "Admin", role = AccountRole.ADMIN, status = AccountStatus.ACTIVE),
+                draftState = DraftStateSummary(latestPublishedVersion = 1, latestPublishedHash = "hash_v1"),
+            ),
+        )
+        cache.write(SwrCacheStore.Keys.DASHBOARD, DashboardResponse.serializer(), DashboardResponse())
+        cache.write(
+            SwrCacheStore.Keys.DEVICES,
+            DevicesResponse.serializer(),
+            DevicesResponse(
+                devices = listOf(
+                    Device(id = "dev_1", mac = "AA:BB:CC:DD:EE:01", name = "OldPhone", enabled = true)
+                )
+            ),
+        )
+        val api = object : FakeOpenWrtApi() {
+            override suspend fun getConfigPreview(serverUrl: String, token: String): ConfigPreviewResponse =
+                ConfigPreviewResponse(
+                    draftState = DraftStateSummary(latestPublishedVersion = 2, latestPublishedHash = "hash_v2"),
+                )
+
+            override suspend fun getDevicesWithGroups(serverUrl: String, token: String): DevicesResponse =
+                DevicesResponse(devices = emptyList())
+        }
+        val repo = OpenWrtRepository(store, cache, api)
+        repo.boot()
+
+        val result = repo.loadConfigBundle(forceRefresh = true)
+        assertTrue(result.isSuccess)
+        assertEquals(2, repo.session.value.draftState.latestPublishedVersion)
+        // Freshly written devices slice is retained (empty), stale dashboard slice is invalidated
+        val cachedDevices = cache.read(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), 120_000L)
+        assertNotNull(cachedDevices)
+        assertTrue(cachedDevices!!.data.devices.isEmpty())
+        val cachedDashboard = cache.read(SwrCacheStore.Keys.DASHBOARD, DashboardResponse.serializer(), 60_000L)
+        assertNull(cachedDashboard)
+    }
+
 }

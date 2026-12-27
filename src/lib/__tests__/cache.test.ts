@@ -2,12 +2,19 @@ import { expect, test } from 'bun:test';
 import { handleApiRequest } from '../../server/api-handler';
 import { signSessionToken } from '../../server/auth';
 import {
+  clearAuthenticatedSession,
+  setAuthenticatedSession,
+  updateDraftStateSnapshot,
+} from '../app-context';
+import {
+  CACHE_KEYS,
   cachedClientFetch,
   clearClientCache,
   getClientCacheEntry,
+  setClientCacheEntry,
   subscribeCacheRevalidation,
 } from '../client-cache';
-import type { Device, Group } from '../types';
+import type { Account, Device, DraftStateSummary, Group } from '../types';
 import { createInMemoryTestDb } from './_memory-db';
 
 function makeAuthReq(path: string, accountId: string, options: { method?: string; body?: unknown } = {}): Request {
@@ -256,6 +263,148 @@ test('client cache serves persisted localStorage data immediately and revalidate
 
     unsub();
   } finally {
+    clearClientCache();
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('hydrating a fresh persisted localStorage entry preserves original fetchedAt timestamp', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const memStorage = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() {
+      return memStorage.size;
+    },
+    key: (i: number) => Array.from(memStorage.keys())[i] ?? null,
+    getItem: (k: string) => memStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memStorage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memStorage.delete(k);
+    },
+    clear: () => {
+      memStorage.clear();
+    },
+  };
+
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+  try {
+    clearClientCache();
+    const originalFetchedAt = Date.now() - 20_000;
+    memStorage.set(
+      'openwrt_cc:devices',
+      JSON.stringify({ data: { devices: [{ id: 'dev_old' }] }, fetchedAt: originalFetchedAt })
+    );
+
+    const hydrated = await cachedClientFetch('devices', 45_000, async () => ({
+      devices: [{ id: 'dev_fresh' }],
+    }));
+    expect(hydrated).toEqual({ devices: [{ id: 'dev_old' }] });
+
+    const persistedAfter = JSON.parse(memStorage.get('openwrt_cc:devices') ?? '{}') as {
+      fetchedAt?: number;
+    };
+    expect(persistedAfter.fetchedAt).toBe(originalFetchedAt);
+  } finally {
+    clearClientCache();
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('updateDraftStateSnapshot invalidates cached slices when latestPublishedVersion changes', () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const memStorage = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() {
+      return memStorage.size;
+    },
+    key: (i: number) => Array.from(memStorage.keys())[i] ?? null,
+    getItem: (k: string) => memStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memStorage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memStorage.delete(k);
+    },
+    clear: () => {
+      memStorage.clear();
+    },
+  };
+
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+  try {
+    clearClientCache();
+    const account: Account = {
+      id: 'acc_admin',
+      email: 'admin@example.com',
+      name: 'Admin',
+      firebaseUid: null,
+      avatarUrl: null,
+      role: 'ADMIN',
+      status: 'ACTIVE',
+      groupPermissions: [],
+      createdAt: '',
+      updatedAt: '',
+    };
+    const v1: DraftStateSummary = {
+      hasUnpublishedChanges: false,
+      canUndo: false,
+      canRedo: false,
+      undoSummary: null,
+      redoSummary: null,
+      pendingActionCount: 0,
+      latestPublishedVersion: 1,
+      latestPublishedHash: 'hash_v1',
+      routerAppliedVersion: 1,
+      routerOnline: true,
+      allowAllMode: false,
+      allowAllUntil: null,
+      allowAllSetByRole: null,
+    };
+    setAuthenticatedSession(account, v1);
+
+    setClientCacheEntry(CACHE_KEYS.devices, { devices: [{ id: 'dev_1' }] }, 45_000);
+    setClientCacheEntry(CACHE_KEYS.groups, { groups: [{ id: 'grp_1' }] }, 45_000);
+    setClientCacheEntry(CACHE_KEYS.dashboard, { stats: {} }, 20_000);
+    setClientCacheEntry(CACHE_KEYS.configPreview, { hasChanges: false }, 30_000);
+    setClientCacheEntry(CACHE_KEYS.configVersions, { versions: [] }, 60_000);
+
+    let revalidated = 0;
+    const unsub = subscribeCacheRevalidation(() => {
+      revalidated += 1;
+    });
+
+    // Same version should not invalidate caches
+    updateDraftStateSnapshot({ ...v1 });
+    expect(revalidated).toBe(0);
+    expect(getClientCacheEntry(CACHE_KEYS.devices)).toBeDefined();
+
+    // New published version (e.g. from Android) should invalidate caches & emit revalidation
+    updateDraftStateSnapshot({
+      ...v1,
+      latestPublishedVersion: 2,
+      latestPublishedHash: 'hash_v2',
+    });
+    expect(revalidated).toBe(1);
+    expect(getClientCacheEntry(CACHE_KEYS.devices)).toBeUndefined();
+    expect(getClientCacheEntry(CACHE_KEYS.groups)).toBeUndefined();
+    expect(getClientCacheEntry(CACHE_KEYS.dashboard)).toBeUndefined();
+    expect(getClientCacheEntry(CACHE_KEYS.configPreview)).toBeUndefined();
+    expect(getClientCacheEntry(CACHE_KEYS.configVersions)).toBeUndefined();
+    expect(memStorage.get('openwrt_cc:devices')).toBeUndefined();
+
+    unsub();
+  } finally {
+    clearAuthenticatedSession();
     clearClientCache();
     if (prevWindow === undefined) {
       delete (globalThis as { window?: unknown }).window;

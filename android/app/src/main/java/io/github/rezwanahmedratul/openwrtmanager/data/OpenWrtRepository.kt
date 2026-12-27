@@ -245,8 +245,37 @@ class OpenWrtRepository(
         clearLocalAuth(banner = null, keepServer = false)
     }
 
+    private fun hasPublishedVersionChanged(
+        prev: DraftStateSummary,
+        next: DraftStateSummary,
+    ): Boolean {
+        if (prev.latestPublishedVersion == 0 && prev.latestPublishedHash == null) {
+            return false
+        }
+        return prev.latestPublishedVersion != next.latestPublishedVersion ||
+            prev.latestPublishedHash != next.latestPublishedHash
+    }
+
+    private suspend fun applyDraftStateUpdate(
+        next: DraftStateSummary,
+        excludeCacheKeys: Set<String> = emptySet(),
+    ) {
+        val acc = _session.value.account ?: return
+        val versionChanged = hasPublishedVersionChanged(_session.value.draftState, next)
+        _session.update { it.copy(draftState = next) }
+        cacheStore.write(
+            SwrCacheStore.Keys.SESSION,
+            CachedSessionSlice.serializer(),
+            CachedSessionSlice(acc, next),
+        )
+        if (versionChanged) {
+            invalidateAllEntityCaches(exclude = excludeCacheKeys)
+        }
+    }
+
     fun updateDraftState(next: DraftStateSummary) {
         val acc = _session.value.account ?: return
+        val versionChanged = hasPublishedVersionChanged(_session.value.draftState, next)
         _session.update { it.copy(draftState = next) }
         repoScope.launch {
             cacheStore.write(
@@ -254,6 +283,9 @@ class OpenWrtRepository(
                 CachedSessionSlice.serializer(),
                 CachedSessionSlice(acc, next),
             )
+            if (versionChanged) {
+                invalidateAllEntityCaches()
+            }
         }
     }
 
@@ -300,7 +332,9 @@ class OpenWrtRepository(
         return runCatching {
             val fresh = withAuthedApi(fetch)
             cacheStore.write(key, serializer, fresh)
-            extractDraftState(fresh)?.let { updateDraftState(it) }
+            extractDraftState(fresh)?.let {
+                applyDraftStateUpdate(it, excludeCacheKeys = setOf(key))
+            }
             fresh
         }.recoverCatching { err ->
             if (hasCached) {
@@ -381,11 +415,21 @@ class OpenWrtRepository(
             val versions = withAuthedApi { url, tok -> api.getConfigVersions(url, tok) }
             val devicesRes = runCatching { withAuthedApi { url, tok -> api.getDevicesWithGroups(url, tok) } }.getOrNull()
             val settingsRes = runCatching { withAuthedApi { url, tok -> api.getAdminSettings(url, tok) } }.getOrNull()
+            val freshKeys = mutableSetOf(
+                SwrCacheStore.Keys.CONFIG_PREVIEW,
+                SwrCacheStore.Keys.CONFIG_VERSIONS,
+            )
             cacheStore.write(SwrCacheStore.Keys.CONFIG_PREVIEW, ConfigPreviewResponse.serializer(), preview)
             cacheStore.write(SwrCacheStore.Keys.CONFIG_VERSIONS, ConfigVersionsResponse.serializer(), versions)
-            devicesRes?.let { cacheStore.write(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), it) }
-            settingsRes?.let { cacheStore.write(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), it) }
-            preview.draftState?.let { updateDraftState(it) }
+            devicesRes?.let {
+                cacheStore.write(SwrCacheStore.Keys.DEVICES, DevicesResponse.serializer(), it)
+                freshKeys.add(SwrCacheStore.Keys.DEVICES)
+            }
+            settingsRes?.let {
+                cacheStore.write(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), it)
+                freshKeys.add(SwrCacheStore.Keys.SETTINGS)
+            }
+            preview.draftState?.let { applyDraftStateUpdate(it, excludeCacheKeys = freshKeys) }
             ConfigBundle(
                 preview = preview,
                 versions = versions.versions,
@@ -497,7 +541,10 @@ class OpenWrtRepository(
             val a = withAuthedApi { url, tok -> api.getAdminAccounts(url, tok) }
             cacheStore.write(SwrCacheStore.Keys.SETTINGS, AdminSettingsResponse.serializer(), s)
             cacheStore.write(SwrCacheStore.Keys.ACCOUNTS, AdminAccountsResponse.serializer(), a)
-            updateDraftState(s.draftState)
+            applyDraftStateUpdate(
+                s.draftState,
+                excludeCacheKeys = setOf(SwrCacheStore.Keys.SETTINGS, SwrCacheStore.Keys.ACCOUNTS),
+            )
             AdminSettingsBundle(s, a)
         }
     }
@@ -552,8 +599,8 @@ class OpenWrtRepository(
         cacheStore.invalidate(SwrCacheStore.Keys.ACCOUNTS)
     }
 
-    private suspend fun invalidateAllEntityCaches() {
-        cacheStore.invalidate(
+    private suspend fun invalidateAllEntityCaches(exclude: Set<String> = emptySet()) {
+        val keys = listOf(
             SwrCacheStore.Keys.DASHBOARD,
             SwrCacheStore.Keys.DEVICES,
             SwrCacheStore.Keys.GROUPS,
@@ -563,7 +610,10 @@ class OpenWrtRepository(
             SwrCacheStore.Keys.SETTINGS,
             SwrCacheStore.Keys.ACCESS_CONTROL,
             SwrCacheStore.Keys.ACCOUNTS,
-        )
+        ).filterNot { it in exclude }
+        if (keys.isNotEmpty()) {
+            cacheStore.invalidate(*keys.toTypedArray())
+        }
     }
 
     private suspend fun revalidateSessionBlocking(
@@ -606,6 +656,10 @@ class OpenWrtRepository(
         try {
             val status = api.getSessionStatus(url, tok)
             if (status.authenticated && status.account != null && status.draftState != null) {
+                val versionChanged = hasPublishedVersionChanged(
+                    _session.value.draftState,
+                    status.draftState,
+                )
                 cacheStore.write(
                     SwrCacheStore.Keys.SESSION,
                     CachedSessionSlice.serializer(),
@@ -616,6 +670,9 @@ class OpenWrtRepository(
                         account = status.account,
                         draftState = status.draftState,
                     )
+                }
+                if (versionChanged) {
+                    invalidateAllEntityCaches()
                 }
                 maybeTriggerSlidingRefresh(url, tok)
             } else if (status.databaseConfigured) {

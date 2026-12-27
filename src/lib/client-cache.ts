@@ -43,7 +43,7 @@ export function subscribeCacheRevalidation(listener: () => void): () => void {
   };
 }
 
-function emitCacheRevalidated(): void {
+export function emitCacheRevalidated(): void {
   for (const listener of revalidationListeners) {
     listener();
   }
@@ -152,15 +152,22 @@ export function getClientCacheAnyAge<T>(key: string): T | undefined {
   return (store.get(key)?.data as T | undefined) ?? readPersistedEntry<T>(key)?.data;
 }
 
-export function setClientCacheEntry<T>(key: string, data: T, ttlMs: number | null): void {
+export function setClientCacheEntry<T>(
+  key: string,
+  data: T,
+  ttlMs: number | null,
+  options?: { fetchedAt?: number; persist?: boolean }
+): void {
   if (!isBrowser()) return;
-  const fetchedAt = Date.now();
+  const fetchedAt = options?.fetchedAt ?? Date.now();
   store.set(key, {
     data,
     fetchedAt,
     ttlMs,
   });
-  writePersistedEntry(key, data, fetchedAt);
+  if (options?.persist !== false) {
+    writePersistedEntry(key, data, fetchedAt);
+  }
 }
 
 export function deleteClientCacheByPrefix(prefix: string): void {
@@ -219,7 +226,10 @@ export async function cachedClientFetch<T>(
     const isFreshWithinTtl =
       ttlMs !== null && Date.now() - persisted.fetchedAt < ttlMs;
     if (isFreshWithinTtl) {
-      setClientCacheEntry(key, persisted.data, ttlMs);
+      setClientCacheEntry(key, persisted.data, ttlMs, {
+        fetchedAt: persisted.fetchedAt,
+        persist: false,
+      });
       return persisted.data;
     }
     if (!inFlight.has(key)) {
@@ -341,6 +351,19 @@ export function applyAccountDeleteToCache(accountId: string): void {
     );
   }
   invalidateClientCacheKeys([`${CACHE_KEYS.adminLogsPrefix}*`]);
+}
+
+export function invalidatePublishedVersionCaches(): void {
+  invalidateClientCacheKeys([
+    CACHE_KEYS.configVersions,
+    CACHE_KEYS.configPreview,
+    CACHE_KEYS.dashboard,
+    CACHE_KEYS.devices,
+    CACHE_KEYS.groups,
+    CACHE_KEYS.adminSettings,
+    CACHE_KEYS.accessControlSettings,
+    `${CACHE_KEYS.dupCheckPrefix}*`,
+  ]);
 }
 
 export function applyPublishedToCache(
