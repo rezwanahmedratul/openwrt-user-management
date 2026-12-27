@@ -9,8 +9,8 @@
 #   /root/sync-config.sh heartbeat    # Telemetry heartbeat only
 #   /root/sync-config.sh reboot-check # Check for pending reboot request, ack & reboot
 #
-# Crontab example (every 2 minutes, sourcing /root/openwrt-sync-env.sh):
-#   */2 * * * * . /root/openwrt-sync-env.sh && /root/sync-config.sh >> /tmp/sync-config.log 2>&1
+# Crontab example (every 2 minutes, using /root/openwrt-sync-env.sh wrapper):
+#   */2 * * * * /root/openwrt-sync-env.sh >> /tmp/sync-config.log 2>&1
 # ==============================================================================
 
 umask 077
